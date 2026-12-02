@@ -1,7 +1,7 @@
 // Live mode: Firebase Auth + Firestore (free Spark plan), with payments through the Cloudflare Worker.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, sendEmailVerification } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
-import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, orderBy, limit, Timestamp, getCountFromServer, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, orderBy, limit, Timestamp, getCountFromServer, serverTimestamp, writeBatch, increment } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import { getAnalytics, isSupported } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-analytics.js';
 import { firebaseConfig, apiUrl } from '../firebase-config.js';
 import { toMs } from './logic.js';
@@ -116,6 +116,47 @@ export const api = {
   cancelBooking: id => call('cancelBooking')({ bookingId: id }),
   checkIn: (showId, code) => call('checkIn')({ showId, code }),
   cancelShow: showId => call('cancelShow')({ showId }),
+
+  // ---------- admins and groups ----------
+  isAdmin: async uid => { try { return (await getDoc(doc(db, 'admins', uid))).exists(); } catch { return false; } },
+  claimAdmin: call('claimAdmin', { fresh: true }),
+  listAdmins: async () => many(collection(db, 'admins')),
+  addAdmin: guard(async (uid, name, email = '') => setDoc(doc(db, 'admins', uid), { name: name || '', email, addedBy: need(), at: serverTimestamp() })),
+  removeAdmin: guard(uid => deleteDoc(doc(db, 'admins', uid))),
+  listGroups: async () => (await many(collection(db, 'groups'))).sort((a, b) => a.name.localeCompare(b.name)),
+  getGroup: id => one(`groups/${id}`),
+  saveGroup: guard(async (id, g) => setDoc(doc(db, 'groups', id), strip(g), { merge: true })),
+  deleteGroup: guard(id => deleteDoc(doc(db, 'groups', id))),
+  groupMembers: async gid => (await many(query(collection(db, 'artists'), where('groups', 'array-contains', gid)))).sort((a, b) => a.name.localeCompare(b.name)),
+  // change an artist's groups and copy them onto the artist's shows so group pages and the RMP site see them
+  setArtistGroups: guard(async (artistId, groups) => {
+    await updateDoc(doc(db, 'artists', artistId), { groups });
+    const shows = await many(query(collection(db, 'shows'), where('artistId', '==', artistId), limit(300)));
+    const batch = writeBatch(db);
+    shows.forEach(sh => batch.update(doc(db, 'shows', sh.id), { groups }));
+    if (shows.length) await batch.commit();
+  }),
+  setArtistVerified: guard((artistId, verified) => updateDoc(doc(db, 'artists', artistId), { verified })),
+
+  // ---------- forum ----------
+  listPosts: async () => many(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(300))),
+  getPost: id => one(`posts/${id}`),
+  savePost: guard(async p => {
+    const data = { ...strip(p), authorId: need() };
+    if (p.id) { const { createdAt, replyCount, pinned, lastReplyAt, ...upd } = data; await updateDoc(doc(db, 'posts', p.id), upd); return p.id; }
+    return (await addDoc(collection(db, 'posts'), { ...data, createdAt: serverTimestamp() })).id;
+  }),
+  deletePost: guard(id => deleteDoc(doc(db, 'posts', id))),
+  setPostFlags: guard((id, flags) => updateDoc(doc(db, 'posts', id), flags)),
+  listReplies: async postId => (await many(collection(db, 'posts', postId, 'replies'))).sort((a, b) => toMs(a.at) - toMs(b.at)),
+  addReply: guard(async (postId, body, authorName) => {
+    const batch = writeBatch(db), ref = doc(collection(db, 'posts', postId, 'replies'));
+    batch.set(ref, { authorId: need(), authorName: authorName || '', body, at: serverTimestamp() });
+    batch.update(doc(db, 'posts', postId), { replyCount: increment(1), lastReplyAt: serverTimestamp() });
+    await batch.commit();
+    return ref.id;
+  }),
+  deleteReply: guard((postId, id) => deleteDoc(doc(db, 'posts', postId, 'replies', id))),
 
   // event pictures
   listShowPhotos: async showId => (await many(query(collection(db, 'showPhotos'), where('showId', '==', showId)))).sort((a, b) => toMs(a.at) - toMs(b.at)),

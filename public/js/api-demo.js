@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode } from './logic.js';
 
-const KEY = 'nightdrive_demo_v1', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v2', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -24,7 +24,7 @@ const stripe = {
   checkout: { sessions: { create: async o => { const id = 'cs_' + rid(); db.put(`demo_sessions/${id}`, { ...o, id, uid }); return { id, url: `#/demo-pay/${id}` }; } } },
   refunds: { create: async o => { db.put(`demo_refunds/${rid()}`, o); return { id: 're_' + rid() }; } },
 };
-const server = makeHandlers({ db, stripe, FieldValue, appUrl: '' });
+const server = makeHandlers({ db, stripe, FieldValue, appUrl: '', adminEmails: 'demo-artist@demo.nightdrive' });
 
 const all = (col, pred = () => true) => [...db.store.entries()]
   .filter(([p]) => p.startsWith(col + '/') && p.split('/').length === 2)
@@ -115,9 +115,49 @@ export const api = {
   checkIn: s(async (showId, code) => server.checkIn(user(), { showId, code })),
   cancelShow: s(async showId => server.cancelShow(user(), { showId })),
 
+  // ---------- admins and groups ----------
+  isAdmin: async id => !!db.read(`admins/${id}`),
+  claimAdmin: s(async () => server.claimAdmin(user())),
+  listAdmins: async () => all('admins'),
+  addAdmin: s(async (id, name, email = '') => { if (!db.read(`admins/${need()}`)) throw new Error('Only admins can do that.'); db.put(`admins/${id}`, { name, email, addedBy: uid, at: Date.now() }); }),
+  removeAdmin: s(async id => { if (id === uid) throw new Error('You can’t remove yourself.'); db.store.delete(`admins/${id}`); }),
+  listGroups: async () => all('groups').sort((a, b) => a.name.localeCompare(b.name)),
+  getGroup: async id => one(`groups/${id}`),
+  saveGroup: s(async (id, g) => { if (!db.read(`admins/${need()}`)) throw new Error('Only admins can do that.'); db.store.set(`groups/${id}`, { ...(db.read(`groups/${id}`) || {}), ...strip(g) }); }),
+  deleteGroup: s(async id => { db.store.delete(`groups/${id}`); }),
+  groupMembers: async gid => all('artists', a => (a.groups || []).includes(gid)).sort((a, b) => a.name.localeCompare(b.name)),
+  setArtistGroups: s(async (artistId, groups) => {
+    if (!db.read(`admins/${need()}`)) throw new Error('Only admins can do that.');
+    db.store.set(`artists/${artistId}`, { ...db.read(`artists/${artistId}`), groups });
+    for (const sh of all('shows', x => x.artistId === artistId)) db.store.set(`shows/${sh.id}`, { ...db.read(`shows/${sh.id}`), groups });
+  }),
+  setArtistVerified: s(async (artistId, verified) => { db.store.set(`artists/${artistId}`, { ...db.read(`artists/${artistId}`), verified }); }),
+
+  // ---------- forum ----------
+  listPosts: async () => all('posts').sort((a, b) => b.createdAt - a.createdAt),
+  getPost: async id => one(`posts/${id}`),
+  savePost: s(async p => {
+    const me = need();
+    if (!db.read(`artists/${me}`) && !db.read(`studios/${me}`)) throw new Error('Only artists and studios can post. Add a profile first.');
+    const id = p.id || rid() + rid(), prev = db.read(`posts/${id}`);
+    db.store.set(`posts/${id}`, { replyCount: 0, createdAt: Date.now(), ...(prev || {}), ...strip(p), authorId: prev?.authorId || me });
+    return id;
+  }),
+  deletePost: s(async id => { db.store.delete(`posts/${id}`); for (const r of all('replies', x => x.postId === id)) db.store.delete(`replies/${r.id}`); }),
+  setPostFlags: s(async (id, flags) => { db.store.set(`posts/${id}`, { ...db.read(`posts/${id}`), ...flags }); }),
+  listReplies: async postId => all('replies', r => r.postId === postId).sort((a, b) => a.at - b.at),
+  addReply: s(async (postId, body, authorName) => {
+    const me = need();
+    if (!db.read(`artists/${me}`) && !db.read(`studios/${me}`)) throw new Error('Only artists and studios can reply. Add a profile first.');
+    const id = rid() + rid(); db.put(`replies/${id}`, { postId, authorId: me, authorName, body, at: Date.now() });
+    const p = db.read(`posts/${postId}`); db.store.set(`posts/${postId}`, { ...p, replyCount: (p.replyCount || 0) + 1, lastReplyAt: Date.now() });
+    return id;
+  }),
+  deleteReply: s(async (postId, id) => { db.store.delete(`replies/${id}`); }),
+
   listShowPhotos: async showId => all('showPhotos', x => x.showId === showId).sort((a, b) => a.at - b.at),
   addShowPhoto: s(async (showId, photo, caption = '') => {
-    if (db.read(`shows/${showId}`)?.artistId !== need()) throw new Error('Only the artist hosting this show can add pictures.');
+    if (db.read(`shows/${showId}`)?.artistId !== need() && !db.read(`admins/${uid}`)) throw new Error('Only the artist hosting this show can add pictures.');
     const id = rid() + rid(); db.put(`showPhotos/${id}`, { showId, artistId: uid, photo, caption, at: Date.now() }); return id;
   }),
   deleteShowPhoto: s(async id => { db.store.delete(`showPhotos/${id}`); }),
@@ -238,6 +278,28 @@ function seed() {
     ['r5', 'st-attic', 'The Attic', 2500, 25, 1, 'Small live room, PA and a backline drum kit'],
   ];
   for (const [id, sid, name, rate, depositPct, minHours, gear] of rooms) put(`rooms/${id}`, { studioId: sid, name, rate, depositPct, minHours, gear, active: true });
+
+  // admins, the RMP group and members, forum
+  put('admins/demo-artist', { name: 'Nova Reyes', email: 'demo-artist@demo.nightdrive', addedBy: 'server', at: Date.now() });
+  put('groups/rmp', { name: 'RMP', fullName: 'Remunerative Media Productions', color: '#ff4fa3', logoURL: 'images/rmp-logo.jpg', site: 'https://loss23.github.io/RMPro/', description: 'A joint venture production team in Huntsville, Alabama and Atlanta, Georgia, supporting artists in music and media.' });
+  for (const id of ['demo-artist', 'a-kilo']) {
+    put(`artists/${id}`, { ...db.read(`artists/${id}`), groups: ['rmp'], verified: true });
+    for (const [p, d] of [...db.store]) if (p.startsWith('shows/') && d.artistId === id) put(p, { ...d, groups: ['rmp'] });
+  }
+  const post = (id, authorId, authorName, type, category, title, body, extra = {}, replies = []) => {
+    put(`posts/${id}`, { authorId, authorName, type, category, title, body, status: 'open', budget: '', link: '', groupId: '', replyCount: replies.length, createdAt: Date.now() - (extra.ago || 0) * 3600e3, ...extra });
+    replies.forEach(([aid, name, b], i) => put(`replies/${id}r${i}`, { postId: id, authorId: aid, authorName: name, body: b, at: Date.now() - (replies.length - i) * 1800e3 }));
+  };
+  post('p1', 'a-paper', 'Paper Saints', 'request', 'features', 'Looking for a rapper for a 16 on a rock track',
+    'We have a loud, fast single that needs a verse in the bridge. 140 BPM, D minor. Paying or trading studio time.', { budget: '$150 or trade', ago: 5 },
+    [['a-kilo', 'Kilo Varsity', 'I’m in. Send the stems and a rough of where the verse sits.'], ['a-paper', 'Paper Saints', 'Sent you a link. Thanks!']]);
+  post('p2', 'a-kilo', 'Kilo Varsity', 'offer', 'beats', 'Soul-sample beats, exclusive or lease',
+    'Fifty beats in the vault, mostly chopped soul 45s. Exclusives come with stems and a split sheet.', { budget: 'From $80', ago: 26 });
+  post('p3', 'demo-studio', 'Gold Room Studios', 'offer', 'mixing', 'Mix + master package for December',
+    'Two songs mixed and mastered on the Neve, with one revision round each. Book a Room B session to start.', { budget: '$300 for 2 songs', ago: 50, pinned: true });
+  post('p4', 'a-wren', 'Wren & The Wire', 'discussion', 'other', 'Best small rooms for an acoustic set?',
+    'We want somewhere with a quiet crowd and decent monitors. Where do you all like to play?', { ago: 70 },
+    [['demo-artist', 'Nova Reyes', 'The Hideaway on a weeknight. Their sound person is great.']]);
 
   // a few existing bookings so studio calendar isn't empty
   const day = d => { const x = new Date(); x.setDate(x.getDate() + d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };

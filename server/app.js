@@ -17,19 +17,20 @@ const ACTIONS = {
   checkIn: (h, u, d) => h.checkIn(u, d),
   cancelShow: (h, u, d) => h.cancelShow(u, d),
   claimVip: (h, u, d) => h.claimVip(u, d),
+  claimAdmin: (h, u) => h.claimAdmin(u),
 };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
 
 // Built once per Worker instance and reused across requests.
 let cached = null;
 export function setup(env, deps = {}) {
-  const key = [env.FIREBASE_PROJECT_ID, env.APP_URL, env.STRIPE_SECRET_KEY?.slice(-6)].join('|');
+  const key = [env.FIREBASE_PROJECT_ID, env.APP_URL, env.STRIPE_SECRET_KEY?.slice(-6), env.ADMIN_EMAILS].join('|');
   if (cached?.key === key && !deps.fetch) return cached;
   const f = deps.fetch || fetch;
   const getToken = makeServiceAccountAuth(env.FIREBASE_SERVICE_ACCOUNT, { fetch: f });
   const db = makeFirestore({ projectId: env.FIREBASE_PROJECT_ID, getToken, fetch: f });
   const stripe = makeStripe(env.STRIPE_SECRET_KEY, { fetch: f, apiBase: deps.stripeBase });
-  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now });
+  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '' });
   const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
   cached = { key, handlers, verify, db, stripe };
   return cached;

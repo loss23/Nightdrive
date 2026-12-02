@@ -10,6 +10,10 @@ import * as artistDash from './views/artist-dash.js';
 import * as studioDash from './views/studio-dash.js';
 import * as account from './views/account.js';
 import * as vip from './views/vip.js';
+import * as forum from './views/forum.js';
+import * as admin from './views/admin.js';
+import * as groups from './views/groups.js';
+import { setGroupMap } from './views/parts.js';
 import { startCosmos, enableTilt } from './cosmos.js';
 
 const cosmos = startCosmos();
@@ -17,14 +21,17 @@ enableTilt();
 
 // Shared state every view can read: who is signed in and which profiles they have.
 export const ctx = {
-  api, user: null, profile: null, artist: null, studio: null,
+  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {},
   get roles() { return this.profile?.roles || []; },
   async refresh() {
     const u = api.user;
     this.user = u;
     if (u) {
-      [this.profile, this.artist, this.studio] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid)]);
-    } else { this.profile = this.artist = this.studio = null; }
+      [this.profile, this.artist, this.studio, this.isAdmin] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.isAdmin(u.uid)]);
+    } else { this.profile = this.artist = this.studio = null; this.isAdmin = false; }
+    try { this.groups = await api.listGroups(); } catch { this.groups = []; }
+    this.groupMap = Object.fromEntries(this.groups.map(g => [g.id, g]));
+    setGroupMap(this.groupMap);
     renderNav();
   },
   go(hash) { if (location.hash === hash) route(); else location.hash = hash; },
@@ -47,15 +54,21 @@ const routes = [
   [/^\/welcome$/, account.welcome],
   [/^\/payouts$/, account.payouts],
   [/^\/vip\/([A-Za-z0-9_-]+)$/, vip.claim],
+  [/^\/forum$/, forum.list],
+  [/^\/forum\/new$/, forum.compose],
+  [/^\/post\/([A-Za-z0-9_-]+)$/, forum.post],
+  [/^\/admin$/, admin.page],
+  [/^\/group\/([a-z0-9-]+)$/, groups.page],
   [/^\/demo-pay\/([^/]+)$/, account.demoPay],
   [/^\/demo-onboard\/([^/]+)$/, account.demoOnboard],
 ];
 
 function renderNav() {
   const r = ctx.roles, links = [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/studios', 'Studios']];
-  if (ctx.user) links.push(['#/me', 'My stuff']);
+  if (ctx.user) links.push(['#/forum', 'Forum'], ['#/me', 'My stuff']);
   if (ctx.artist) links.push(['#/dash', 'Artist desk']);
   if (ctx.studio) links.push(['#/studio-dash', 'Studio desk']);
+  if (ctx.isAdmin) links.push(['#/admin', 'Admin']);
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
   $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}</a>`)}
     <a class="rmp-link" href="${RMP.site}" target="_blank" rel="noopener" title="Remunerative Media Productions">RMP</a>

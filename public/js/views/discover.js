@@ -1,7 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
-import { stubList, followButton, empty, rmpBadge } from './parts.js';
+import { stubList, followButton, empty, rmpBadge, groupBadges } from './parts.js';
 import { orbitMap, wireOrbit } from './orbit.js';
 import { parallax } from '../cosmos.js';
 
@@ -128,7 +128,7 @@ export async function show(ctx, params, id) {
   const left = s.capacity ? Math.max(0, s.capacity - (s.sold || 0)) : null;
   const past = toMs(s.startsAt) < Date.now() - 3 * 3600e3;
   const myT = mine.filter(t => t.showId === id && t.status !== 'refunded');
-  const own = ctx.user?.uid === s.artistId;
+  const own = ctx.user?.uid === s.artistId, canPics = own || ctx.isAdmin;
   const canBuy = !past && s.status !== 'cancelled' && left !== 0;
   const maxQty = Math.min(MAX_TICKETS_PER_ORDER, left ?? MAX_TICKETS_PER_ORDER);
   const others = more.filter(x => x.id !== id && toMs(x.startsAt) > Date.now()).slice(0, 4);
@@ -138,7 +138,7 @@ export async function show(ctx, params, id) {
     <div class="bigstub"><span class="sheen" aria-hidden="true"></span>
       <div class="tear big" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></div>
       <div class="bigbody">
-        <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}
+        <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName)}
         <h1 class="poster tight">${s.title}</h1>
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
         <dl class="facts">
@@ -156,6 +156,7 @@ export async function show(ctx, params, id) {
         <div class="row">
           <button class="btn ghost" id="ics">Add to calendar</button>
           <span id="follow"></span>
+          ${canPics ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
           ${own ? html`<a class="btn ghost" href="#/dash?tab=guests&show=${id}">Guest list</a><a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit show</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check people in</a>` : ''}
         </div>
         ${(() => { const sp = spotifyInfo(artist?.spotify); return sp ? html`<h2 class="h2">Hear ${s.artistName} before the show</h2>${spotifyPlayer(sp, `${s.artistName} on Spotify`) || html`<a class="btn ghost" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a>`}` : ''; })()}
@@ -176,7 +177,10 @@ export async function show(ctx, params, id) {
   </article>`);
 
   $('#ics').onclick = () => icsFile(s);
-  gallery(ctx, s, own);
+  gallery(ctx, s, canPics).then(() => {
+    if (params.pics) $('#gallery')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+  $('#picsBtn')?.addEventListener('click', () => { const i = $('#addPics'); if (i) i.click(); else $('#gallery')?.scrollIntoView({ behavior: 'smooth' }); });
   $('#flyerBtn')?.addEventListener('click', () => modal(html`<img class="flyerbig" src="${s.photoURL}" alt="Flyer for ${s.title}"><div class="row end"><button class="btn ghost" data-close>Close</button></div>`, { wide: true }));
   if (artist) followButton(ctx, artist, $('#follow'));
   const form = $('#buy');

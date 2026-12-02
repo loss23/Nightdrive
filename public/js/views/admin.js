@@ -1,0 +1,179 @@
+// Admin desk: groups (like RMP), who's in them, verified artists, other admins, and forum moderation.
+import { html, $, $$, toast, busy, avatar, confirmBox, modal, shrinkImage, timeAgo } from '../ui.js';
+import { field, tabs, empty, groupBadges, verifiedMark, inGroup } from './parts.js';
+
+const slug = s => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+
+// The modal admins use on an artist (from the admin desk or the artist's own page).
+export function groupsModal(ctx, a, done) {
+  if (!ctx.groups.length) { toast('Create a group in Admin first.'); ctx.go('#/admin?tab=groups'); return; }
+  const d = modal(html`<h2 class="h2">${a.name}</h2>
+    <form id="gm" class="form">
+      <fieldset class="field"><legend class="lbl">Groups</legend>
+        <div class="checks">${ctx.groups.map(g => html`<label class="check"><input type="checkbox" name="g" value="${g.id}" ${inGroup(a, g.id) ? 'checked' : ''}> ${g.name}${g.fullName ? html` <span class="muted">${g.fullName}</span>` : ''}</label>`)}</div>
+        <span class="hint">Their shows get tagged too, so they appear on the group page and, for RMP, on the RMP site.</span>
+      </fieldset>
+      <label class="check"><input type="checkbox" name="verified" ${a.verified ? 'checked' : ''}> Verified artist (shows a check mark by their name)</label>
+      <div class="row end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div>
+    </form>`);
+  $('#gm', d).onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const groups = $$('[name=g]:checked', d).map(x => x.value), verified = $('[name=verified]', d).checked;
+      const same = JSON.stringify([...groups].sort()) === JSON.stringify([...(a.groups || [])].sort());
+      if (!same) await ctx.api.setArtistGroups(a.id, groups);
+      if (verified !== !!a.verified) await ctx.api.setArtistVerified(a.id, verified);
+      d.close(); toast(`Saved ${a.name}.`, 'good'); done?.();
+    });
+  };
+}
+
+export async function page(ctx, params) {
+  if (!ctx.requireUser()) return;
+  if (!ctx.isAdmin) return claim(ctx);
+  const tab = params.tab || 'groups';
+  ctx.main.innerHTML = String(html`<section class="page">
+    <div class="deskhead"><h1 class="poster tight">Admin</h1></div>
+    ${tabs([['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum']], tab, '#/admin')}
+    <div id="pane"><p class="muted">Loading…</p></div>
+  </section>`);
+  const pane = $('#pane');
+  await ({ groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab }[tab] || groupsTab)(ctx, pane, params);
+}
+
+function claim(ctx) {
+  ctx.main.innerHTML = String(html`<section class="page narrow">
+    <h1 class="poster tight">Admin</h1>
+    <div class="card"><p>Admins create groups like RMP, choose which artists are in them, verify artists and keep the forum tidy.</p>
+      <p class="muted">If your email is on the site owner’s admin list, you can turn on admin for this account. Otherwise, ask an admin to add you.</p>
+      <div class="row"><button class="btn" id="claim">Turn on admin</button></div></div>
+  </section>`);
+  $('#claim').onclick = e => busy(e.target, async () => {
+    await ctx.api.claimAdmin(); await ctx.refresh();
+    toast('You’re an admin now.', 'good'); ctx.go('#/admin?tab=groups&r=1');
+  });
+}
+
+async function groupsTab(ctx, pane, params) {
+  const [groups, artists] = await Promise.all([ctx.api.listGroups(), ctx.api.listArtists()]);
+  if (ctx.stale()) return;
+  const count = g => artists.filter(a => inGroup(a, g)).length;
+  const editing = params.edit ? groups.find(g => g.id === params.edit) : params.new ? {} : null;
+  pane.innerHTML = String(html`
+    ${editing ? html`<form class="card form" id="gform">
+        <h2 class="h2">${editing.id ? `Edit ${editing.name}` : 'New group'}</h2>
+        <div class="grid2">
+          ${field('Short name', html`<input name="name" required maxlength="40" value="${editing.name || ''}" placeholder="RMP">`, 'Shown on badges and filters.')}
+          ${field('Full name (optional)', html`<input name="fullName" maxlength="120" value="${editing.fullName || ''}" placeholder="Remunerative Media Productions">`)}
+        </div>
+        ${field('About (optional)', html`<textarea name="description" rows="3" maxlength="1500">${editing.description || ''}</textarea>`)}
+        <div class="grid2">
+          ${field('Website (optional)', html`<input name="site" type="url" maxlength="300" value="${editing.site || ''}" placeholder="https://…">`)}
+          ${field('Badge color', html`<input name="color" type="color" value="${editing.color || '#a875ff'}">`)}
+        </div>
+        ${field('Logo (optional)', html`<input name="logo" type="file" accept="image/*">`, editing.logoURL ? 'Leave empty to keep the current logo.' : '')}
+        <div class="row end"><a class="btn ghost" href="#/admin?tab=groups">Cancel</a><button class="btn">${editing.id ? 'Save group' : 'Create group'}</button></div>
+      </form>`
+    : html`<div class="row"><a class="btn" href="#/admin?tab=groups&new=1">New group</a></div>`}
+    ${groups.length ? html`<ul class="grouplist">${groups.map(g => html`<li class="card">
+        ${g.logoURL ? html`<img class="glogo" src="${g.logoURL}" alt="">` : html`<span class="glogo dot" style="--gc:${g.color || '#a875ff'}"></span>`}
+        <div><b>${g.name}</b>${g.fullName ? html` <span class="muted">${g.fullName}</span>` : ''}<br><span class="small muted">${count(g.id)} artist${count(g.id) === 1 ? '' : 's'}</span></div>
+        <div class="acts"><a href="#/group/${g.id}">View</a> <a href="#/admin?tab=artists&group=${g.id}">Members</a> <a href="#/admin?tab=groups&edit=${g.id}">Edit</a> <button class="linkish" data-delg="${g.id}">Delete</button></div>
+      </li>`)}</ul>` : empty('No groups yet. Create one, then add artists to it from the Artists tab.')}`);
+  $('#gform')?.addEventListener('submit', e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const f = e.target, v = Object.fromEntries(new FormData(f));
+      const id = editing.id || slug(v.name);
+      if (id.length < 2) throw new Error('Use a name with at least two letters or numbers.');
+      if (!editing.id && groups.some(g => g.id === id)) throw new Error('A group with that name already exists.');
+      if (v.site && !/^https?:\/\//.test(v.site)) throw new Error('The website needs to start with https://');
+      const g = { name: v.name.trim(), fullName: v.fullName.trim(), description: v.description.trim(), site: v.site.trim(), color: v.color };
+      if (f.logo.files[0]) g.logoURL = await shrinkImage(f.logo.files[0], 400, 0.85);
+      await ctx.api.saveGroup(id, g); await ctx.refresh();
+      toast(editing.id ? 'Group saved.' : `Created ${g.name}. Now add artists to it.`, 'good');
+      ctx.go(editing.id ? '#/admin?tab=groups' : `#/admin?tab=artists&group=${id}`);
+    });
+  });
+  $$('[data-delg]', pane).forEach(b => b.onclick = async () => {
+    const g = groups.find(x => x.id === b.dataset.delg);
+    if (!await confirmBox(`Delete the ${g.name} group? Artists keep their profiles; the badge just stops showing.`, 'Delete group', true)) return;
+    busy(b, async () => { await ctx.api.deleteGroup(g.id); await ctx.refresh(); toast('Group deleted.'); ctx.go('#/admin?tab=groups&r=' + Date.now()); });
+  });
+}
+
+async function artistsTab(ctx, pane, params) {
+  const artists = (await ctx.api.listArtists()).sort((a, b) => a.name.localeCompare(b.name));
+  if (ctx.stale()) return;
+  let pick = params.group || '', q = '';
+  pane.innerHTML = String(html`<div class="filters">
+      <input class="search" id="aq" type="search" placeholder="Find an artist" aria-label="Find an artist">
+      <select id="ag" aria-label="Group"><option value="">All artists</option>${ctx.groups.map(g => html`<option value="${g.id}" ${pick === g.id ? 'selected' : ''}>In ${g.name}</option>`)}</select>
+    </div>
+    ${pick && ctx.groupMap[pick] ? html`<p class="note">Tick or untick ${ctx.groupMap[pick].name} to add or remove artists straight from this list.</p>` : ''}
+    <div class="tblwrap"><table class="tbl"><thead><tr><th>Artist</th><th>Groups</th><th>Verified</th><th></th></tr></thead><tbody id="arows"></tbody></table></div>`);
+  const draw = () => {
+    const hits = artists.filter(a => (!q || [a.name, a.genre, a.city].join(' ').toLowerCase().includes(q)));
+    $('#arows').innerHTML = hits.length ? String(html`${hits.map(a => html`<tr>
+      <td><a class="who" href="#/artist/${a.id}">${avatar(a.name, a.photoURL)}<span>${a.name}${verifiedMark(a)}<br><span class="small muted">${[a.genre, a.city].filter(Boolean).join(', ')}</span></span></a></td>
+      <td>${pick && ctx.groupMap[pick] ? html`<label class="check"><input type="checkbox" data-quick="${a.id}" ${inGroup(a, pick) ? 'checked' : ''}> ${ctx.groupMap[pick].name}</label>` : (a.groups || []).length ? groupBadges(a.groups) : html`<span class="muted">None</span>`}</td>
+      <td>${a.verified ? 'Yes' : html`<span class="muted">No</span>`}</td>
+      <td class="acts"><button class="linkish" data-edit="${a.id}">Change</button></td></tr>`)}`)
+      : String(html`<tr><td colspan="4" class="muted">No artists match.</td></tr>`);
+    $$('[data-edit]', pane).forEach(b => b.onclick = () => groupsModal(ctx, artists.find(a => a.id === b.dataset.edit), () => ctx.go(`#/admin?tab=artists&group=${pick}&r=${Date.now()}`)));
+    $$('[data-quick]', pane).forEach(c => c.onchange = async () => {
+      const a = artists.find(x => x.id === c.dataset.quick);
+      const groups = c.checked ? [...new Set([...(a.groups || []), pick])] : (a.groups || []).filter(g => g !== pick);
+      c.disabled = true;
+      try { await ctx.api.setArtistGroups(a.id, groups); a.groups = groups; toast(`${a.name} ${c.checked ? 'added to' : 'removed from'} ${ctx.groupMap[pick].name}.`, 'good'); }
+      catch (err) { c.checked = !c.checked; toast(err.message, 'bad'); }
+      c.disabled = false;
+    });
+  };
+  $('#aq').oninput = e => { q = e.target.value.trim().toLowerCase(); draw(); };
+  $('#ag').onchange = e => { pick = e.target.value; ctx.go(`#/admin?tab=artists&group=${pick}`); };
+  draw();
+}
+
+async function adminsTab(ctx, pane) {
+  const [admins, artists] = await Promise.all([ctx.api.listAdmins(), ctx.api.listArtists()]);
+  if (ctx.stale()) return;
+  const ids = new Set(admins.map(a => a.id));
+  pane.innerHTML = String(html`<ul class="plain adminlist">${admins.map(a => html`<li class="card row between">
+      <span>${avatar(a.name || a.email)}<b>${a.name || a.email || a.id}</b>${a.email ? html` <span class="muted">${a.email}</span>` : ''}${a.id === ctx.user.uid ? html` <span class="chip">You</span>` : ''}</span>
+      ${a.id !== ctx.user.uid ? html`<button class="btn ghost sm" data-rm="${a.id}">Remove admin</button>` : ''}</li>`)}</ul>
+    <form class="card form" id="addAdm"><h2 class="h2">Add an admin</h2>
+      <p class="muted">Pick someone with an artist profile. Admins can change groups, verify artists, add pictures to any show and moderate the forum.</p>
+      ${field('Artist', html`<select name="who" required><option value="">Choose an artist</option>${artists.filter(a => !ids.has(a.id)).sort((a, b) => a.name.localeCompare(b.name)).map(a => html`<option value="${a.id}">${a.name}</option>`)}</select>`)}
+      <div class="row end"><button class="btn">Make admin</button></div></form>`);
+  $('#addAdm').onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const a = artists.find(x => x.id === e.target.who.value); if (!a) return;
+      if (!await confirmBox(`Make ${a.name} an admin? They’ll be able to change groups and moderate the forum.`, 'Make admin')) return;
+      await ctx.api.addAdmin(a.id, a.name); toast(`${a.name} is an admin now.`, 'good'); ctx.go('#/admin?tab=admins&r=' + Date.now());
+    });
+  };
+  $$('[data-rm]', pane).forEach(b => b.onclick = async () => {
+    if (!await confirmBox('Remove this person’s admin access?', 'Remove admin', true)) return;
+    busy(b, async () => { await ctx.api.removeAdmin(b.dataset.rm); ctx.go('#/admin?tab=admins&r=' + Date.now()); });
+  });
+}
+
+async function forumTab(ctx, pane) {
+  const posts = await ctx.api.listPosts();
+  if (ctx.stale()) return;
+  pane.innerHTML = String(posts.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Post</th><th>By</th><th class="num">Replies</th><th></th></tr></thead><tbody>
+      ${posts.map(p => html`<tr><td><a href="#/post/${p.id}">${p.title}</a>${p.pinned ? html` <span class="chip vip">Pinned</span>` : ''}${p.status === 'closed' ? html` <span class="chip used">Done</span>` : ''}<br><span class="small muted">${timeAgo(p.createdAt)}</span></td>
+        <td>${p.authorName || 'Someone'}</td><td class="num">${p.replyCount || 0}</td>
+        <td class="acts"><button class="linkish" data-pin="${p.id}">${p.pinned ? 'Unpin' : 'Pin'}</button> <button class="linkish" data-close="${p.id}">${p.status === 'closed' ? 'Reopen' : 'Close'}</button> <button class="linkish" data-delp="${p.id}">Delete</button></td></tr>`)}
+    </tbody></table></div>` : empty('No forum posts yet.'));
+  const reload = () => ctx.go('#/admin?tab=forum&r=' + Date.now());
+  const find = id => posts.find(p => p.id === id);
+  $$('[data-pin]', pane).forEach(b => b.onclick = () => busy(b, async () => { const p = find(b.dataset.pin); await ctx.api.setPostFlags(p.id, { pinned: !p.pinned, status: p.status || 'open' }); reload(); }));
+  $$('button[data-close]', pane).forEach(b => b.onclick = () => busy(b, async () => { const p = find(b.dataset.close); await ctx.api.setPostFlags(p.id, { pinned: !!p.pinned, status: p.status === 'closed' ? 'open' : 'closed' }); reload(); }));
+  $$('[data-delp]', pane).forEach(b => b.onclick = async () => {
+    if (!await confirmBox('Delete this post and its replies?', 'Delete post', true)) return;
+    busy(b, async () => { await ctx.api.deletePost(b.dataset.delp); reload(); });
+  });
+}

@@ -141,3 +141,13 @@ export function spotifyInfo(link) {
 export const spotifyPlayer = (sp, title) => sp?.embed
   ? html`<iframe class="spotify" title="${title}" src="${sp.embed}" height="${sp.height}" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>`
   : '';
+
+export function timeAgo(t) {
+  const ms = Date.now() - toMs(t);
+  if (!t || ms < 60e3) return 'just now';
+  const m = Math.round(ms / 60e3), h = Math.round(ms / 3600e3), d = Math.round(ms / 86400e3);
+  if (m < 60) return `${m} min ago`;
+  if (h < 24) return `${h} hr ago`;
+  if (d < 30) return `${d} day${d === 1 ? '' : 's'} ago`;
+  return fmt.date(t);
+}

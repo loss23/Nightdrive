@@ -3,6 +3,14 @@ import { html, fmt, money, toast, busy, $ } from '../ui.js';
 import { toMs } from '../logic.js';
 import { isRmp } from '../brand.js';
 
+// Groups (RMP and any an admin creates). app.js keeps this map current.
+let GROUPS = {};
+export const setGroupMap = m => { GROUPS = m || {}; };
+export const groupBadges = (ids, _ctx, name = '') => html`${(ids || []).filter(g => GROUPS[g] && !(g === 'rmp' && isRmp(name)))
+  .map(g => html`<a class="grpbadge" href="#/group/${g}" style="--gc:${/^#[0-9a-f]{3,8}$/i.test(GROUPS[g].color || '') ? GROUPS[g].color : '#a875ff'}" title="${GROUPS[g].fullName || GROUPS[g].name}">${GROUPS[g].name}</a>`)}`;
+export const verifiedMark = a => a?.verified ? html`<span class="verified" title="Verified by Nightdrive" aria-label="Verified">✓</span>` : '';
+export const inGroup = (a, g) => (a?.groups || []).includes(g);
+
 export const rmpBadge = name => isRmp(name) ? html`<span class="rmpbadge" title="Remunerative Media Productions artist">RMP</span>` : '';
 
 // The ticket-stub card used for every show listing.

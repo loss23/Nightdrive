@@ -236,3 +236,18 @@ test('VIP guest list: claim once, limits, email lock, capacity, check-in shows V
   const ci = await h.checkIn(artist, { showId: 's1', code: m.codes[0] });
   assert.deepEqual([ci.ok, ci.vip, ci.guestOf], [true, true, 'Mom']);
 });
+
+test('claimAdmin: only listed, verified emails; creates the RMP group once', async () => {
+  const db = makeDb(), stripe = makeStripe();
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://app.test', adminEmails: 'Boss@Example.com, other@x.dev' });
+  await assert.rejects(h.claimAdmin({ uid: 'u1', email: 'nope@x.dev', emailVerified: true }), /isn’t on the admin list/);
+  await assert.rejects(h.claimAdmin({ uid: 'u1', email: 'boss@example.com', emailVerified: false }), /Verify your email/);
+  assert.deepEqual(await h.claimAdmin({ uid: 'u1', email: 'boss@example.com', emailVerified: true, name: 'Boss' }), { admin: true });
+  assert.equal(db.read('admins/u1').email, 'boss@example.com');
+  assert.equal(db.read('groups/rmp').fullName, 'Remunerative Media Productions');
+  db.put('groups/rmp', { ...db.read('groups/rmp'), description: 'edited' });
+  await h.claimAdmin({ uid: 'u2', email: 'other@x.dev', emailVerified: true });
+  assert.equal(db.read('groups/rmp').description, 'edited'); // not overwritten
+  const none = makeHandlers({ db, stripe, FieldValue, appUrl: '' });
+  await assert.rejects(none.claimAdmin({ uid: 'u3', email: 'a@b.c' }), /No admin emails/);
+});

@@ -6,7 +6,7 @@ import * as L from '../logic.js';
 
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
 
-export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random }) {
+export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '' }) {
   const inc = n => FieldValue.increment(n);
   const ts = () => FieldValue.serverTimestamp();
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
@@ -422,5 +422,24 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     });
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip };
+  // ---------- admins ----------
+  // The first admin: someone signed in with an email from the server's ADMIN_EMAILS list. After that,
+  // admins add other admins in the app (firestore.rules lets admins write admins/{uid}).
+  async function claimAdmin(user) {
+    const list = String(adminEmails || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
+    if (!list.length) fail('failed-precondition', 'No admin emails are set on the server yet.');
+    if (!user.email || !list.includes(String(user.email).toLowerCase())) fail('permission-denied', 'This account isn’t on the admin list. Ask an admin to add you.');
+    if (user.emailVerified === false) fail('permission-denied', 'Verify your email address first, or sign in with Google.');
+    await db.doc(`admins/${user.uid}`).set({ name: user.name || '', email: user.email, addedBy: 'server', at: ts() }, { merge: true });
+    if (!(await get('groups/rmp'))) {
+      await db.doc('groups/rmp').set({
+        name: 'RMP', fullName: 'Remunerative Media Productions', color: '#ff4fa3', logoURL: 'images/rmp-logo.jpg',
+        site: 'https://loss23.github.io/RMPro/', description: 'A joint venture production team in Huntsville, Alabama and Atlanta, Georgia, supporting artists in music and media.',
+        createdAt: ts(),
+      });
+    }
+    return { admin: true };
+  }
+
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin };
 }
