@@ -800,3 +800,5 @@ h1 .verified { font-size: .5em; }
   .kpis > div:nth-child(2n) { border-right: 0; }
   .kpis > div:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
 }
+
+.row.between { justify-content: space-between; align-items: center; }
