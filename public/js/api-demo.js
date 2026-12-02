@@ -1,0 +1,233 @@
+// Demo mode: runs the real server logic (server/handlers.js) in the browser against an in-memory
+// database saved to localStorage, with a pretend Stripe. Used until firebase-config.js is filled in.
+import { makeDb, FieldValue } from './server/mockdb.js';
+import { makeHandlers } from './server/handlers.js';
+import { toMs, ticketCode } from './logic.js';
+
+const KEY = 'nightdrive_demo_v1', UKEY = 'nightdrive_demo_uid';
+const db = makeDb();
+const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
+
+let uid = localStorage.getItem(UKEY) || null;
+const listeners = new Set();
+const user = () => uid ? { uid, name: db.read(`users/${uid}`)?.name || 'Guest', email: db.read(`users/${uid}`)?.email || '' } : null;
+
+const rid = () => Math.random().toString(36).slice(2, 12);
+const stripe = {
+  accounts: {
+    create: async () => { const id = 'acct_' + rid(); db.put(`demo_accounts/${id}`, { ready: false }); return { id }; },
+    retrieve: async id => ({ id, details_submitted: !!db.read(`demo_accounts/${id}`)?.ready, capabilities: { transfers: db.read(`demo_accounts/${id}`)?.ready ? 'active' : 'inactive' }, metadata: {} }),
+    createLoginLink: async () => ({ url: '#/payouts?dash=1' }),
+  },
+  accountLinks: { create: async o => ({ url: `#/demo-onboard/${o.account}` }) },
+  checkout: { sessions: { create: async o => { const id = 'cs_' + rid(); db.put(`demo_sessions/${id}`, { ...o, id, uid }); return { id, url: `#/demo-pay/${id}` }; } } },
+  refunds: { create: async o => { db.put(`demo_refunds/${rid()}`, o); return { id: 're_' + rid() }; } },
+};
+const server = makeHandlers({ db, stripe, FieldValue, appUrl: '' });
+
+const all = (col, pred = () => true) => [...db.store.entries()]
+  .filter(([p]) => p.startsWith(col + '/') && p.split('/').length === 2)
+  .map(([p, d]) => ({ id: p.split('/')[1], ...structuredClone(d) })).filter(pred);
+const one = path => { const d = db.read(path); return d ? { id: path.split('/').pop(), ...structuredClone(d) } : null; };
+const need = () => { if (!uid) throw new Error('Sign in first.'); return uid; };
+const strip = o => { const { id, ...rest } = o; return rest; };
+const s = fn => async (...a) => { try { return await fn(...a); } finally { save(); } };
+
+if (!load()) { seed(); save(); }
+
+export const api = {
+  demo: true,
+  get user() { return user(); },
+  onAuth(cb) { listeners.add(cb); cb(user()); return () => listeners.delete(cb); },
+  _emit() { listeners.forEach(cb => cb(user())); },
+  demoPeople: () => [
+    { uid: 'demo-fan', label: 'Jay Park', note: 'Fan: follows a few artists, has tickets' },
+    { uid: 'demo-artist', label: 'Nova Reyes', note: 'Artist: hosts shows, sells merch, books studios' },
+    { uid: 'demo-studio', label: 'Gold Room Studios', note: 'Studio owner: rooms and bookings' },
+  ],
+  async signInAs(id) { uid = id; localStorage.setItem(UKEY, id); this._emit(); },
+  async signUpEmail(email, pass, name) {
+    const id = 'u_' + rid(); db.put(`users/${id}`, { name: name || email.split('@')[0], email, roles: [] }); save();
+    return this.signInAs(id);
+  },
+  async signInEmail(email) {
+    const hit = all('users', u => u.email === email)[0];
+    if (!hit) throw new Error('No demo account with that email. Create one instead.');
+    return this.signInAs(hit.id);
+  },
+  async signInGoogle() { return this.signInAs('demo-fan'); },
+  async signOut() { uid = null; localStorage.removeItem(UKEY); this._emit(); },
+  resetDemo() { localStorage.removeItem(KEY); localStorage.removeItem(UKEY); location.hash = '#/'; location.reload(); },
+
+  getUser: async id => one(`users/${id}`),
+  saveUser: s(async data => { const id = need(); db.store.set(`users/${id}`, { ...(db.read(`users/${id}`) || {}), ...data }); listeners.forEach(cb => cb(user())); }),
+
+  getArtist: async id => one(`artists/${id}`),
+  listArtists: async () => all('artists').sort((a, b) => a.name.localeCompare(b.name)),
+  saveArtist: s(async data => { const id = need(); db.store.set(`artists/${id}`, { ...(db.read(`artists/${id}`) || {}), ...strip(data) }); }),
+
+  getStudio: async id => one(`studios/${id}`),
+  listStudios: async () => all('studios').sort((a, b) => a.name.localeCompare(b.name)),
+  saveStudio: s(async data => { const id = need(); db.store.set(`studios/${id}`, { ...(db.read(`studios/${id}`) || {}), ...strip(data), ownerId: id }); }),
+  listRooms: async studioId => all('rooms', r => r.studioId === studioId).sort((a, b) => a.rate - b.rate),
+  saveRoom: s(async r => { const id = r.id || rid(); db.store.set(`rooms/${id}`, { ...strip(r), studioId: need() }); return id; }),
+  deleteRoom: s(async id => { db.store.delete(`rooms/${id}`); }),
+  getBusy: async (roomId, date) => db.read(`busy/${roomId}_${date}`)?.slots || [],
+
+  listUpcomingShows: async () => all('shows', x => toMs(x.startsAt) > Date.now() - 6 * 3600e3 && x.status !== 'cancelled').sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
+  getShow: async id => one(`shows/${id}`),
+  showsByArtist: async id => all('shows', x => x.artistId === id).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
+  saveShow: s(async sh => {
+    const me = need(), id = sh.id || rid(), prev = db.read(`shows/${id}`) || { status: 'scheduled', sold: 0, gross: 0, checkedIn: 0 };
+    if (prev.capacity !== undefined && sh.capacity && sh.capacity < (prev.sold || 0)) throw new Error(`Capacity can’t go below the ${prev.sold} tickets already sold.`);
+    db.store.set(`shows/${id}`, { ...prev, ...strip(sh), artistId: me });
+    return id;
+  }),
+  deleteShow: s(async id => { if (db.read(`shows/${id}`)?.sold) throw new Error('Tickets are sold. Cancel the show instead so fans get refunds.'); db.store.delete(`shows/${id}`); }),
+  recordView: s(async id => { if (uid && !db.read(`views/${id}_${uid}`)) db.put(`views/${id}_${uid}`, { showId: id, at: Date.now() }); }),
+  countViews: async id => all('views', v => v.showId === id).length,
+
+  listMerch: async artistId => all('merch', m => m.artistId === artistId),
+  getMerch: async id => one(`merch/${id}`),
+  saveMerch: s(async m => { const id = m.id || rid(); db.store.set(`merch/${id}`, { ...(db.read(`merch/${id}`) || {}), ...strip(m), artistId: need() }); return id; }),
+  deleteMerch: s(async id => { db.store.delete(`merch/${id}`); }),
+
+  follow: s(async a => { const me = need(); db.put(`follows/${me}_${a.id}`, { fanId: me, artistId: a.id, artistName: a.name, at: Date.now() }); }),
+  unfollow: s(async artistId => { db.store.delete(`follows/${need()}_${artistId}`); }),
+  myFollows: async () => uid ? all('follows', f => f.fanId === uid) : [],
+  followerCount: async artistId => all('follows', f => f.artistId === artistId).length,
+
+  myTickets: async () => uid ? all('tickets', t => t.fanId === uid) : [],
+  ticketsForShow: async showId => all('tickets', t => t.showId === showId && t.artistId === uid),
+  myOrders: async () => uid ? all('orders', o => o.fanId === uid && o.status !== 'pending' && o.status !== 'expired') : [],
+  ordersForArtist: async () => all('orders', o => o.artistId === uid && ['paid', 'shipped'].includes(o.status)),
+  getOrder: async id => one(`orders/${id}`),
+  markShipped: s(async (id, tracking) => { const o = db.read(`orders/${id}`); db.store.set(`orders/${id}`, { ...o, status: 'shipped', tracking, shippedAt: Date.now() }); }),
+  bookingsAsArtist: async () => all('bookings', b => b.artistId === uid && b.status !== 'expired'),
+  bookingsAsStudio: async () => all('bookings', b => b.studioId === uid && ['confirmed', 'cancelled', 'completed'].includes(b.status)),
+  getBooking: async id => one(`bookings/${id}`),
+
+  payoutInfo: async () => server.payoutStatus(user()),
+  startPayouts: s(async () => server.connectOnboard(user())),
+  checkout: s(async data => server.checkout(user(), data)),
+  cancelBooking: s(async id => server.cancelBooking(user(), { bookingId: id })),
+  checkIn: s(async (showId, code) => server.checkIn(user(), { showId, code })),
+  cancelShow: s(async showId => server.cancelShow(user(), { showId })),
+  async upload(blob) { return new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); }); },
+
+  // demo-only: pretend Stripe pages
+  demoSession: async id => one(`demo_sessions/${id}`),
+  demoPay: s(async id => {
+    const ses = db.read(`demo_sessions/${id}`);
+    const amount = ses.line_items.reduce((a, l) => a + l.price_data.unit_amount * l.quantity, 0);
+    await server.handleEvent({ id: 'evt_' + id, type: 'checkout.session.completed', data: { object: {
+      id, payment_status: 'paid', metadata: ses.metadata, payment_intent: 'pi_' + id, amount_total: amount,
+      customer_details: { email: user()?.email || 'demo@example.com' },
+      collected_information: ses.shipping_address_collection ? { shipping_details: { name: user()?.name, address: { line1: '1500 W Demo St', city: 'Chicago', state: 'IL', postal_code: '60622', country: 'US' } } } : null,
+    } } });
+    db.store.delete(`demo_sessions/${id}`);
+    return ses.success_url.slice(ses.success_url.indexOf('#'));
+  }),
+  demoAbandon: s(async id => {
+    const ses = db.read(`demo_sessions/${id}`);
+    await server.handleEvent({ type: 'checkout.session.expired', data: { object: { id, metadata: ses.metadata } } });
+    db.store.delete(`demo_sessions/${id}`);
+    return ses.cancel_url.slice(ses.cancel_url.indexOf('#'));
+  }),
+  demoFinishOnboarding: s(async acct => {
+    db.put(`demo_accounts/${acct}`, { ready: true });
+    await server.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, capabilities: { transfers: 'active' }, metadata: { uid } } } });
+  }),
+};
+
+// ---------------- seed data ----------------
+function seed() {
+  const C = { lat: 41.8781, lng: -87.6298 };
+  const at = (days, hour) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
+  const put = (p, d) => db.put(p, d);
+  const people = [
+    ['demo-fan', 'Jay Park', ['fan']], ['demo-artist', 'Nova Reyes', ['fan', 'artist']], ['demo-studio', 'Marisol Gold', ['studio']],
+  ];
+  for (const [id, name, roles] of people) put(`users/${id}`, { name, email: id + '@demo.nightdrive', roles, city: 'Chicago', lat: C.lat, lng: C.lng });
+
+  const artists = [
+    ['demo-artist', 'Nova Reyes', 'Alt R&B', 'Pilsen', 'Late-night R&B with live keys and a four-piece band. New EP “Static Bloom” out now.'],
+    ['a-kilo', 'Kilo Varsity', 'Hip-hop', 'Bronzeville', 'South Side rapper and producer. Every beat on the last tape came from a single crate of soul 45s.'],
+    ['a-paper', 'Paper Saints', 'Indie rock', 'Logan Square', 'Three-piece guitar band. Loud, fast, sing-along choruses.'],
+    ['a-dune', 'DJ Dune', 'House', 'West Loop', 'Chicago house sets that run four hours and never let up.'],
+    ['a-wren', 'Wren & The Wire', 'Folk', 'Andersonville', 'Harmony-heavy folk duo with a fiddle and a broken metronome.'],
+    ['a-mo', 'Mo Gutierrez', 'Latin jazz', 'Humboldt Park', 'Trumpet-led Latin jazz sextet. Dance floor guaranteed.'],
+  ];
+  for (const [id, name, genre, hood, bio] of artists) put(`artists/${id}`, { name, genre, city: 'Chicago', hood, bio, payoutsReady: true, links: '' });
+  for (const [id] of artists) put(`payouts/${id}`, { stripeAccountId: 'acct_' + id, ready: true });
+
+  const venues = [
+    ['The Hideaway', '1354 W Wabansia Ave, Chicago', 41.9135, -87.6626], ['Empty Bottle', '1035 N Western Ave, Chicago', 41.9002, -87.6866],
+    ['Thalia Hall', '1807 S Allport St, Chicago', 41.8576, -87.6588], ['Sleeping Village', '3734 W Belmont Ave, Chicago', 41.9393, -87.7203],
+    ['Evanston SPACE', '1245 Chicago Ave, Evanston', 42.0405, -87.6812], ['Garfield Park Conservatory lawn', '300 N Central Park Ave, Chicago', 41.8863, -87.7171],
+    ['Rhythm Room', '1129 Chicago Ave, Oak Park', 41.8954, -87.8012],
+  ];
+  const shows = [
+    ['sh1', 'demo-artist', 'Static Bloom release night', 2, 0, 20, 2000, 180, 142, 0],
+    ['sh2', 'a-kilo', 'Crate Tape live', 4, 1, 21, 1500, 250, 88, 0],
+    ['sh3', 'a-paper', 'Paper Saints w/ Heavy Lid', 5, 3, 20, 1200, 300, 300, 0],
+    ['sh4', 'a-dune', 'Day party: house all afternoon', 6, 5, 15, 0, 0, 64, 0],
+    ['sh5', 'a-wren', 'Songs for short days', 9, 4, 19, 1800, 120, 40, 0],
+    ['sh6', 'a-mo', 'Noche de trompeta', 11, 2, 21, 2500, 400, 120, 0],
+    ['sh7', 'demo-artist', 'Nova Reyes: acoustic set', 16, 6, 20, 1500, 90, 22, 0],
+    ['sh8', 'a-kilo', 'Beat battle + open mic', 20, 1, 22, 500, 200, 15, 0],
+    ['sh-past', 'demo-artist', 'Winter warm-up', -12, 1, 20, 1500, 150, 131, 118],
+  ];
+  const art = Object.fromEntries(artists.map(a => [a[0], a]));
+  for (const [id, aid, title, days, v, hour, price, cap, sold, inn] of shows) {
+    const [venue, address, lat, lng] = venues[v];
+    put(`shows/${id}`, { artistId: aid, artistName: art[aid][1], genre: art[aid][2], title, venue, address, city: address.split(', ').pop(), lat, lng,
+      startsAt: at(days, hour), price, capacity: cap, sold, gross: sold * price, checkedIn: inn, status: 'scheduled',
+      desc: 'Doors open an hour before. All ages unless the venue says otherwise.' });
+    for (let i = 0; i < Math.round(sold * 2.3); i++) put(`views/${id}_v${i}`, { showId: id, at: Date.now() });
+  }
+  const tix = (showId, fanId, n) => { const sh = db.read(`shows/${showId}`); for (let i = 0; i < n; i++) { const code = ticketCode(); put(`tickets/${code}`, { code, showId, artistId: sh.artistId, fanId, fanName: 'Jay Park', showTitle: sh.title, artistName: sh.artistName, venue: sh.venue, startsAt: sh.startsAt, price: sh.price, status: showId === 'sh-past' ? 'used' : 'valid', createdAt: Date.now() }); } };
+  tix('sh1', 'demo-fan', 2); tix('sh3', 'demo-fan', 1); tix('sh-past', 'demo-fan', 1);
+  for (const a of ['demo-artist', 'a-kilo', 'a-paper']) put(`follows/demo-fan_${a}`, { fanId: 'demo-fan', artistId: a, artistName: art[a][1], at: Date.now() });
+  for (let i = 0; i < 412; i++) put(`follows/f${i}_demo-artist`, { fanId: 'f' + i, artistId: 'demo-artist', artistName: 'Nova Reyes', at: Date.now() });
+  for (let i = 0; i < 37; i++) put(`follows/f${i}_a-kilo`, { fanId: 'f' + i, artistId: 'a-kilo', artistName: 'Kilo Varsity', at: Date.now() });
+
+  const merch = [
+    ['m1', 'demo-artist', 'Static Bloom tee', 2800, ['S', 'M', 'L', 'XL'], 40, 23], ['m2', 'demo-artist', 'Static Bloom vinyl', 3000, [], 25, 18],
+    ['m3', 'demo-artist', 'Tour poster, signed', 1500, [], 12, 9], ['m4', 'a-kilo', 'Crate Tape cassette', 1200, [], 50, 30],
+    ['m5', 'a-paper', 'Paper Saints hoodie', 4500, ['M', 'L', 'XL'], 20, 6],
+  ];
+  for (const [id, aid, name, price, sizes, stock, sold] of merch) put(`merch/${id}`, { artistId: aid, name, price, sizes, stock, sold, desc: '' });
+  put('orders/o1', { fanId: 'demo-fan', fanName: 'Jay Park', artistId: 'demo-artist', artistName: 'Nova Reyes', lines: [{ merchId: 'm1', name: 'Static Bloom tee', size: 'L', qty: 1, unit: 2800 }], total: 2800, status: 'paid', createdAt: Date.now() - 86400e3, shipping: { name: 'Jay Park', address: { line1: '1500 W Demo St', city: 'Chicago', state: 'IL', postal_code: '60622' } } });
+  put('orders/o2', { fanId: 'f3', fanName: 'Ari L.', artistId: 'demo-artist', artistName: 'Nova Reyes', lines: [{ merchId: 'm2', name: 'Static Bloom vinyl', size: null, qty: 2, unit: 3000 }], total: 6000, status: 'shipped', tracking: 'USPS 9400 1000 0000', createdAt: Date.now() - 5 * 86400e3, shipping: { name: 'Ari L.', address: { line1: '22 Elm', city: 'Evanston', state: 'IL', postal_code: '60201' } } });
+
+  const studios = [
+    ['demo-studio', 'Gold Room Studios', '2130 W Fulton St, Chicago', 41.8866, -87.6812, 10, 24, 'Two tracking rooms with a Neve sidecar, plate reverb and a lot of vintage keys. Engineers available on request.'],
+    ['st-lowend', 'Low End Lab', '4401 N Ravenswood Ave, Chicago', 41.9618, -87.6747, 12, 24, 'Hip-hop and R&B focused. Vocal booth, Pro Tools, and an MPC wall for producers.'],
+    ['st-attic', 'The Attic', '1550 N Milwaukee Ave, Chicago', 41.9095, -87.6772, 9, 22, 'Small, cheap and friendly. Great for demos, podcasts and rehearsals.'],
+  ];
+  for (const [id, name, address, lat, lng, open, close, bio] of studios) {
+    put(`studios/${id}`, { ownerId: id, name, address, city: 'Chicago', lat, lng, openHour: open, closeHour: close, openDays: [0, 1, 2, 3, 4, 5, 6], bio, payoutsReady: true });
+    put(`payouts/${id}`, { stripeAccountId: 'acct_' + id, ready: true });
+  }
+  const rooms = [
+    ['r1', 'demo-studio', 'Room A (live room)', 7500, 50, 3, 'Neve 1073 pair, Ludwig kit, Rhodes Mk I, isolation booth'],
+    ['r2', 'demo-studio', 'Room B (mix room)', 5000, 30, 2, 'ATC monitors, outboard compression, vocal booth'],
+    ['r3', 'st-lowend', 'Vocal booth', 4000, 50, 2, 'U87, Avalon 737, Pro Tools'],
+    ['r4', 'st-lowend', 'Production suite', 6000, 50, 2, 'MPC Live, SP-404, Juno-106, Yamaha HS8s'],
+    ['r5', 'st-attic', 'The Attic', 2500, 25, 1, 'Small live room, PA and a backline drum kit'],
+  ];
+  for (const [id, sid, name, rate, depositPct, minHours, gear] of rooms) put(`rooms/${id}`, { studioId: sid, name, rate, depositPct, minHours, gear, active: true });
+
+  // a few existing bookings so studio calendar isn't empty
+  const day = d => { const x = new Date(); x.setDate(x.getDate() + d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const bk = (id, room, d, start, hours, artistId, artistName) => {
+    const r = db.read(`rooms/${room}`), st = db.read(`studios/${r.studioId}`), total = r.rate * hours, deposit = Math.round(total * r.depositPct / 100);
+    put(`bookings/${id}`, { studioId: r.studioId, studioName: st.name, roomId: room, roomName: r.name, artistId, artistName, date: day(d), start, hours, rate: r.rate, total, deposit, depositPct: r.depositPct, balanceDue: total - deposit, status: 'confirmed', paymentIntent: 'pi_seed_' + id, createdAt: Date.now() });
+    const bp = `busy/${room}_${day(d)}`, prev = db.read(bp)?.slots || [];
+    put(bp, { roomId: room, studioId: r.studioId, date: day(d), slots: [...prev, { bookingId: id, start, hours, status: 'confirmed' }] });
+  };
+  bk('b1', 'r1', 1, 12, 4, 'a-paper', 'Paper Saints'); bk('b2', 'r1', 3, 18, 5, 'a-kilo', 'Kilo Varsity'); bk('b3', 'r2', 2, 14, 3, 'demo-artist', 'Nova Reyes');
+  bk('b4', 'r4', 5, 15, 4, 'demo-artist', 'Nova Reyes'); bk('b5', 'r2', 8, 11, 2, 'a-wren', 'Wren & The Wire');
+}

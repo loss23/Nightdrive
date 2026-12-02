@@ -1,0 +1,77 @@
+// "My stuff": shows from artists you follow, your tickets, who you follow, merch orders. Plus the after-payment page.
+import { html, $, $$, fmt, money, avatar, toast, modal, raw } from '../ui.js';
+import { qrSvg, ticketPayload } from '../qr.js';
+import { toMs } from '../logic.js';
+import { stubList, tabs, empty, statusChip } from './parts.js';
+
+export async function me(ctx, params) {
+  if (!ctx.requireUser()) return;
+  const tab = params.tab || 'shows';
+  const [follows, tickets, orders, upcoming] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows()]);
+  if (ctx.stale()) return;
+  const fset = new Set(follows.map(f => f.artistId));
+  const fromFollowed = upcoming.filter(s => fset.has(s.artistId));
+  const liveT = tickets.filter(t => toMs(t.startsAt) > Date.now() - 6 * 3600e3 && t.status !== 'refunded');
+
+  let body;
+  if (tab === 'shows') body = fromFollowed.length ? stubList(fromFollowed)
+    : empty(follows.length ? 'The artists you follow have no upcoming shows yet.' : 'Follow artists to see their shows here.', html`<a class="btn" href="#/artists">Find artists</a>`);
+  if (tab === 'tickets') {
+    const byShow = {};
+    for (const t of tickets.sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))) (byShow[t.showId] ||= []).push(t);
+    const groups = Object.values(byShow);
+    const up = groups.filter(g => toMs(g[0].startsAt) > Date.now() - 6 * 3600e3), past = groups.filter(g => !up.includes(g));
+    const card = g => html`<article class="ticket ${g.every(t => t.status !== 'valid') ? 'dim' : ''}">
+      <div class="tear" aria-hidden="true"><span class="tday">${fmt.day(g[0].startsAt)}</span><span class="tnum">${fmt.dnum(g[0].startsAt)}</span><span class="tmon">${fmt.mon(g[0].startsAt)}</span></div>
+      <div class="sbody"><span class="sartist">${g[0].artistName}</span><a class="stitle" href="#/show/${g[0].showId}">${g[0].showTitle}</a>
+        <span class="smeta">${fmt.time(g[0].startsAt)} at ${g[0].venue}</span>
+        <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}</span></li>`)}</ul>
+        <span class="hint">At the door, tap a code to show it full size. Each code lets one person in.</span></div></article>`;
+    body = tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
+      ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
+      : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`);
+  }
+  if (tab === 'following') body = follows.length ? html`<ul class="roster">${follows.map(f => html`<li><a href="#/artist/${f.artistId}">${avatar(f.artistName)}<span><b>${f.artistName}</b><span class="muted">${fromFollowed.filter(s => s.artistId === f.artistId).length} upcoming</span></span></a></li>`)}</ul>`
+    : empty('You aren’t following anyone yet.', html`<a class="btn" href="#/artists">Find artists</a>`);
+  if (tab === 'merch') body = orders.length ? html`<table class="tbl"><thead><tr><th>Date</th><th>Artist</th><th>Items</th><th class="num">Total</th><th>Status</th></tr></thead><tbody>
+      ${orders.sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)).map(o => html`<tr><td>${fmt.date(o.createdAt)}</td><td><a href="#/artist/${o.artistId}">${o.artistName}</a></td>
+        <td>${o.lines.map(l => `${l.qty}× ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td><td class="num">${money(o.total)}</td>
+        <td>${statusChip(o.status)}${o.tracking ? html`<br><span class="small muted">${o.tracking}</span>` : ''}</td></tr>`)}</tbody></table>`
+    : empty('No merch orders yet.');
+
+  ctx.main.innerHTML = String(html`<section class="page">
+    <h1 class="poster">My stuff</h1>
+    ${tabs([['shows', `Shows from artists I follow (${fromFollowed.length})`], ['tickets', `Tickets (${liveT.length})`], ['following', `Following (${follows.length})`], ['merch', `Merch orders (${orders.length})`]], tab, '#/me')}
+    ${body}
+  </section>`);
+  $$('.qrbtn').forEach(b => b.onclick = () => {
+    const t = tickets.find(x => x.code === b.dataset.code);
+    modal(html`<div class="qrbig">
+      <p class="muted">${t.artistName}: ${t.showTitle}<br>${fmt.date(t.startsAt)}, ${fmt.time(t.startsAt)}</p>
+      ${raw(qrSvg(ticketPayload(t.code)))}
+      <p><code class="bigcode">${t.code}</code> ${statusChip(t.status)}</p>
+      <p class="hint">Turn your screen brightness up so the door scanner can read it.</p>
+      <button class="btn ghost" data-close>Done</button></div>`);
+  });
+}
+
+// Stripe sends people back here after paying.
+export async function paid(ctx, params) {
+  const { kind, id } = params;
+  let msg = 'Payment received.', next = '#/me';
+  if (kind === 'ticket') { msg = 'You’re going. Your tickets are in My stuff.'; next = '#/me?tab=tickets'; }
+  if (kind === 'merch') { localStorage.removeItem('bl_cart'); msg = 'Order placed. The artist will ship it to the address you entered.'; next = '#/me?tab=merch'; }
+  if (kind === 'booking') {
+    msg = 'Deposit paid. Your session is booked.'; next = '#/dash?tab=sessions';
+    // the webhook usually lands within a second or two
+    for (let i = 0; i < 6; i++) {
+      const b = await ctx.api.getBooking(id).catch(() => null);
+      if (b?.status === 'confirmed') { msg = `Booked: ${b.roomName} at ${b.studioName}, ${fmt.dayOf(b.date)}. Pay the ${money(b.balanceDue)} balance at the studio.`; break; }
+      if (b?.status === 'cancelled') { msg = 'That time was taken before your payment finished, so your deposit was refunded.'; break; }
+      await new Promise(r => setTimeout(r, 1200));
+    }
+  }
+  if (ctx.stale()) return;
+  ctx.main.innerHTML = String(html`<section class="page narrow done"><h1 class="poster">Thanks</h1><p class="lede">${msg}</p><a class="btn" href="${next}">Continue</a></section>`);
+  toast('Payment complete', 'good');
+}

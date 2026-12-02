@@ -1,0 +1,126 @@
+// Small UI helpers shared by every view.
+import { toMs, money } from './logic.js';
+export { money };
+
+export const $ = (s, r = document) => r.querySelector(s);
+export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
+class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
+export const raw = s => new Raw(String(s ?? ''));
+const part = v => v == null || v === false ? '' : v instanceof Raw ? v.s : Array.isArray(v) ? v.map(part).join('') : esc(v);
+// html`...` escapes every interpolated value unless it is itself html`` / raw()
+export const html = (strings, ...vals) => new Raw(strings.reduce((a, s, i) => a + s + (i < vals.length ? part(vals[i]) : ''), ''));
+
+export function toast(msg, kind = '') {
+  let box = $('#toasts');
+  if (!box) { box = document.createElement('div'); box.id = 'toasts'; box.setAttribute('role', 'status'); document.body.append(box); }
+  const t = document.createElement('div');
+  t.className = 'toast ' + kind;
+  t.textContent = msg;
+  box.append(t);
+  setTimeout(() => t.remove(), 4200);
+}
+
+export function modal(content, { wide = false } = {}) {
+  const d = document.createElement('dialog');
+  d.className = 'modal' + (wide ? ' wide' : '');
+  d.innerHTML = String(content);
+  document.body.append(d);
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
+  d.showModal();
+  return d;
+}
+
+export function confirmBox(message, yes = 'Confirm', danger = false) {
+  return new Promise(res => {
+    const d = modal(html`<p class="lede">${message}</p><div class="row end"><button class="btn ghost" data-close>Keep it</button><button class="btn ${danger ? 'danger' : ''}" id="yes">${yes}</button></div>`);
+    let ok = false;
+    $('#yes', d).onclick = () => { ok = true; d.close(); };
+    d.addEventListener('close', () => res(ok));
+  });
+}
+
+const DAY = { weekday: 'short' }, MON = { month: 'short' };
+export const fmt = {
+  day: t => new Date(toMs(t)).toLocaleDateString(undefined, DAY),
+  mon: t => new Date(toMs(t)).toLocaleDateString(undefined, MON),
+  dnum: t => new Date(toMs(t)).getDate(),
+  date: t => new Date(toMs(t)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
+  long: t => new Date(toMs(t)).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+  time: t => new Date(toMs(t)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+  ymd: d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; },
+  dayOf: ymd => new Date(ymd + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
+  miles: m => m == null ? '' : m < 1 ? 'under a mile' : `${m < 10 ? m.toFixed(1) : Math.round(m)} mi`,
+  pct: (a, b) => b ? Math.round(100 * a / b) + '%' : '—',
+};
+
+export const dollarsToCents = v => Math.round(parseFloat(String(v).replace(/[^0-9.]/g, '')) * 100) || 0;
+export const centsToDollars = c => c ? (c / 100).toFixed(2).replace(/\.00$/, '') : '';
+
+// Address → coordinates using OpenStreetMap's free geocoder.
+export async function geocode(q) {
+  q = String(q || '').trim();
+  if (!q) return null;
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } });
+    const [hit] = await r.json();
+    if (!hit) return null;
+    const a = hit.address || {};
+    return { lat: +hit.lat, lng: +hit.lon, city: a.city || a.town || a.village || a.county || q, label: hit.display_name };
+  } catch { return null; }
+}
+
+export function myLocation() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Your browser can’t share location. Type a city instead.'));
+    navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude, city: 'Your location' }),
+      () => rej(new Error('Location is blocked. Type a city instead.')), { timeout: 10000, maximumAge: 600000 });
+  });
+}
+
+// Shrinks a photo before upload so pages stay fast.
+export function shrinkImage(file, max = 1200) {
+  return new Promise((res, rej) => {
+    if (!file?.type?.startsWith('image/')) return rej(new Error('Choose an image file.'));
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b => b ? res(b) : rej(new Error('Couldn’t read that image.')), 'image/jpeg', 0.85);
+      URL.revokeObjectURL(img.src);
+    };
+    img.onerror = () => rej(new Error('Couldn’t read that image.'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+export function icsFile(show) {
+  const z = t => new Date(toMs(t)).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const end = toMs(show.startsAt) + 3 * 3600e3;
+  const body = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Nightdrive//EN', 'BEGIN:VEVENT', `UID:${show.id}@nightdrive`, `DTSTAMP:${z(Date.now())}`,
+    `DTSTART:${z(show.startsAt)}`, `DTEND:${z(end)}`, `SUMMARY:${show.artistName}: ${show.title}`.replace(/[,;]/g, ' '),
+    `LOCATION:${[show.venue, show.address].filter(Boolean).join(' ').replace(/[,;]/g, ' ')}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], { type: 'text/calendar' }));
+  a.download = (show.title || 'show').replace(/\W+/g, '-') + '.ics';
+  a.click();
+}
+
+export const mapsLink = s => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([s.venue, s.address, s.city].filter(Boolean).join(', '))}`;
+
+export function avatar(name, url, cls = '') {
+  if (url) return html`<img class="av ${cls}" src="${url}" alt="" loading="lazy">`;
+  const ini = String(name || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  return html`<span class="av ${cls}" aria-hidden="true">${ini}</span>`;
+}
+
+export const busy = async (btn, fn) => {
+  const label = btn.innerHTML;
+  btn.disabled = true; btn.classList.add('wait');
+  try { return await fn(); } catch (e) { toast(e.message || 'Something went wrong.', 'bad'); } finally { btn.disabled = false; btn.classList.remove('wait'); btn.innerHTML = label; }
+};

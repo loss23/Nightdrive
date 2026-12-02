@@ -1,0 +1,81 @@
+// Pieces shared across views.
+import { html, fmt, money, toast, busy, $ } from '../ui.js';
+import { toMs } from '../logic.js';
+
+// The ticket-stub card used for every show listing.
+export function stub(s, { dist = null, mine = false } = {}) {
+  const left = s.capacity ? s.capacity - (s.sold || 0) : null;
+  const status = s.status === 'cancelled' ? 'Cancelled' : left === 0 ? 'Sold out' : left != null && left <= Math.max(10, s.capacity * 0.1) ? `${left} left` : null;
+  const past = toMs(s.startsAt) < Date.now() - 6 * 3600e3;
+  return html`<a class="stub ${status === 'Sold out' || s.status === 'cancelled' || past ? 'dim' : ''}" href="#/show/${s.id}">
+    <span class="tear" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></span>
+    <span class="sbody">
+      <span class="sartist">${s.artistName}</span>
+      <span class="stitle">${s.title}</span>
+      <span class="smeta">${fmt.time(s.startsAt)} at ${s.venue}${dist != null ? html`<span class="dist">${fmt.miles(dist)}</span>` : ''}</span>
+      <span class="sfoot"><span class="price">${s.price ? money(s.price) : 'Free'}</span>${status ? html`<span class="flag">${status}</span>` : ''}${mine ? html`<span class="flag ink">Your show</span>` : ''}${past ? html`<span class="flag">Past</span>` : ''}</span>
+    </span>
+  </a>`;
+}
+
+export function stubList(shows, opts = {}) {
+  if (!shows.length) return '';
+  // group by month; each stub already shows its own date
+  const groups = [];
+  for (const s of shows) {
+    const key = new Date(toMs(s.startsAt)).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    if (groups.at(-1)?.key !== key) groups.push({ key, items: [] });
+    groups.at(-1).items.push(s);
+  }
+  return html`${groups.map(g => html`<section class="daygroup"><h2 class="dayhead">${g.key}</h2><div class="stubs">${g.items.map(s => stub(s, { dist: opts.dist?.(s), mine: opts.mine?.(s) }))}</div></section>`)}`;
+}
+
+export async function followButton(ctx, artist, el) {
+  const paint = async () => {
+    const follows = ctx.user ? await ctx.api.myFollows() : [];
+    const on = follows.some(f => f.artistId === artist.id);
+    el.innerHTML = String(html`<button class="btn ${on ? 'ghost' : ''}" aria-pressed="${on}">${on ? 'Following' : 'Follow'}</button>`);
+    $('button', el).onclick = e => {
+      if (!ctx.requireUser()) return;
+      busy(e.currentTarget, async () => {
+        if (on) { await ctx.api.unfollow(artist.id); toast(`Unfollowed ${artist.name}`); }
+        else { await ctx.api.follow(artist); toast(`Following ${artist.name}. Their shows now appear in My stuff.`); }
+        await paint();
+        el.dispatchEvent(new CustomEvent('follow-change'));
+      });
+    };
+  };
+  await paint();
+}
+
+export const field = (label, input, hint = '') => html`<label class="field"><span class="lbl">${label}</span>${input}${hint ? html`<span class="hint">${hint}</span>` : ''}</label>`;
+
+export function tabs(list, active, base) {
+  return html`<nav class="tabs" aria-label="Sections">${list.map(([k, l]) => html`<a href="${base}?tab=${k}" ${k === active ? html`aria-current="page"` : ''}>${l}</a>`)}</nav>`;
+}
+
+export const empty = (msg, action = '') => html`<div class="empty"><p>${msg}</p>${action}</div>`;
+
+export const statusChip = st => html`<span class="chip ${st}">${{ confirmed: 'Confirmed', cancelled: 'Cancelled', held: 'Awaiting payment', expired: 'Expired', paid: 'Paid', shipped: 'Shipped', valid: 'Valid', used: 'Checked in', refunded: 'Refunded', completed: 'Done' }[st] || st}</span>`;
+
+// Upload a photo into a hidden input next to the preview; resolves to URL on change.
+export function photoInput(name, url) {
+  return html`<div class="photo" data-photo>
+    <img src="${url || ''}" alt="" ${url ? '' : 'hidden'}>
+    <label class="btn ghost sm">${url ? 'Change photo' : 'Add photo'}<input type="file" accept="image/*" hidden></label>
+    <input type="hidden" name="${name}" value="${url || ''}">
+  </div>`;
+}
+export function wirePhotos(root, ctx) {
+  root.querySelectorAll('[data-photo]').forEach(box => {
+    const file = $('input[type=file]', box), hidden = $('input[type=hidden]', box), img = $('img', box);
+    file.onchange = async () => {
+      const { shrinkImage } = await import('../ui.js');
+      try {
+        const blob = await shrinkImage(file.files[0]);
+        const url = await ctx.api.upload(blob);
+        hidden.value = url; img.src = url; img.hidden = false;
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+  });
+}

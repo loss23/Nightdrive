@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nightdrive: local shows and studio time</title>
+  <meta name="description" content="Find live shows near you, follow artists, and book recording studio time.">
+  <meta name="theme-color" content="#120826">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Exo+2:wght@400..800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <a class="brand" href="#/">Nightdrive</a>
+    <button class="menu-btn" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav id="nav" aria-label="Main"></nav>
+  </header>
+  <div id="demo-bar" hidden></div>
+  <main id="main" tabindex="-1"><p class="loading">Loading…</p></main>
+  <footer class="foot">
+    <p>Nightdrive connects fans, artists and studios. Payments are processed by Stripe.</p>
+  </footer>
+  <script>
+    // Some embedded viewers block browser storage; fall back to memory so the app still runs.
+    for (const k of ['localStorage', 'sessionStorage']) {
+      try { window[k].setItem('_t', '1'); window[k].removeItem('_t'); }
+      catch { const m = new Map(); try { Object.defineProperty(window, k, { configurable: true, value: { getItem: x => m.has(x) ? m.get(x) : null, setItem: (x, v) => m.set(x, String(v)), removeItem: x => m.delete(x), clear: () => m.clear() } }); } catch {} }
+    }
+  </script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

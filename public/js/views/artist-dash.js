@@ -1,0 +1,318 @@
+// Artist desk: stats, shows, door check-in, merch + orders, studio sessions, profile.
+import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc } from '../ui.js';
+import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
+import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
+
+const TABS = [['stats', 'Stats'], ['shows', 'Shows'], ['checkin', 'Door check-in'], ['merch', 'Merch'], ['sessions', 'Studio sessions'], ['profile', 'Profile']];
+
+export async function dash(ctx, params) {
+  if (!ctx.requireUser()) return;
+  if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
+  const tab = params.tab || 'stats';
+  const view = { stats, shows, checkin, merch, sessions, profile }[tab] || stats;
+  const body = await view(ctx, params);
+  if (ctx.stale()) return;
+  const a = ctx.artist;
+  ctx.main.innerHTML = String(html`<section class="page">
+    <div class="deskhead"><h1 class="poster tight">${a.name}</h1><a class="linkish" href="#/artist/${ctx.user.uid}">View public page</a></div>
+    ${!a.payoutsReady ? html`<p class="note">Set up payouts so fans can buy tickets and merch and you get paid. <a href="#/payouts">Set up payouts</a></p>` : ''}
+    ${tabs(TABS, tab, '#/dash')}
+    <div id="tab">${body.html}</div>
+  </section>`);
+  body.wire?.(ctx.main);
+}
+
+// ---------- stats ----------
+async function stats(ctx) {
+  const uid = ctx.user.uid;
+  const [all, followers, orders] = await Promise.all([ctx.api.showsByArtist(uid), ctx.api.followerCount(uid), ctx.api.ordersForArtist()]);
+  const views = await Promise.all(all.map(s => ctx.api.countViews(s.id)));
+  all.forEach((s, i) => { s.views = views[i]; });
+  const now = Date.now();
+  const live = all.filter(s => s.status !== 'cancelled');
+  const past = live.filter(s => toMs(s.startsAt) < now - 6 * 3600e3), up = live.filter(s => !past.includes(s));
+  const sold = live.reduce((a, s) => a + (s.sold || 0), 0), gross = live.reduce((a, s) => a + (s.gross || 0), 0);
+  const merchGross = orders.reduce((a, o) => a + o.total, 0);
+  const pastSold = past.reduce((a, s) => a + (s.sold || 0), 0), pastIn = past.reduce((a, s) => a + (s.checkedIn || 0), 0);
+  const toShip = orders.filter(o => o.status === 'paid').length;
+  const rows = [...up, ...past.reverse()];
+  return { html: html`
+    <dl class="kpis">
+      <div><dt>Followers</dt><dd>${followers}</dd></div>
+      <div><dt>Tickets sold</dt><dd>${sold}</dd></div>
+      <div><dt>Ticket sales</dt><dd>${money(gross)}</dd></div>
+      <div><dt>Merch sales</dt><dd>${money(merchGross)}</dd></div>
+      <div><dt>Showed up</dt><dd>${fmt.pct(pastIn, pastSold)}</dd><span class="hint">of ticket holders at past shows</span></div>
+    </dl>
+    <p class="hint">Sales are before fees: Nightdrive keeps ${FEES.ticketPct}% of tickets and ${FEES.merchPct}% of merch, and Stripe charges its card fee. ${toShip ? html`<a href="#/dash?tab=merch">${toShip} merch order${toShip > 1 ? 's' : ''} to ship.</a>` : ''}</p>
+    <h2 class="h2">By show</h2>
+    ${rows.length ? html`<div class="tblwrap"><table class="tbl stats"><thead><tr><th>Date</th><th>Show</th><th class="num">Page views</th><th>Tickets sold</th><th class="num">Checked in</th><th class="num">Sales</th></tr></thead><tbody>
+      ${rows.map(s => {
+        const pct = s.capacity ? Math.min(100, Math.round(100 * (s.sold || 0) / s.capacity)) : null;
+        const isPast = past.includes(s);
+        return html`<tr class="${isPast ? 'past' : ''}"><td>${fmt.date(s.startsAt)}</td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
+        <td class="num">${s.views ?? '—'}</td>
+        <td><span class="bar" style="--p:${pct ?? 0}%"><span>${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</span></span>${pct != null ? html`<span class="small muted">${pct}% sold${s.views ? `, ${fmt.pct(s.sold || 0, s.views)} of viewers bought` : ''}</span>` : ''}</td>
+        <td class="num">${isPast || s.checkedIn ? `${s.checkedIn || 0}${s.sold ? ` (${fmt.pct(s.checkedIn || 0, s.sold)})` : ''}` : '—'}</td><td class="num">${money(s.gross || 0)}</td></tr>`;
+      })}</tbody></table></div>` : empty('Stats show up once you add a show.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>`)}
+  ` };
+}
+
+// ---------- shows ----------
+async function shows(ctx, params) {
+  const list = await ctx.api.showsByArtist(ctx.user.uid);
+  const now = Date.now();
+  const up = list.filter(s => toMs(s.startsAt) >= now - 6 * 3600e3), past = list.filter(s => !up.includes(s)).reverse();
+  const editing = params.edit ? list.find(s => s.id === params.edit) : params.new ? {} : null;
+  const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
+    <td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
+    <td class="acts">${s.status !== 'cancelled' && up.includes(s) ? html`<a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
+  return {
+    html: html`
+      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">Add a show</a></div>`}
+      <h2 class="h2">Upcoming</h2>
+      ${up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>Show</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
+      ${past.length ? html`<h2 class="h2">Past</h2><div class="tblwrap"><table class="tbl"><tbody>${past.map(row)}</tbody></table></div>` : ''}`,
+    wire(root) {
+      wireShowForm(ctx, editing, root);
+      $$('[data-cancel]', root).forEach(b => b.onclick = async () => {
+        const s = list.find(x => x.id === b.dataset.cancel);
+        if (!s.sold) {
+          if (!await confirmBox(`Delete “${s.title}”? No tickets have been sold.`, 'Delete show', true)) return;
+          return busy(b, async () => { await ctx.api.deleteShow(s.id); toast('Show deleted.'); ctx.go('#/dash?tab=shows&keep=1'); });
+        }
+        if (!await confirmBox(`Cancel “${s.title}”? All ${s.sold} ticket holders get a full refund, and the show stays listed as cancelled.`, 'Cancel show and refund', true)) return;
+        busy(b, async () => { const r = await ctx.api.cancelShow(s.id); toast(`Show cancelled. ${r.refundedPayments} payment${r.refundedPayments === 1 ? '' : 's'} refunded.`); ctx.go('#/dash?tab=shows&keep=1'); });
+      });
+    },
+  };
+}
+
+function showForm(s, ctx) {
+  const d = s.startsAt ? new Date(toMs(s.startsAt)) : null;
+  return html`<form class="card form" id="showForm">
+    <h2 class="h2">${s.id ? 'Edit show' : 'New show'}</h2>
+    ${field('Show title', html`<input name="title" required maxlength="80" value="${s.title || ''}" placeholder="Release night">`)}
+    <div class="grid2">
+      ${field('Date', html`<input name="date" type="date" required value="${d ? fmt.ymd(d) : ''}" min="${fmt.ymd(Date.now())}">`)}
+      ${field('Start time', html`<input name="time" type="time" required value="${d ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '20:00'}">`)}
+    </div>
+    ${field('Venue', html`<input name="venue" required maxlength="80" value="${s.venue || ''}">`)}
+    ${field('Venue address', html`<input name="address" maxlength="200" value="${s.address || ''}" placeholder="Street, city">`, 'Used to show your show to fans nearby.')}
+    <div class="grid2">
+      ${field('Ticket price ($)', html`<input name="price" inputmode="decimal" value="${centsToDollars(s.price)}" placeholder="0 for free">`, 'Leave at 0 for a free RSVP show.')}
+      ${field('Capacity', html`<input name="capacity" type="number" min="0" value="${s.capacity ?? ''}" placeholder="0 = no limit">`)}
+    </div>
+    ${field('Genre', html`<input name="genre" maxlength="60" value="${s.genre ?? ctx.artist.genre ?? ''}">`)}
+    ${field('Details for fans', html`<textarea name="desc" rows="3" maxlength="2000">${s.desc || ''}</textarea>`, 'Doors time, age limit, openers.')}
+    <div class="row end"><a class="btn ghost" href="#/dash?tab=shows">Close</a><button class="btn">${s.id ? 'Save changes' : 'Add show'}</button></div>
+  </form>`;
+}
+function wireShowForm(ctx, s, root) {
+  const f = $('#showForm', root);
+  if (!f) return;
+  f.scrollIntoView({ block: 'start' });
+  f.onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const v = Object.fromEntries(new FormData(f));
+      const price = dollarsToCents(v.price);
+      if (price && price < 100) throw new Error('Paid tickets must be at least $1.');
+      const startsAt = new Date(`${v.date}T${v.time}`).getTime();
+      if (!(startsAt > Date.now())) throw new Error('Pick a date and time in the future.');
+      const data = { id: s.id, title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), desc: v.desc.trim(), startsAt, artistName: ctx.artist.name };
+      if (data.address && data.address !== s.address) {
+        const g = await geocode(data.address);
+        if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
+        else toast('Couldn’t place that address on the map, so the show won’t appear in “near me” searches. Check the spelling.', 'bad');
+      } else if (!data.address) Object.assign(data, { lat: null, lng: null, city: '' });
+      const id = await ctx.api.saveShow(data);
+      toast(s.id ? 'Show updated.' : 'Show added. Fans who follow you will see it in My stuff.', 'good');
+      if (price && !ctx.artist.payoutsReady) toast('Set up payouts before fans can buy tickets.');
+      ctx.go(`#/show/${id}`);
+    });
+  };
+}
+
+// ---------- door check-in ----------
+async function checkin(ctx, params) {
+  const list = (await ctx.api.showsByArtist(ctx.user.uid)).filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > Date.now() - 24 * 3600e3);
+  const cur = list.find(s => s.id === params.show) || list[0];
+  if (!cur) return { html: empty('Check-in opens for shows happening today or later.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>`) };
+  const tickets = await ctx.api.ticketsForShow(cur.id);
+  const used = tickets.filter(t => t.status === 'used').length;
+  return {
+    html: html`<div class="checkin">
+      <label class="field"><span class="lbl">Show</span><select id="pick">${list.map(s => html`<option value="${s.id}" ${s.id === cur.id ? 'selected' : ''}>${fmt.date(s.startsAt)}: ${s.title}</option>`)}</select></label>
+      <div class="scanbox">
+        <button class="btn" type="button" id="scanBtn">Scan tickets with camera</button>
+        <div id="scanner" hidden><div class="camwrap"><video id="cam" playsinline muted></video><span class="aim" aria-hidden="true"></span></div>
+          <p class="hint">Hold a ticket’s QR code inside the box. Each scan checks the person in.</p>
+          <button class="btn ghost sm" type="button" id="stopScan">Stop camera</button></div>
+      </div>
+      <form id="door" class="door">
+        <label class="field"><span class="lbl">Ticket code</span><input name="code" autocomplete="off" autocapitalize="characters" placeholder="ABCD-1234" required></label>
+        <button class="btn">Check in</button>
+      </form>
+      <div id="result" aria-live="assertive"></div>
+      <p class="counts"><b id="cin">${used}</b> of ${tickets.filter(t => t.status !== 'refunded').length} checked in</p>
+      <details><summary>Guest list</summary><ul class="plain guest">${tickets.map(t => html`<li><code>${t.code}</code> ${t.fanName || 'Guest'} ${statusChip(t.status)}</li>`)}</ul></details>
+    </div>`,
+    wire(root) {
+      let stop = null;
+      const stopCam = () => { stop?.(); stop = null; $('#scanner').hidden = true; $('#scanBtn').hidden = false; };
+      $('#pick', root).onchange = e => { stopCam(); ctx.go(`#/dash?tab=checkin&show=${e.target.value}`); };
+      const f = $('#door', root);
+      const check = async code => {
+        const r = await ctx.api.checkIn(cur.id, code);
+        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok">Let them in${r.fanName ? `: ${r.fanName}` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
+        if (r.ok) $('#cin').textContent = +$('#cin').textContent + 1;
+        navigator.vibrate?.(r.ok ? 60 : [60, 80, 60]);
+        return r;
+      };
+      f.onsubmit = e => {
+        e.preventDefault();
+        busy(e.submitter, async () => { await check(normalizeCode(f.code.value)); f.code.value = ''; f.code.focus(); });
+      };
+      $('#scanBtn').onclick = e => busy(e.currentTarget, async () => {
+        const { startScanner } = await import('../scanner.js');
+        const { codeFromScan } = await import('../qr.js');
+        $('#scanner').hidden = false;
+        try {
+          stop = await startScanner($('#cam'), async text => {
+            const code = codeFromScan(text);
+            if (!code) { $('#result').innerHTML = String(html`<p class="verdict no">That isn’t a Nightdrive ticket.</p>`); return; }
+            await check(code).catch(err => toast(err.message, 'bad'));
+          });
+          $('#scanBtn').hidden = true;
+        } catch (err) { $('#scanner').hidden = true; throw err; }
+      });
+      $('#stopScan').onclick = stopCam;
+      window.addEventListener('hashchange', stopCam, { once: true });
+    },
+  };
+}
+
+// ---------- merch ----------
+async function merch(ctx, params) {
+  const [items, orders] = await Promise.all([ctx.api.listMerch(ctx.user.uid), ctx.api.ordersForArtist()]);
+  const editing = params.edit ? items.find(m => m.id === params.edit) : params.new ? {} : null;
+  const toShip = orders.filter(o => o.status === 'paid').sort((a, b) => toMs(a.createdAt) - toMs(b.createdAt));
+  const shipped = orders.filter(o => o.status === 'shipped').sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+  const addr = a => [a?.line1, a?.line2, [a?.city, a?.state].filter(Boolean).join(', '), a?.postal_code].filter(Boolean).join(', ');
+  return {
+    html: html`
+      <h2 class="h2">Orders to ship (${toShip.length})</h2>
+      ${toShip.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Ordered</th><th>Ship to</th><th>Items</th><th class="num">Total</th><th></th></tr></thead><tbody>
+        ${toShip.map(o => html`<tr><td>${fmt.date(o.createdAt)}</td><td>${o.shipping?.name || o.fanName}<br><span class="small muted">${addr(o.shipping?.address)}</span></td>
+          <td>${o.lines.map(l => `${l.qty}× ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td><td class="num">${money(o.total)}</td>
+          <td><button class="btn sm" data-ship="${o.id}">Mark shipped</button></td></tr>`)}</tbody></table></div>` : empty('Nothing to ship right now.')}
+      <h2 class="h2">Items</h2>
+      ${editing ? merchForm(editing) : html`<div class="row"><a class="btn" href="#/dash?tab=merch&new=1">Add an item</a></div>`}
+      ${items.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Item</th><th class="num">Price</th><th class="num">In stock</th><th class="num">Sold</th><th></th></tr></thead><tbody>
+        ${items.map(m => html`<tr><td>${m.name}${m.sizes?.length ? html`<br><span class="small muted">Sizes: ${m.sizes.join(', ')}</span>` : ''}${m.active === false ? html` <span class="chip">Hidden</span>` : ''}</td><td class="num">${money(m.price)}</td>
+          <td class="num">${m.stock ?? 'No limit'}</td><td class="num">${m.sold || 0}</td><td class="acts"><a href="#/dash?tab=merch&edit=${m.id}">Edit</a> <button class="linkish" data-del="${m.id}">Delete</button></td></tr>`)}</tbody></table></div>` : ''}
+      ${shipped.length ? html`<details><summary>Shipped orders (${shipped.length})</summary><ul class="plain">${shipped.map(o => html`<li>${fmt.date(o.createdAt)}: ${o.shipping?.name || o.fanName}, ${money(o.total)} ${o.tracking ? html`<span class="muted">${o.tracking}</span>` : ''}</li>`)}</ul></details>` : ''}`,
+    wire(root) {
+      wirePhotos(root, ctx);
+      const f = $('#merchForm', root);
+      if (f) f.onsubmit = e => {
+        e.preventDefault();
+        busy(e.submitter, async () => {
+          const v = Object.fromEntries(new FormData(f));
+          const price = dollarsToCents(v.price);
+          if (price < 50) throw new Error('Price must be at least $0.50.');
+          await ctx.api.saveMerch({ id: editing.id, name: v.name.trim(), price, desc: v.desc.trim(), photoURL: v.photoURL || '',
+            sizes: v.sizes.split(',').map(x => x.trim()).filter(Boolean).slice(0, 10), stock: v.stock === '' ? null : Math.max(0, parseInt(v.stock) || 0), active: f.active.checked });
+          toast(editing.id ? 'Item saved.' : 'Item added to your page.', 'good');
+          ctx.go('#/dash?tab=merch');
+        });
+      };
+      $$('[data-del]', root).forEach(b => b.onclick = async () => {
+        if (await confirmBox('Delete this item? Past orders keep their details.', 'Delete item', true)) busy(b, async () => { await ctx.api.deleteMerch(b.dataset.del); ctx.go('#/dash?tab=merch&keep=1'); });
+      });
+      $$('[data-ship]', root).forEach(b => b.onclick = () => {
+        const d = modal(html`<form method="dialog" id="shipf"><h2 class="h2">Mark shipped</h2>${field('Tracking number (optional)', html`<input name="tracking" maxlength="200">`, 'The fan sees this in My stuff.')}
+          <div class="row end"><button class="btn ghost" type="button" data-close>Back</button><button class="btn">Mark shipped</button></div></form>`);
+        $('#shipf', d).onsubmit = async e => { e.preventDefault(); await ctx.api.markShipped(b.dataset.ship, e.target.tracking.value.trim()); d.close(); toast('Marked shipped.'); ctx.go('#/dash?tab=merch&keep=1'); };
+      });
+    },
+  };
+}
+function merchForm(m) {
+  return html`<form class="card form" id="merchForm">
+    <h3 class="h3">${m.id ? 'Edit item' : 'New item'}</h3>
+    ${photoInput('photoURL', m.photoURL)}
+    ${field('Name', html`<input name="name" required maxlength="80" value="${m.name || ''}">`)}
+    <div class="grid2">
+      ${field('Price ($)', html`<input name="price" required inputmode="decimal" value="${centsToDollars(m.price)}">`)}
+      ${field('In stock', html`<input name="stock" type="number" min="0" value="${m.stock ?? ''}" placeholder="Blank = no limit">`)}
+    </div>
+    ${field('Sizes', html`<input name="sizes" value="${(m.sizes || []).join(', ')}" placeholder="S, M, L, XL">`, 'Separate with commas. Leave blank if there are no sizes.')}
+    ${field('Description', html`<input name="desc" maxlength="1000" value="${m.desc || ''}">`)}
+    <label class="check"><input type="checkbox" name="active" ${m.active === false ? '' : 'checked'}> Show on my page</label>
+    <div class="row end"><a class="btn ghost" href="#/dash?tab=merch">Close</a><button class="btn">${m.id ? 'Save item' : 'Add item'}</button></div>
+  </form>`;
+}
+
+// ---------- studio sessions the artist booked ----------
+async function sessions(ctx) {
+  const list = (await ctx.api.bookingsAsArtist()).sort((a, b) => (a.date + String(a.start).padStart(2, '0')).localeCompare(b.date + String(b.start).padStart(2, '0')));
+  const today = fmt.ymd(Date.now());
+  const up = list.filter(b => b.date >= today && b.status !== 'cancelled'), rest = list.filter(b => !up.includes(b)).reverse();
+  const row = b => html`<tr><td>${fmt.dayOf(b.date)}<br><span class="small muted">${hourLabel(b.start)}–${hourLabel(b.start + b.hours)}</span></td>
+    <td><a href="#/studio/${b.studioId}">${b.studioName}</a><br><span class="small muted">${b.roomName}</span></td>
+    <td class="num">${money(b.deposit)}<br><span class="small muted">${money(b.balanceDue)} due at studio</span></td><td>${statusChip(b.status)}${b.refunded === 'full' ? html`<br><span class="small muted">Deposit refunded</span>` : ''}</td>
+    <td class="acts">${['confirmed', 'held'].includes(b.status) && b.date >= today ? html`<button class="linkish" data-cx="${b.id}">Cancel</button>` : ''}</td></tr>`;
+  return {
+    html: html`<div class="row"><a class="btn" href="#/studios">Book a studio</a></div>
+      <h2 class="h2">Upcoming sessions</h2>
+      ${up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>Studio</th><th class="num">Deposit</th><th>Status</th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No sessions booked.')}
+      ${rest.length ? html`<h2 class="h2">Past and cancelled</h2><div class="tblwrap"><table class="tbl"><tbody>${rest.map(row)}</tbody></table></div>` : ''}`,
+    wire(root) {
+      $$('[data-cx]', root).forEach(b => b.onclick = async () => {
+        const bk = list.find(x => x.id === b.dataset.cx);
+        const startMs = new Date(bk.date + 'T00:00:00').getTime() + bk.start * 3600e3;
+        const refund = startMs - Date.now() >= 48 * 3600e3;
+        if (!await confirmBox(refund ? `Cancel this session? Your ${money(bk.deposit)} deposit will be refunded.` : `Cancel this session? It’s less than 48 hours away, so the ${money(bk.deposit)} deposit isn’t refunded.`, 'Cancel session', true)) return;
+        busy(b, async () => { const r = await ctx.api.cancelBooking(bk.id); toast(r.refunded === 'full' ? 'Session cancelled. Deposit refunded.' : 'Session cancelled.'); ctx.go('#/dash?tab=sessions&keep=1'); });
+      });
+    },
+  };
+}
+
+// ---------- profile ----------
+async function profile(ctx) {
+  const a = ctx.artist;
+  return {
+    html: artistForm(a, 'Save profile'),
+    wire: root => wireArtistForm(ctx, root, () => { toast('Profile saved.', 'good'); ctx.go('#/dash?tab=profile&keep=1'); }),
+  };
+}
+
+export function artistForm(a = {}, cta = 'Save') {
+  return html`<form class="card form" id="artistForm">
+    ${photoInput('photoURL', a.photoURL)}
+    ${field('Artist or band name', html`<input name="name" required maxlength="80" value="${a.name || ''}">`)}
+    <div class="grid2">
+      ${field('Genre', html`<input name="genre" maxlength="60" value="${a.genre || ''}" placeholder="Hip-hop, indie rock…">`)}
+      ${field('Neighborhood or city', html`<input name="hood" maxlength="80" value="${a.hood || a.city || ''}">`)}
+    </div>
+    ${field('Bio', html`<textarea name="bio" rows="4" maxlength="1500">${a.bio || ''}</textarea>`)}
+    ${field('Links', html`<input name="links" maxlength="600" value="${a.links || ''}" placeholder="https://instagram.com/you https://open.spotify.com/…">`, 'Separate with spaces.')}
+    <div class="row end"><button class="btn">${cta}</button></div>
+  </form>`;
+}
+export function wireArtistForm(ctx, root, done) {
+  wirePhotos(root, ctx);
+  const f = $('#artistForm', root);
+  f.onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const v = Object.fromEntries(new FormData(f));
+      await ctx.api.saveArtist({ name: v.name.trim(), genre: v.genre.trim(), hood: v.hood.trim(), city: v.hood.trim(), bio: v.bio.trim(), links: v.links.trim(), photoURL: v.photoURL || '' });
+      await ctx.refresh();
+      done();
+    });
+  };
+}

@@ -1,0 +1,376 @@
+// Everything that touches money or that clients aren't allowed to write directly.
+// index.js wires these to Firebase; tests call them with an in-memory database and a fake Stripe.
+import * as L from './logic.js';
+
+const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
+
+export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random }) {
+  const inc = n => FieldValue.increment(n);
+  const ts = () => FieldValue.serverTimestamp();
+  const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
+  const busyId = (roomId, date) => `${roomId}_${date}`;
+
+  async function sellerAccount(uid) {
+    const p = await get(`payouts/${uid}`);
+    if (!p?.stripeAccountId || !p.ready) fail('failed-precondition', 'This seller hasn’t finished setting up payouts yet, so they can’t take payments.');
+    return p.stripeAccountId;
+  }
+
+  // ---------- payouts (Stripe Connect Express) ----------
+  async function connectOnboard(user) {
+    const [artist, studio] = await Promise.all([get(`artists/${user.uid}`), get(`studios/${user.uid}`)]);
+    if (!artist && !studio) fail('failed-precondition', 'Set up an artist or studio profile first.');
+    const ref = db.doc(`payouts/${user.uid}`);
+    let p = await get(`payouts/${user.uid}`);
+    if (!p?.stripeAccountId) {
+      const acct = await stripe.accounts.create({
+        type: 'express',
+        email: user.email || undefined,
+        metadata: { uid: user.uid },
+        capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+        business_profile: { product_description: studio ? 'Recording studio sessions' : 'Live shows and merch' },
+      });
+      p = { stripeAccountId: acct.id, ready: false };
+      await ref.set({ ...p, uid: user.uid, createdAt: ts() }, { merge: true });
+    }
+    if (p.ready) {
+      const link = await stripe.accounts.createLoginLink(p.stripeAccountId);
+      return { url: link.url, dashboard: true };
+    }
+    const link = await stripe.accountLinks.create({
+      account: p.stripeAccountId,
+      refresh_url: `${appUrl}/#/payouts?refresh=1`,
+      return_url: `${appUrl}/#/payouts?done=1`,
+      type: 'account_onboarding',
+    });
+    return { url: link.url };
+  }
+
+  async function syncAccount(acct) {
+    const uid = acct.metadata?.uid;
+    if (!uid) return;
+    const ready = !!(acct.details_submitted && (acct.capabilities?.transfers === 'active' || acct.charges_enabled));
+    await db.doc(`payouts/${uid}`).set({ stripeAccountId: acct.id, ready, uid, updatedAt: ts() }, { merge: true });
+    for (const col of ['artists', 'studios']) {
+      const s = await db.doc(`${col}/${uid}`).get();
+      if (s.exists) await db.doc(`${col}/${uid}`).update({ payoutsReady: ready });
+    }
+    return ready;
+  }
+
+  async function payoutStatus(user) {
+    const p = await get(`payouts/${user.uid}`);
+    if (!p?.stripeAccountId) return { hasAccount: false, ready: false };
+    const acct = await stripe.accounts.retrieve(p.stripeAccountId);
+    return { hasAccount: true, ready: await syncAccount({ ...acct, metadata: { ...acct.metadata, uid: user.uid } }) };
+  }
+
+  // ---------- checkout ----------
+  async function checkout(user, data) {
+    if (data.kind === 'booking') return bookingCheckout(user, data);
+    if (data.kind === 'ticket') return ticketCheckout(user, data);
+    if (data.kind === 'merch') return merchCheckout(user, data);
+    fail('invalid-argument', 'Unknown checkout type.');
+  }
+
+  async function bookingCheckout(user, { roomId, date, start, hours }) {
+    const artist = await get(`artists/${user.uid}`);
+    if (!artist) fail('permission-denied', 'Only registered artists can book studio sessions. Add an artist profile first.');
+    const room = roomId && await get(`rooms/${roomId}`);
+    const studio = room && await get(`studios/${room.studioId}`);
+    start = Number(start); hours = Number(hours);
+    const err = L.checkBookingRequest({ studio, room, date, start, hours, now: now() });
+    if (err) fail('invalid-argument', err);
+    if (studio.id === user.uid) fail('invalid-argument', 'You can’t book your own studio.');
+    const acct = await sellerAccount(studio.id);
+    const q = L.bookingQuote(room, hours);
+    if (q.deposit < 50) fail('invalid-argument', 'The deposit for this room is too small to charge.');
+
+    const holdUntil = now() + (L.HOLD_MINUTES + 2) * 60e3;
+    const bookingRef = db.collection('bookings').doc();
+    const busyRef = db.doc(`busy/${busyId(room.id, date)}`);
+    await db.runTransaction(async tx => {
+      const b = await tx.get(busyRef);
+      const slots = L.liveSlots(b.exists ? b.data().slots : [], now());
+      if (!L.slotIsFree(slots, start, hours, now())) fail('failed-precondition', 'Someone just booked part of that time. Pick another slot.');
+      slots.push({ bookingId: bookingRef.id, start, hours, status: 'held', holdUntil });
+      tx.set(busyRef, { roomId: room.id, studioId: studio.id, date, slots });
+      tx.set(bookingRef, {
+        studioId: studio.id, studioName: studio.name, roomId: room.id, roomName: room.name,
+        artistId: user.uid, artistName: artist.name || user.name || 'Artist',
+        date, start, hours, rate: L.cents(room.rate), total: q.total, deposit: q.deposit, depositPct: q.depositPct,
+        balanceDue: q.total - q.deposit, status: 'held', holdUntil, createdAt: ts(),
+      });
+    });
+
+    try {
+      const session = await stripe.checkout.sessions.create({
+        mode: 'payment',
+        line_items: [{
+          quantity: 1,
+          price_data: {
+            currency: 'usd', unit_amount: q.deposit,
+            product_data: { name: `Session deposit: ${studio.name} · ${room.name}`, description: `${date}, ${L.hourLabel(start)}, ${hours} hr. Balance of ${L.money(q.total - q.deposit)} is paid at the studio.` },
+          },
+        }],
+        payment_intent_data: {
+          application_fee_amount: L.feeFor(q.deposit, L.FEES.bookingPct),
+          transfer_data: { destination: acct },
+          metadata: { kind: 'booking', bookingId: bookingRef.id },
+        },
+        customer_email: user.email || undefined,
+        metadata: { kind: 'booking', bookingId: bookingRef.id, uid: user.uid },
+        expires_at: Math.floor(now() / 1000) + (L.HOLD_MINUTES + 1) * 60,
+        success_url: `${appUrl}/#/paid?kind=booking&id=${bookingRef.id}`,
+        cancel_url: `${appUrl}/#/studio/${studio.id}?released=${bookingRef.id}`,
+      });
+      await bookingRef.update({ sessionId: session.id });
+      return { url: session.url, bookingId: bookingRef.id };
+    } catch (e) {
+      await releaseSlot(bookingRef.id, room.id, date, 'expired');
+      throw e;
+    }
+  }
+
+  async function releaseSlot(bookingId, roomId, date, status) {
+    const busyRef = db.doc(`busy/${busyId(roomId, date)}`);
+    const bRef = db.doc(`bookings/${bookingId}`);
+    await db.runTransaction(async tx => {
+      const [b, bk] = [await tx.get(busyRef), await tx.get(bRef)];
+      if (b.exists) tx.update(busyRef, { slots: (b.data().slots || []).filter(s => s.bookingId !== bookingId) });
+      if (bk.exists && status) tx.update(bRef, { status });
+    });
+  }
+
+  async function ticketCheckout(user, { showId, qty }) {
+    qty = Number(qty);
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'That show doesn’t exist.');
+    const q = L.ticketQuote(show, qty, now());
+    if (q.error) fail('failed-precondition', q.error);
+    if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null }) };
+    const acct = await sellerAccount(show.artistId);
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${show.artistName}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
+      payment_intent_data: {
+        application_fee_amount: L.feeFor(q.total, L.FEES.ticketPct),
+        transfer_data: { destination: acct },
+        metadata: { kind: 'ticket', showId },
+      },
+      customer_email: user.email || undefined,
+      metadata: { kind: 'ticket', showId, qty: String(qty), uid: user.uid, name: (user.name || '').slice(0, 80) },
+      success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}`,
+      cancel_url: `${appUrl}/#/show/${showId}`,
+    });
+    return { url: session.url };
+  }
+
+  // Creates ticket docs inside a transaction so a show can't oversell. Returns codes, or null if sold out.
+  async function issueTickets({ showId, qty, unit, user, paymentIntent, sessionId }) {
+    const showRef = db.doc(`shows/${showId}`);
+    const codes = [];
+    const ok = await db.runTransaction(async tx => {
+      const s = await tx.get(showRef);
+      if (!s.exists) return false;
+      const show = s.data();
+      if (show.status === 'cancelled') return false;
+      if (show.capacity && (show.sold || 0) + qty > show.capacity) return false;
+      if (unit === 0) {
+        // free shows: cap at 10 RSVPs per person
+        const mine = await tx.get(db.collection('tickets').where('showId', '==', showId).where('fanId', '==', user.uid));
+        if (mine.size + qty > L.MAX_TICKETS_PER_ORDER) fail('failed-precondition', `You already have ${mine.size} tickets for this show.`);
+      }
+      for (let i = 0; i < qty; i++) {
+        const code = L.ticketCode(rand);
+        codes.push(code);
+        tx.create(db.doc(`tickets/${code}`), {
+          code, showId, artistId: show.artistId, fanId: user.uid, fanName: user.name || '',
+          showTitle: show.title, artistName: show.artistName, venue: show.venue, startsAt: show.startsAt,
+          price: unit, status: 'valid', paymentIntent: paymentIntent || null, sessionId: sessionId || null, createdAt: ts(),
+        });
+      }
+      tx.update(showRef, { sold: inc(qty), gross: inc(unit * qty) });
+      return true;
+    });
+    if (!ok) { if (unit === 0) fail('failed-precondition', 'Sold out.'); return null; }
+    return codes;
+  }
+
+  async function merchCheckout(user, { items }) {
+    const ids = [...new Set((items || []).map(i => i.merchId).filter(Boolean))].slice(0, 20);
+    const merch = {};
+    for (const id of ids) { const m = await get(`merch/${id}`); if (m) merch[id] = m; }
+    const q = L.merchQuote(items, merch);
+    if (q.error) fail('failed-precondition', q.error);
+    const acct = await sellerAccount(q.artistId);
+    const artist = await get(`artists/${q.artistId}`);
+    const orderRef = db.collection('orders').doc();
+    await orderRef.set({ fanId: user.uid, fanName: user.name || '', artistId: q.artistId, artistName: artist?.name || '', lines: q.lines, total: q.total, status: 'pending', createdAt: ts() });
+    try {
+      const session = await stripe.checkout.sessions.create({
+        mode: 'payment',
+        line_items: q.lines.map(l => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.unit, product_data: { name: l.size ? `${l.name} (${l.size})` : l.name } } })),
+        shipping_address_collection: { allowed_countries: ['US', 'CA'] },
+        payment_intent_data: { application_fee_amount: L.feeFor(q.total, L.FEES.merchPct), transfer_data: { destination: acct }, metadata: { kind: 'merch', orderId: orderRef.id } },
+        customer_email: user.email || undefined,
+        metadata: { kind: 'merch', orderId: orderRef.id, uid: user.uid },
+        success_url: `${appUrl}/#/paid?kind=merch&id=${orderRef.id}`,
+        cancel_url: `${appUrl}/#/artist/${q.artistId}`,
+      });
+      await orderRef.update({ sessionId: session.id });
+      return { url: session.url, orderId: orderRef.id };
+    } catch (e) {
+      await orderRef.update({ status: 'failed' });
+      throw e;
+    }
+  }
+
+  // ---------- Stripe webhook ----------
+  async function handleEvent(event) {
+    const o = event.data.object;
+    if (event.type === 'account.updated') return syncAccount(o);
+    if (event.type === 'checkout.session.expired') return sessionExpired(o);
+    if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+      if (o.payment_status !== 'paid') return;
+      // idempotency: Stripe can deliver the same event more than once
+      const marker = db.doc(`payments/${o.id}`);
+      const first = await db.runTransaction(async tx => {
+        if ((await tx.get(marker)).exists) return false;
+        tx.set(marker, { kind: o.metadata?.kind || '', uid: o.metadata?.uid || '', amount: o.amount_total, paymentIntent: o.payment_intent, at: ts() });
+        return true;
+      });
+      if (!first) return;
+      const kind = o.metadata?.kind;
+      if (kind === 'booking') return bookingPaid(o);
+      if (kind === 'ticket') return ticketsPaid(o);
+      if (kind === 'merch') return merchPaid(o);
+    }
+  }
+
+  async function refund(paymentIntent, amount) {
+    return stripe.refunds.create({ payment_intent: paymentIntent, ...(amount ? { amount } : {}), reverse_transfer: true, refund_application_fee: true });
+  }
+
+  async function bookingPaid(o) {
+    const id = o.metadata.bookingId;
+    const bRef = db.doc(`bookings/${id}`);
+    const result = await db.runTransaction(async tx => {
+      const bk = await tx.get(bRef);
+      if (!bk.exists) return 'missing';
+      const b = bk.data();
+      const busyRef = db.doc(`busy/${busyId(b.roomId, b.date)}`);
+      const bs = await tx.get(busyRef);
+      let slots = bs.exists ? bs.data().slots || [] : [];
+      const mine = slots.find(s => s.bookingId === id);
+      if (!mine) {
+        // the hold lapsed before payment landed; take the slot only if it's still free
+        if (!L.slotIsFree(slots, b.start, b.hours, now())) { tx.update(bRef, { status: 'cancelled', cancelReason: 'Slot was taken before payment finished', paymentIntent: o.payment_intent }); return 'conflict'; }
+        slots = L.liveSlots(slots, now());
+        slots.push({ bookingId: id, start: b.start, hours: b.hours, status: 'confirmed' });
+      } else {
+        slots = slots.map(s => s.bookingId === id ? { bookingId: id, start: s.start, hours: s.hours, status: 'confirmed' } : s);
+      }
+      tx.set(busyRef, { roomId: b.roomId, studioId: b.studioId, date: b.date, slots });
+      tx.update(bRef, { status: 'confirmed', paidAt: ts(), paymentIntent: o.payment_intent, holdUntil: null });
+      return 'ok';
+    });
+    if (result === 'conflict') {
+      await refund(o.payment_intent);
+      await bRef.update({ refunded: 'full' });
+    }
+    return result;
+  }
+
+  async function ticketsPaid(o) {
+    const qty = Number(o.metadata.qty);
+    const unit = Math.round(o.amount_total / qty);
+    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id });
+    if (!codes) { await refund(o.payment_intent); return 'refunded'; }
+    return codes;
+  }
+
+  async function merchPaid(o) {
+    const ref = db.doc(`orders/${o.metadata.orderId}`);
+    const ship = o.collected_information?.shipping_details || o.shipping_details || null;
+    await db.runTransaction(async tx => {
+      const s = await tx.get(ref);
+      if (!s.exists) return;
+      const order = s.data();
+      const merchRefs = order.lines.map(l => db.doc(`merch/${l.merchId}`));
+      const merchSnaps = [];
+      for (const r of merchRefs) merchSnaps.push(await tx.get(r));
+      merchSnaps.forEach((m, i) => {
+        if (m.exists && m.data().stock != null && m.data().stock !== '') tx.update(merchRefs[i], { stock: Math.max(0, Number(m.data().stock) - order.lines[i].qty), sold: inc(order.lines[i].qty) });
+        else if (m.exists) tx.update(merchRefs[i], { sold: inc(order.lines[i].qty) });
+      });
+      tx.update(ref, {
+        status: 'paid', paidAt: ts(), paymentIntent: o.payment_intent, email: o.customer_details?.email || '',
+        shipping: ship ? { name: ship.name || '', address: ship.address || {} } : null,
+      });
+    });
+  }
+
+  async function sessionExpired(o) {
+    const k = o.metadata?.kind;
+    if (k === 'booking') {
+      const b = await get(`bookings/${o.metadata.bookingId}`);
+      if (b?.status === 'held') await releaseSlot(b.id, b.roomId, b.date, 'expired');
+    }
+    if (k === 'merch') {
+      const ord = await get(`orders/${o.metadata.orderId}`);
+      if (ord?.status === 'pending') await db.doc(`orders/${ord.id}`).update({ status: 'expired' });
+    }
+  }
+
+  // ---------- after purchase ----------
+  async function cancelBooking(user, { bookingId }) {
+    const b = bookingId && await get(`bookings/${bookingId}`);
+    if (!b) fail('not-found', 'Booking not found.');
+    const by = user.uid === b.studioId ? 'studio' : user.uid === b.artistId ? 'artist' : null;
+    if (!by) fail('permission-denied', 'That isn’t your booking.');
+    if (b.status === 'held') { await releaseSlot(b.id, b.roomId, b.date, 'expired'); return { refunded: 'none' }; }
+    if (b.status !== 'confirmed') fail('failed-precondition', 'This booking can’t be cancelled.');
+    const r = L.bookingRefund(b, by, now());
+    if (r === 'full' && b.paymentIntent) await refund(b.paymentIntent);
+    await releaseSlot(b.id, b.roomId, b.date, null);
+    await db.doc(`bookings/${b.id}`).update({ status: 'cancelled', cancelledBy: by, refunded: r, cancelledAt: ts() });
+    return { refunded: r };
+  }
+
+  async function checkIn(user, { code, showId }) {
+    code = L.normalizeCode(code);
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'Show not found.');
+    if (show.artistId !== user.uid) fail('permission-denied', 'Only the artist hosting this show can check people in.');
+    const tRef = db.doc(`tickets/${code}`);
+    return db.runTransaction(async tx => {
+      const t = await tx.get(tRef);
+      if (!t.exists || t.data().showId !== showId) return { ok: false, reason: 'No ticket with that code for this show.' };
+      const tk = t.data();
+      if (tk.status === 'used') return { ok: false, reason: 'Already checked in.', fanName: tk.fanName };
+      if (tk.status !== 'valid') return { ok: false, reason: 'This ticket was refunded.' };
+      tx.update(tRef, { status: 'used', usedAt: ts() });
+      tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1) });
+      return { ok: true, fanName: tk.fanName, code };
+    });
+  }
+
+  async function cancelShow(user, { showId }) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'Show not found.');
+    if (show.artistId !== user.uid) fail('permission-denied', 'That isn’t your show.');
+    await db.doc(`shows/${showId}`).update({ status: 'cancelled', cancelledAt: ts() });
+    const tickets = await db.collection('tickets').where('showId', '==', showId).get();
+    const refunded = new Set();
+    for (const d of tickets.docs) {
+      const t = d.data();
+      if (t.status === 'refunded') continue;
+      if (t.paymentIntent && !refunded.has(t.paymentIntent)) { await refund(t.paymentIntent); refunded.add(t.paymentIntent); }
+      await d.ref.update({ status: 'refunded' });
+    }
+    return { refundedPayments: refunded.size, tickets: tickets.size };
+  }
+
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets };
+}

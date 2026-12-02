@@ -1,0 +1,199 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { makeDb, makeStripe, FieldValue } from './mockdb.js';
+import { makeHandlers } from '../handlers.js';
+import * as L from '../logic.js';
+
+const NOW = Date.parse('2027-03-01T12:00:00Z');
+const artist = { uid: 'art1', name: 'Nova', email: 'nova@test.dev' };
+const fan = { uid: 'fan1', name: 'Jay', email: 'jay@test.dev' };
+const owner = { uid: 'stu1', name: 'Owner', email: 'o@test.dev' };
+
+function setup(clock = { t: NOW }) {
+  const db = makeDb(), stripe = makeStripe();
+  let r = 0;
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://app.test', now: () => clock.t, rand: () => ((r++ * 7919) % 31) / 31 });
+  db.put('artists/art1', { name: 'Nova' });
+  db.put('studios/stu1', { name: 'Gold Room', ownerId: 'stu1', openHour: 10, closeHour: 24, openDays: [0, 1, 2, 3, 4, 5, 6] });
+  db.put('rooms/rA', { studioId: 'stu1', name: 'A Room', rate: 6000, depositPct: 50, minHours: 2 });
+  db.put('payouts/stu1', { stripeAccountId: 'acct_stu', ready: true });
+  db.put('payouts/art1', { stripeAccountId: 'acct_art', ready: true });
+  db.put('shows/s1', { artistId: 'art1', artistName: 'Nova', title: 'Live', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 1500, capacity: 3, sold: 0 });
+  return { db, stripe, h, clock };
+}
+const paid = (s, extra = {}) => ({ id: 'evt_' + s.id, type: 'checkout.session.completed', data: { object: { id: s.id, payment_status: 'paid', metadata: s.metadata, payment_intent: 'pi_' + s.id, amount_total: s.line_items.reduce((a, l) => a + l.price_data.unit_amount * l.quantity, 0), ...extra } } });
+
+test('web and server copies of logic.js are identical', () => {
+  assert.equal(readFileSync(new URL('../logic.js', import.meta.url), 'utf8'), readFileSync(new URL('../../public/js/logic.js', import.meta.url), 'utf8'));
+});
+
+test('booking: hold, block overlap, confirm on payment with fee + destination', async () => {
+  const { db, stripe, h } = setup();
+  const res = await h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 });
+  const s = stripe.calls.sessions[0];
+  assert.equal(s.line_items[0].price_data.unit_amount, 9000); // 50% of 3h × $60
+  assert.equal(s.payment_intent_data.application_fee_amount, 720); // 8%
+  assert.equal(s.payment_intent_data.transfer_data.destination, 'acct_stu');
+  assert.equal(db.read(`bookings/${res.bookingId}`).status, 'held');
+  // another artist can't grab 16:00–18:00 while held
+  db.put('artists/art2', { name: 'Other' });
+  await assert.rejects(h.checkout({ uid: 'art2' }, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 16, hours: 2 }), /just booked/);
+  await h.handleEvent(paid(s));
+  assert.equal(db.read(`bookings/${res.bookingId}`).status, 'confirmed');
+  assert.equal(db.read('busy/rA_2027-03-05').slots[0].status, 'confirmed');
+  // duplicate webhook delivery is ignored
+  await h.handleEvent(paid(s));
+  assert.equal(db.read('busy/rA_2027-03-05').slots.length, 1);
+});
+
+test('booking: fans without an artist profile cannot book; rules enforced', async () => {
+  const { h } = setup();
+  await assert.rejects(h.checkout(fan, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 }), /Only registered artists/);
+  await assert.rejects(h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 1 }), /minimum/);
+  await assert.rejects(h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 8, hours: 3 }), /studio hours/);
+  await assert.rejects(h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-02-20', start: 14, hours: 3 }), /passed/);
+});
+
+test('booking: expired hold frees the slot; studio not set up blocks checkout', async () => {
+  const { db, stripe, h, clock } = setup();
+  const res = await h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 });
+  await h.handleEvent({ type: 'checkout.session.expired', data: { object: stripe.calls.sessions[0] } });
+  assert.equal(db.read(`bookings/${res.bookingId}`).status, 'expired');
+  assert.equal(db.read('busy/rA_2027-03-05').slots.length, 0);
+  clock.t += 1000;
+  await h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 }); // free again
+  db.put('payouts/stu1', { stripeAccountId: 'acct_stu', ready: false });
+  await assert.rejects(h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-03-06', start: 14, hours: 3 }), /payouts/);
+});
+
+test('booking: late payment after the slot was taken gets refunded', async () => {
+  const { db, stripe, h, clock } = setup();
+  const a = await h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 });
+  clock.t += 40 * 60e3; // hold lapses
+  db.put('artists/art2', { name: 'Other' });
+  const b = await h.checkout({ uid: 'art2' }, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 15, hours: 2 });
+  await h.handleEvent(paid(stripe.calls.sessions[1]));
+  await h.handleEvent(paid(stripe.calls.sessions[0]));
+  assert.equal(db.read(`bookings/${b.bookingId}`).status, 'confirmed');
+  assert.equal(db.read(`bookings/${a.bookingId}`).status, 'cancelled');
+  assert.equal(stripe.calls.refunds.length, 1);
+  assert.equal(stripe.calls.refunds[0].reverse_transfer, true);
+});
+
+test('booking: cancellation refund policy', async () => {
+  const { db, stripe, h, clock } = setup();
+  const r = await h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 });
+  await h.handleEvent(paid(stripe.calls.sessions[0]));
+  clock.t = Date.parse('2027-03-04T20:00:00Z'); // < 48h before
+  await assert.rejects(h.cancelBooking(fan, { bookingId: r.bookingId }), /isn’t your booking/);
+  assert.deepEqual(await h.cancelBooking(artist, { bookingId: r.bookingId }), { refunded: 'none' });
+  assert.equal(stripe.calls.refunds.length, 0);
+  assert.equal(db.read('busy/rA_2027-03-05').slots.length, 0);
+  // studio cancels → always full refund
+  clock.t = NOW;
+  const r2 = await h.checkout(artist, { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 });
+  await h.handleEvent(paid(stripe.calls.sessions[1]));
+  clock.t = Date.parse('2027-03-05T10:00:00Z');
+  assert.deepEqual(await h.cancelBooking(owner, { bookingId: r2.bookingId }), { refunded: 'full' });
+  assert.equal(stripe.calls.refunds.length, 1);
+});
+
+test('tickets: paid checkout issues codes, caps capacity, refunds oversell, check-in once', async () => {
+  const { db, stripe, h } = setup();
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2 });
+  const s = stripe.calls.sessions[0];
+  assert.equal(s.payment_intent_data.application_fee_amount, 180); // 6% of $30
+  assert.equal(s.payment_intent_data.transfer_data.destination, 'acct_art');
+  const codes = await h.handleEvent(paid(s));
+  assert.equal(codes.length, 2);
+  assert.equal(db.read('shows/s1').sold, 2);
+  assert.equal(db.read('shows/s1').gross, 3000);
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2 }), /Only 1 ticket left/);
+  // two checkouts for the last ticket: second payment is refunded
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  await h.checkout({ uid: 'fan2' }, { kind: 'ticket', showId: 's1', qty: 1 });
+  await h.handleEvent(paid(stripe.calls.sessions[1]));
+  assert.equal(await h.handleEvent(paid(stripe.calls.sessions[2])), 'refunded');
+  assert.equal(db.read('shows/s1').sold, 3);
+  // check-in
+  await assert.rejects(h.checkIn(fan, { code: codes[0], showId: 's1' }), /Only the artist/);
+  assert.equal((await h.checkIn(artist, { code: codes[0].toLowerCase().replace('-', ''), showId: 's1' })).ok, true);
+  const again = await h.checkIn(artist, { code: codes[0], showId: 's1' });
+  assert.equal(again.ok, false);
+  assert.match(again.reason, /Already/);
+  assert.equal(db.read('shows/s1').checkedIn, 1);
+});
+
+test('tickets: free show RSVP skips Stripe', async () => {
+  const { db, stripe, h } = setup();
+  db.put('shows/free', { artistId: 'art1', artistName: 'Nova', title: 'Free', venue: 'Park', startsAt: NOW + 86400e3, price: 0, capacity: 0 });
+  const r = await h.checkout(fan, { kind: 'ticket', showId: 'free', qty: 2 });
+  assert.equal(r.free, true);
+  assert.equal(r.codes.length, 2);
+  assert.equal(stripe.calls.sessions.length, 0);
+});
+
+test('show cancel refunds every paid ticket once', async () => {
+  const { db, stripe, h } = setup();
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2 });
+  await h.handleEvent(paid(stripe.calls.sessions[0]));
+  await assert.rejects(h.cancelShow(fan, { showId: 's1' }), /isn’t your show/);
+  const r = await h.cancelShow(artist, { showId: 's1' });
+  assert.deepEqual(r, { refundedPayments: 1, tickets: 2 });
+  assert.equal(db.read('shows/s1').status, 'cancelled');
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 }), /not selling/);
+});
+
+test('merch: one artist per order, sizes, stock decremented on payment', async () => {
+  const { db, stripe, h } = setup();
+  db.put('merch/m1', { artistId: 'art1', name: 'Tee', price: 2500, sizes: ['M', 'L'], stock: 5 });
+  db.put('merch/m2', { artistId: 'other', name: 'Hat', price: 2000 });
+  await assert.rejects(h.checkout(fan, { kind: 'merch', items: [{ merchId: 'm1', qty: 1, size: 'M' }, { merchId: 'm2', qty: 1 }] }), /one artist/);
+  await assert.rejects(h.checkout(fan, { kind: 'merch', items: [{ merchId: 'm1', qty: 1 }] }), /size/);
+  const r = await h.checkout(fan, { kind: 'merch', items: [{ merchId: 'm1', qty: 2, size: 'L' }] });
+  const s = stripe.calls.sessions[0];
+  assert.equal(s.payment_intent_data.application_fee_amount, 250);
+  await h.handleEvent(paid(s, { collected_information: { shipping_details: { name: 'Jay', address: { city: 'X' } } }, customer_details: { email: 'jay@test.dev' } }));
+  const o = db.read(`orders/${r.orderId}`);
+  assert.equal(o.status, 'paid');
+  assert.equal(o.shipping.name, 'Jay');
+  assert.equal(db.read('merch/m1').stock, 3);
+});
+
+test('payouts: onboarding creates one Express account; webhook mirrors readiness', async () => {
+  const { db, stripe, h } = setup();
+  db.put('artists/new', { name: 'New' });
+  const u = { uid: 'new', email: 'n@test.dev' };
+  const a = await h.connectOnboard(u);
+  assert.match(a.url, /onboard/);
+  await h.connectOnboard(u);
+  assert.equal(stripe.calls.accounts.length, 1);
+  await assert.rejects(h.connectOnboard(fan), /artist or studio profile/);
+  const acct = db.read('payouts/new').stripeAccountId;
+  await h.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, capabilities: { transfers: 'active' }, metadata: { uid: 'new' } } } });
+  assert.equal(db.read('artists/new').payoutsReady, true);
+  assert.match((await h.connectOnboard(u)).url, /login/);
+});
+
+test('logic helpers', () => {
+  assert.equal(L.hourLabel(0), '12am');
+  assert.equal(L.hourLabel(13), '1pm');
+  assert.equal(L.normalizeCode('abcd efgh'), 'ABCD-EFGH');
+  assert.ok(Math.abs(L.distanceMiles({ lat: 41.88, lng: -87.63 }, { lat: 42.05, lng: -87.68 }) - 11.9) < 0.5);
+  assert.equal(L.parseDay('2027-02-30'), null);
+});
+
+test('web demo copies of server code match', () => {
+  const r = p => readFileSync(new URL(p, import.meta.url), 'utf8');
+  assert.equal(r('../handlers.js').replace("'./logic.js'", "'../logic.js'"), r('../../public/js/server/handlers.js'));
+  assert.equal(r('./mockdb.js'), r('../../public/js/server/mockdb.js'));
+});
+
+test('ticket QR payloads round-trip', async () => {
+  const { qrMatrix, ticketPayload, codeFromScan } = await import('../../public/js/qr.js');
+  assert.equal(qrMatrix(ticketPayload('ABCD-EFGH')).length, 21);
+  assert.equal(codeFromScan(ticketPayload('ABCD-EFGH')), 'ABCD-EFGH');
+  assert.equal(codeFromScan('ndt:abcdefgh'), 'ABCD-EFGH');
+  assert.equal(codeFromScan('https://example.com'), null);
+});
