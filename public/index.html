@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=202612021256">
+  <link rel="stylesheet" href="styles.css?v=202612021301">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -24,17 +24,24 @@
   <main id="main" tabindex="-1"><p class="loading">Loading…</p></main>
   <footer class="foot">
     <div class="foot-brand">
-      <img src="images/rmp-logo.jpg" width="56" height="56" alt="RMP: Remunerative Media Productions">
-      <p><b>Nightdrive is a Remunerative Media Productions platform.</b><br>Huntsville, AL and Atlanta, GA. Payments are processed by Stripe.</p>
+      <img src="images/rmp-logo.jpg" width="120" height="120" alt="RMP: Remunerative Media Productions">
+      <div>
+        <p class="foot-kicker">Nightdrive is a platform by</p>
+        <p class="foot-title">Remunerative Media Productions</p>
+        <p class="foot-sub">Music and media in Huntsville, AL and Atlanta, GA.</p>
+      </div>
     </div>
     <nav class="foot-links" aria-label="RMP">
-      <a href="https://loss23.github.io/RMPro/" target="_blank" rel="noopener">RMP home</a>
-      <a href="https://loss23.github.io/RMPro/#listen" target="_blank" rel="noopener">Listen</a>
-      <a href="https://loss23.github.io/RMPro/tv.html" target="_blank" rel="noopener">RMP.TV</a>
-      <a href="https://loss23.github.io/RMPro/#artists" target="_blank" rel="noopener">RMP artists</a>
-      <a href="https://loss23.github.io/RMPro/#book" target="_blank" rel="noopener">Book RMP</a>
-      <a href="mailto:Remunerativerecords@gmail.com">Remunerativerecords@gmail.com</a>
+      <a class="btn" href="https://loss23.github.io/RMPro/" target="_blank" rel="noopener">Visit RMP</a>
+      <a class="btn ghost" href="https://loss23.github.io/RMPro/#listen" target="_blank" rel="noopener">Listen</a>
+      <a class="btn ghost" href="https://loss23.github.io/RMPro/tv.html" target="_blank" rel="noopener">RMP.TV</a>
+      <a class="btn ghost" href="https://loss23.github.io/RMPro/#artists" target="_blank" rel="noopener">RMP artists</a>
+      <a class="btn ghost" href="https://loss23.github.io/RMPro/#book" target="_blank" rel="noopener">Book RMP</a>
     </nav>
+    <div class="foot-base">
+      <a href="mailto:Remunerativerecords@gmail.com">Remunerativerecords@gmail.com</a>
+      <span>Payments are processed by Stripe.</span>
+    </div>
   </footer>
   <script>
     // Some embedded viewers block browser storage; fall back to memory so the app still runs.
@@ -43,6 +50,6 @@
       catch { const m = new Map(); try { Object.defineProperty(window, k, { configurable: true, value: { getItem: x => m.has(x) ? m.get(x) : null, setItem: (x, v) => m.set(x, String(v)), removeItem: x => m.delete(x), clear: () => m.clear() } }); } catch {} }
     }
   </script>
-  <script type="module" src="js/app.js?v=202612021256"></script>
+  <script type="module" src="js/app.js?v=202612021301"></script>
 </body>
 </html>
