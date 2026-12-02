@@ -1,5 +1,5 @@
 // Artists directory, artist page (follow, shows, merch) and the merch cart.
-import { html, $, $$, money, toast, busy, avatar, confirmBox } from '../ui.js';
+import { html, $, $$, money, toast, busy, avatar, confirmBox, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs } from '../logic.js';
 import { stubList, followButton, empty, rmpBadge } from './parts.js';
 import { isRmp, RMP } from '../brand.js';
@@ -51,6 +51,7 @@ export async function artist(ctx, params, id) {
       </div>
     </header>
     ${a.bio ? html`<p class="prose">${a.bio}</p>` : ''}
+    ${(() => { const sp = spotifyInfo(a.spotify); return sp ? html`<section class="listen" aria-label="Listen to ${a.name}">${spotifyPlayer(sp, `${a.name} on Spotify`)}<a class="btn ghost spotify-btn" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a></section>` : ''; })()}
     ${a.links ? html`<p class="links">${a.links.split(/[\s,]+/).filter(l => /^https?:\/\//.test(l)).map(l => html`<a href="${l}" target="_blank" rel="noopener">${new URL(l).hostname.replace('www.', '')}</a>`)}</p>` : ''}
     <h2 class="h2">Upcoming shows</h2>
     ${upcoming.length ? stubList(upcoming) : empty(own ? 'You have no upcoming shows.' : `${a.name} has no shows on the calendar right now. Follow to see new ones in My stuff.`, own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}

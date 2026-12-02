@@ -124,3 +124,20 @@ export const busy = async (btn, fn) => {
   btn.disabled = true; btn.classList.add('wait');
   try { return await fn(); } catch (e) { toast(e.message || 'Something went wrong.', 'bad'); } finally { btn.disabled = false; btn.classList.remove('wait'); btn.innerHTML = label; }
 };
+
+// Spotify: turns a share link into an embeddable player address.
+// Artist, album, track, playlist, episode and show links can play on the page; user profiles can only be linked.
+export function spotifyInfo(link) {
+  const m = String(link || '').trim().match(/^https:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(artist|album|track|playlist|episode|show|user)\/([A-Za-z0-9._-]+)/);
+  if (!m) return null;
+  const [, type, id] = m;
+  return {
+    type, id,
+    url: `https://open.spotify.com/${type}/${id}`,
+    embed: type === 'user' ? null : `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0`,
+    height: type === 'track' || type === 'episode' ? 152 : 352,
+  };
+}
+export const spotifyPlayer = (sp, title) => sp?.embed
+  ? html`<iframe class="spotify" title="${title}" src="${sp.embed}" height="${sp.height}" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>`
+  : '';

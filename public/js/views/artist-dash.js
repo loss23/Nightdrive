@@ -1,5 +1,5 @@
 // Artist desk: stats, shows, door check-in, merch + orders, studio sessions, profile.
-import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc } from '../ui.js';
+import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
 
@@ -63,7 +63,7 @@ async function shows(ctx, params) {
   const list = await ctx.api.showsByArtist(ctx.user.uid);
   const now = Date.now();
   const up = list.filter(s => toMs(s.startsAt) >= now - 6 * 3600e3), past = list.filter(s => !up.includes(s)).reverse();
-  const editing = params.edit ? list.find(s => s.id === params.edit) : params.new ? {} : null;
+  const editing = params.edit ? list.find(s => s.id === params.edit) : params.new ? prefill(params) : null;
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
     <td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
     <td class="acts">${s.status !== 'cancelled' && up.includes(s) ? html`<a href="#/dash?tab=guests&show=${s.id}">Guest list</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
@@ -88,10 +88,32 @@ async function shows(ctx, params) {
   };
 }
 
+// A link like #/dash?tab=shows&new=1&title=…&date=2027-01-01&time=20:00&venue=…&address=…&price=10&capacity=0&desc=…&photo=https://…
+// opens the new-show form already filled in.
+function prefill(p) {
+  const out = {};
+  if (p.title) out.title = p.title.slice(0, 80);
+  if (p.venue) out.venue = p.venue.slice(0, 80);
+  if (p.address) out.address = p.address.slice(0, 200);
+  if (p.desc) out.desc = p.desc.slice(0, 2000);
+  if (p.genre) out.genre = p.genre.slice(0, 60);
+  if (p.price) out.price = dollarsToCents(p.price);
+  if (p.capacity) out.capacity = parseInt(p.capacity) || 0;
+  if (/^https:\/\/\S+$/.test(p.photo || '')) out.photoURL = p.photo.slice(0, 600);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(p.date || '')) {
+    const t = /^\d{2}:\d{2}$/.test(p.time || '') ? p.time : '20:00';
+    const ms = new Date(`${p.date}T${t}`).getTime();
+    if (ms > Date.now()) out.startsAt = ms;
+  }
+  return out;
+}
+
 function showForm(s, ctx) {
   const d = s.startsAt ? new Date(toMs(s.startsAt)) : null;
   return html`<form class="card form" id="showForm">
     <h2 class="h2">${s.id ? 'Edit show' : 'New show'}</h2>
+    ${!s.id && s.title ? html`<p class="note">This form was filled in from a link. Check the details, then press Add show.</p>` : ''}
+    ${photoInput('photoURL', s.photoURL)}<p class="hint flyer-hint">Flyer (optional): shown on the show page.</p>
     ${field('Show title', html`<input name="title" required maxlength="80" value="${s.title || ''}" placeholder="Release night">`)}
     <div class="grid2">
       ${field('Date', html`<input name="date" type="date" required value="${d ? fmt.ymd(d) : ''}" min="${fmt.ymd(Date.now())}">`)}
@@ -112,6 +134,7 @@ function wireShowForm(ctx, s, root) {
   const f = $('#showForm', root);
   if (!f) return;
   f.scrollIntoView({ block: 'start' });
+  wirePhotos(root, ctx);
   f.onsubmit = e => {
     e.preventDefault();
     busy(e.submitter, async () => {
@@ -120,7 +143,7 @@ function wireShowForm(ctx, s, root) {
       if (price && price < 100) throw new Error('Paid tickets must be at least $1.');
       const startsAt = new Date(`${v.date}T${v.time}`).getTime();
       if (!(startsAt > Date.now())) throw new Error('Pick a date and time in the future.');
-      const data = { id: s.id, title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), desc: v.desc.trim(), startsAt, artistName: ctx.artist.name };
+      const data = { id: s.id, title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
@@ -369,18 +392,27 @@ export function artistForm(a = {}, cta = 'Save') {
       ${field('Neighborhood or city', html`<input name="hood" maxlength="80" value="${a.hood || a.city || ''}">`)}
     </div>
     ${field('Bio', html`<textarea name="bio" rows="4" maxlength="1500">${a.bio || ''}</textarea>`)}
-    ${field('Links', html`<input name="links" maxlength="600" value="${a.links || ''}" placeholder="https://instagram.com/you https://open.spotify.com/…">`, 'Separate with spaces.')}
+    ${field('Spotify', html`<input name="spotify" id="spotifyIn" inputmode="url" maxlength="200" value="${a.spotify || ''}" placeholder="https://open.spotify.com/artist/…">`, 'In Spotify, open your artist page → ⋯ → Share → Copy link to artist. Album, track and playlist links work too.')}
+    <div id="spotifyPreview">${spotifyPlayer(spotifyInfo(a.spotify), `${a.name || 'Artist'} on Spotify`)}</div>
+    ${field('Other links', html`<input name="links" maxlength="600" value="${a.links || ''}" placeholder="https://instagram.com/you https://soundcloud.com/you">`, 'Separate with spaces.')}
     <div class="row end"><button class="btn">${cta}</button></div>
   </form>`;
 }
 export function wireArtistForm(ctx, root, done) {
   wirePhotos(root, ctx);
   const f = $('#artistForm', root);
+  // live preview of the Spotify player as soon as a valid link is pasted
+  f.spotify.oninput = () => {
+    const sp = spotifyInfo(f.spotify.value);
+    $('#spotifyPreview', root).innerHTML = String(sp ? (spotifyPlayer(sp, 'Spotify preview') || html`<p class="hint">Spotify user profiles can’t play on the page. Fans will get a Listen on Spotify button.</p>`) : '');
+  };
   f.onsubmit = e => {
     e.preventDefault();
     busy(e.submitter, async () => {
       const v = Object.fromEntries(new FormData(f));
-      await ctx.api.saveArtist({ name: v.name.trim(), genre: v.genre.trim(), hood: v.hood.trim(), city: v.hood.trim(), bio: v.bio.trim(), links: v.links.trim(), photoURL: v.photoURL || '' });
+      const sp = v.spotify.trim() ? spotifyInfo(v.spotify) : null;
+      if (v.spotify.trim() && !sp) throw new Error('That isn’t a Spotify link. Copy it from Spotify: Share → Copy link.');
+      await ctx.api.saveArtist({ name: v.name.trim(), genre: v.genre.trim(), hood: v.hood.trim(), city: v.hood.trim(), bio: v.bio.trim(), links: v.links.trim(), spotify: sp ? sp.url : '', photoURL: v.photoURL || '' });
       await ctx.refresh();
       done();
     });

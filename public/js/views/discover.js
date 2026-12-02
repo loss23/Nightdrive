@@ -1,5 +1,5 @@
 // Fans: shows near me, and the show page with tickets.
-import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc } from '../ui.js';
+import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
 import { stubList, followButton, empty, rmpBadge } from './parts.js';
 import { orbitMap, wireOrbit } from './orbit.js';
@@ -150,12 +150,14 @@ export async function show(ctx, params, id) {
     </div>
     <div class="cols">
       <div>
+        ${s.photoURL ? html`<button class="showflyer" id="flyerBtn" aria-label="View the flyer full size"><img src="${s.photoURL}" alt="Flyer for ${s.title}" loading="lazy"></button>` : ''}
         ${s.desc ? html`<p class="prose">${s.desc}</p>` : ''}
         <div class="row">
           <button class="btn ghost" id="ics">Add to calendar</button>
           <span id="follow"></span>
           ${own ? html`<a class="btn ghost" href="#/dash?tab=guests&show=${id}">Guest list</a><a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit show</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check people in</a>` : ''}
         </div>
+        ${(() => { const sp = spotifyInfo(artist?.spotify); return sp ? html`<h2 class="h2">Hear ${s.artistName} before the show</h2>${spotifyPlayer(sp, `${s.artistName} on Spotify`) || html`<a class="btn ghost" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a>`}` : ''; })()}
         ${others.length ? html`<h2 class="h2">More from ${s.artistName}</h2><ul class="plain">${others.map(o => html`<li><a href="#/show/${o.id}">${fmt.date(o.startsAt)}: ${o.title}</a> <span class="muted">at ${o.venue}</span></li>`)}</ul>` : ''}
       </div>
       <aside class="buybox" aria-label="Tickets">
@@ -173,6 +175,7 @@ export async function show(ctx, params, id) {
   </article>`);
 
   $('#ics').onclick = () => icsFile(s);
+  $('#flyerBtn')?.addEventListener('click', () => modal(html`<img class="flyerbig" src="${s.photoURL}" alt="Flyer for ${s.title}"><div class="row end"><button class="btn ghost" data-close>Close</button></div>`, { wide: true }));
   if (artist) followButton(ctx, artist, $('#follow'));
   const form = $('#buy');
   if (form) {

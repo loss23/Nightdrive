@@ -5,7 +5,8 @@ export const RMP = {
   short: 'RMP',
   site: 'https://loss23.github.io/RMPro/',
   email: 'Remunerativerecords@gmail.com',
-  roster: ['CUDDiE', 'Apollyon', 'Michael Ville', 'DeeRob', 'E.A.Z.E'],
+  // RMP's own account names count too, for events RMP presents
+  roster: ['RMP', 'Remunerative Media Productions', 'CUDDiE', 'Apollyon', 'Michael Ville', 'DeeRob', 'E.A.Z.E'],
   links: [
     ['Listen', '#listen'], ['RMP.TV', 'tv.html'], ['Spotlight', 'spotlight.html'], ['Artists', '#artists'], ['Book RMP', '#book'],
   ],

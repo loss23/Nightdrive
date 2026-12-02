@@ -21,7 +21,7 @@ service cloud.firestore {
 
     function validArtist() {
       return nonEmpty(incoming().name) && optText('bio', 1500) && optText('genre', 60) && optText('city', 80)
-        && optText('hood', 80) && optText('photoURL', 300000) && optText('links', 600);
+        && optText('hood', 80) && optText('photoURL', 300000) && optText('links', 600) && optText('spotify', 200);
     }
     function validStudio(uid) {
       return nonEmpty(incoming().name) && incoming().ownerId == uid && optText('bio', 1500) && optText('address', 200)
