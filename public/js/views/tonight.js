@@ -2,6 +2,7 @@
 import { html, $, $$, fmt, raw, mapsLink } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
+import { agesBadge } from './parts.js';
 
 const KEY = uid => `nd_tix_${uid}`;
 const soonWindow = t => { const ms = toMs(t.startsAt), now = Date.now(); return ms - now < 18 * 3600e3 && now - ms < 6 * 3600e3; };
@@ -9,7 +10,7 @@ const soonWindow = t => { const ms = toMs(t.startsAt), now = Date.now(); return 
 // Keep the next few days of tickets on the phone so they open even without signal.
 export function cacheTickets(uid, tickets) {
   const keep = tickets.filter(t => t.status !== 'refunded' && toMs(t.startsAt) > Date.now() - 8 * 3600e3 && toMs(t.startsAt) < Date.now() + 4 * 86400e3)
-    .map(t => ({ code: t.code, showId: t.showId, showTitle: t.showTitle, artistName: t.artistName, venue: t.venue, startsAt: toMs(t.startsAt), status: t.status, type: t.type || '' }));
+    .map(t => ({ code: t.code, showId: t.showId, showTitle: t.showTitle, artistName: t.artistName, venue: t.venue, startsAt: toMs(t.startsAt), status: t.status, type: t.type || '', ages: t.ages || '' }));
   try { localStorage.setItem(KEY(uid), JSON.stringify(keep)); } catch {}
   return keep;
 }
@@ -59,6 +60,7 @@ export async function page(ctx, params) {
     <p class="tn-when">${dayWord(t0.startsAt)}, ${fmt.time(t0.startsAt)}</p>
     <h1 class="tn-title">${t0.showTitle}</h1>
     <p class="tn-sub">${t0.artistName} at ${t0.venue}</p>
+    ${t0.ages ? html`<p class="tn-ages">${agesBadge(t0.ages)} Have your photo ID ready.</p>` : ''}
     <div class="tn-card" id="tnCard"></div>
     ${mine.length > 1 ? html`<div class="tn-nav"><button class="btn ghost" id="prev" aria-label="Previous ticket">Previous</button><span id="tnCount" aria-live="polite"></span><button class="btn ghost" id="next" aria-label="Next ticket">Next</button></div>` : ''}
     <p class="hint center">Turn your brightness up and show this at the door.${offline ? ' You’re offline; this is the copy saved on your phone.' : ''}</p>

@@ -47,7 +47,8 @@ service cloud.firestore {
         && optText('photoURL', 300000) && optText('artistName', 80) && optNum('lat') && optNum('lng')
         && incoming().startsAt is timestamp
         && incoming().price is int && (incoming().price == 0 || (incoming().price >= 100 && incoming().price <= 100000))
-        && incoming().capacity is int && incoming().capacity >= 0 && incoming().capacity <= 100000;
+        && incoming().capacity is int && incoming().capacity >= 0 && incoming().capacity <= 100000
+        && (!('ages' in incoming()) || incoming().ages in ['', '18+', '21+']);
     }
     function validMerch() {
       return incoming().artistId == request.auth.uid && nonEmpty(incoming().name) && optText('desc', 1000)

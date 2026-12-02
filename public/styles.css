@@ -771,3 +771,11 @@ h1 .verified { font-size: .5em; }
   .tn-card { padding: 14px; }
   .doorlist li { flex-wrap: wrap; }
 }
+
+/* ---------- age requirement ---------- */
+.ages { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px; border: 1.5px solid var(--gold); color: var(--gold); font: 400 14px/1.2 var(--display); letter-spacing: .05em; white-space: nowrap; }
+.ages.sm { margin-left: 8px; font-size: 12px; padding: 1px 6px; vertical-align: 1px; }
+.sfoot .ages { margin-left: 2px; }
+.agenote { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 210, 120, .08); border: 1px solid rgba(255, 210, 120, .3); font-size: 15px; }
+.agenote .ages { flex: none; margin-top: 1px; }
+.tn-ages { display: flex; justify-content: center; align-items: center; gap: 8px; margin: -8px 0 16px; color: var(--muted); }

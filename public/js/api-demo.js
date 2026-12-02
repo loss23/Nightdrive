@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode } from './logic.js';
 
-const KEY = 'nightdrive_demo_v4', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v5', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -253,8 +253,9 @@ function seed() {
       desc: 'Doors open an hour before. All ages unless the venue says otherwise.' });
     for (let i = 0; i < Math.round(sold * 2.3); i++) put(`views/${id}_v${i}`, { showId: id, at: Date.now() });
   }
-  const tix = (showId, fanId, n) => { const sh = db.read(`shows/${showId}`); for (let i = 0; i < n; i++) { const code = ticketCode(); put(`tickets/${code}`, { code, showId, artistId: sh.artistId, fanId, fanName: 'Jay Park', showTitle: sh.title, artistName: sh.artistName, venue: sh.venue, startsAt: sh.startsAt, price: sh.price, status: showId === 'sh-past' ? 'used' : 'valid', createdAt: Date.now() }); } };
+  const tix = (showId, fanId, n) => { const sh = db.read(`shows/${showId}`); for (let i = 0; i < n; i++) { const code = ticketCode(); put(`tickets/${code}`, { code, showId, artistId: sh.artistId, fanId, fanName: 'Jay Park', showTitle: sh.title, artistName: sh.artistName, venue: sh.venue, startsAt: sh.startsAt, ages: sh.ages || '', price: sh.price, status: showId === 'sh-past' ? 'used' : 'valid', createdAt: Date.now() }); } };
   put('shows/sh1', { ...db.read('shows/sh1'), comps: 1, gross: 142 * 2000 });
+  for (const [id, ages] of [['sh0', '21+'], ['sh3', '18+'], ['sh6', '21+']]) put(`shows/${id}`, { ...db.read(`shows/${id}`), ages });
   put('invites/vipdemocrew01', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Opening act crew', maxGuests: 6, perGuest: 1, claimed: 1, active: true, createdAt: Date.now() - 3600e3 });
   put('invites/vipdemomom0001', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Mom', email: 'mom@example.com', maxGuests: 1, perGuest: 2, claimed: 0, active: true, createdAt: Date.now() - 7200e3 });
   { const code = ticketCode(); put(`tickets/${code}`, { code, showId: 'sh1', artistId: 'demo-artist', fanId: 'f9', fanName: 'Remy (drums)', showTitle: 'Static Bloom release night', artistName: 'Nova Reyes', venue: 'The Hideaway', startsAt: at(2, 20), price: 0, status: 'valid', type: 'vip', inviteId: 'vipdemocrew01', inviteLabel: 'Opening act crew', createdAt: Date.now() }); }

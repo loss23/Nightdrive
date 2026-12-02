@@ -1,7 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
-import { stubList, followButton, empty, rmpBadge, groupBadges } from './parts.js';
+import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge } from './parts.js';
 import { parallax } from '../cosmos.js';
 import { isRmp } from '../brand.js';
 
@@ -35,7 +35,7 @@ function rmpBanner(shows) {
       <span class="rb-kick"><img src="images/rmp-logo.jpg" alt="" width="22" height="22">Next RMP show<span class="rb-when">${countdown(s.startsAt)}</span></span>
       <span class="rb-title">${s.title}</span>
       <span class="rb-meta">${s.artistName}, ${fmt.date(s.startsAt)} at ${fmt.time(s.startsAt)}</span>
-      <span class="rb-meta">${s.venue}${s.city ? `, ${s.city}` : ''}</span>
+      <span class="rb-meta">${s.venue}${s.city ? `, ${s.city}` : ''}${agesBadge(s.ages, 'sm')}</span>
       <span class="rb-cta"><span class="btn">${left === 0 ? 'See the show' : s.price ? `Get tickets, ${money(s.price)}` : 'Get free tickets'}</span>${left != null && left > 0 && left <= 25 ? html`<span class="rb-left">Only ${left} left</span>` : ''}</span>
     </span>
   </a>`;
@@ -151,6 +151,7 @@ export async function show(ctx, params, id) {
         <dl class="facts">
           <div><dt>When</dt><dd>${fmt.long(s.startsAt)}, ${fmt.time(s.startsAt)}</dd></div>
           <div><dt>Where</dt><dd><a href="${mapsLink(s)}" target="_blank" rel="noopener">${s.venue}</a>${s.address ? html`<br><span class="muted">${s.address}</span>` : ''}${dist != null ? html`<br><span class="muted">${fmt.miles(dist)} from ${loc.city}</span>` : ''}</dd></div>
+          <div><dt>Ages</dt><dd>${s.ages ? html`${agesBadge(s.ages)} ${s.ages === '21+' ? '21 and over' : '18 and over'}<br><span class="muted">Bring a photo ID.</span>` : 'All ages'}</dd></div>
           <div><dt>Tickets</dt><dd>${s.price ? money(s.price) + ' each' : 'Free with RSVP'}${left != null ? html`<br><span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}</dd></div>
         </dl>
       </div>
@@ -171,6 +172,7 @@ export async function show(ctx, params, id) {
       </div>
       <aside class="buybox" aria-label="Tickets">
         ${myT.length ? html`<div class="have"><p>You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}.</p>${!past ? html`<a class="btn" href="#/tonight?show=${id}">Show my ticket${myT.length > 1 ? 's' : ''}</a>` : ''}</div>` : ''}
+        ${s.ages && canBuy ? html`<p class="agenote">${agesBadge(s.ages)} This show is ${s.ages === '21+' ? '21 and over' : '18 and over'}. You’ll need a photo ID at the door.</p>` : ''}
         ${canBuy ? html`<form id="buy">
             <label class="field"><span class="lbl">How many</span>
               <select name="qty">${Array.from({ length: maxQty }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>

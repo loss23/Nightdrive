@@ -129,8 +129,11 @@ function showForm(s, ctx) {
       ${field('Ticket price ($)', html`<input name="price" inputmode="decimal" value="${centsToDollars(s.price)}" placeholder="0 for free">`, 'Leave at 0 for a free RSVP show.')}
       ${field('Capacity', html`<input name="capacity" type="number" min="0" value="${s.capacity ?? ''}" placeholder="0 = no limit">`)}
     </div>
-    ${field('Genre', html`<input name="genre" maxlength="60" value="${s.genre ?? ctx.artist.genre ?? ''}">`)}
-    ${field('Details for fans', html`<textarea name="desc" rows="3" maxlength="2000">${s.desc || ''}</textarea>`, 'Doors time, age limit, openers.')}
+    <div class="grid2">
+      ${field('Genre', html`<input name="genre" maxlength="60" value="${s.genre ?? ctx.artist.genre ?? ''}">`)}
+      ${field('Age requirement', html`<select name="ages">${[['', 'All ages'], ['18+', '18 and over'], ['21+', '21 and over']].map(([k, l]) => html`<option value="${k}" ${(s.ages || '') === k ? 'selected' : ''}>${l}</option>`)}</select>`, 'Fans see this before they buy.')}
+    </div>
+    ${field('Details for fans', html`<textarea name="desc" rows="3" maxlength="2000">${s.desc || ''}</textarea>`, 'Doors time, openers, anything fans should know.')}
     <div class="row end"><a class="btn ghost" href="#/dash?tab=shows">Close</a><button class="btn">${s.id ? 'Save changes' : 'Add show'}</button></div>
   </form>`;
 }
@@ -147,7 +150,7 @@ function wireShowForm(ctx, s, root) {
       if (price && price < 100) throw new Error('Paid tickets must be at least $1.');
       const startsAt = new Date(`${v.date}T${v.time}`).getTime();
       if (!(startsAt > Date.now())) throw new Error('Pick a date and time in the future.');
-      const data = { id: s.id, title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name };
+      const data = { id: s.id, title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
