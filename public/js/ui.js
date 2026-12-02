@@ -69,7 +69,7 @@ export async function geocode(q) {
     const [hit] = await r.json();
     if (!hit) return null;
     const a = hit.address || {};
-    return { lat: +hit.lat, lng: +hit.lon, city: a.city || a.town || a.village || a.county || q, label: hit.display_name };
+    return { lat: +hit.lat, lng: +hit.lon, city: String(a.city || a.town || a.village || a.suburb || a.county || q.split(',').slice(-2)[0] || '').trim().slice(0, 80), label: hit.display_name };
   } catch { return null; }
 }
 
