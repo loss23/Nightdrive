@@ -1,7 +1,7 @@
 rules_version = '2';
 // Nightdrive security rules.
 // Anything involving money (bookings, tickets, orders, payout status, sold counts) is written only
-// by Cloud Functions, which bypass these rules. Clients can only edit their own profiles and listings.
+// by the payment server (Cloudflare Worker with a service account), which bypasses these rules. Clients can only edit their own profiles and listings.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -24,7 +24,7 @@ service cloud.firestore {
 
     // Public artist profiles. payoutsReady is set by the server after Stripe onboarding.
     match /artists/{uid} {
-      function ok() { return name(d().name) && optText('bio', 1500) && optText('genre', 60) && optText('city', 80) && optText('photoURL', 600) && optText('links', 600); }
+      function ok() { return name(d().name) && optText('bio', 1500) && optText('genre', 60) && optText('city', 80) && optText('photoURL', 300000) && optText('links', 600); }
       allow read: if true;
       allow create: if me(uid) && lacks(['payoutsReady']) && ok();
       allow update: if me(uid) && untouched(['payoutsReady']) && ok();
@@ -34,7 +34,7 @@ service cloud.firestore {
     match /studios/{uid} {
       function ok() {
         return name(d().name) && d().ownerId == uid && optText('bio', 1500) && optText('address', 200) && optText('city', 80)
-          && optText('photoURL', 600) && optNum('lat') && optNum('lng')
+          && optText('photoURL', 300000) && optNum('lat') && optNum('lng')
           && d().openHour is int && d().closeHour is int && d().openHour >= 0 && d().closeHour <= 24 && d().openHour < d().closeHour
           && d().openDays is list && d().openDays.size() <= 7;
       }
@@ -71,7 +71,7 @@ service cloud.firestore {
     match /shows/{showId} {
       function ok() {
         return d().artistId == request.auth.uid && name(d().title) && name(d().venue) && optText('address', 200) && optText('city', 80)
-          && optText('desc', 2000) && optText('genre', 60) && optText('photoURL', 600) && optNum('lat') && optNum('lng')
+          && optText('desc', 2000) && optText('genre', 60) && optText('photoURL', 300000) && optNum('lat') && optNum('lng')
           && d().startsAt is timestamp && d().price is int && (d().price == 0 || (d().price >= 100 && d().price <= 100000))
           && d().capacity is int && d().capacity >= 0 && d().capacity <= 100000;
       }
@@ -99,7 +99,7 @@ service cloud.firestore {
 
     match /merch/{id} {
       function ok() {
-        return d().artistId == request.auth.uid && name(d().name) && optText('desc', 1000) && optText('photoURL', 600)
+        return d().artistId == request.auth.uid && name(d().name) && optText('desc', 1000) && optText('photoURL', 300000)
           && d().price is int && d().price >= 50 && d().price <= 100000
           && (!('stock' in d()) || d().stock == null || (d().stock is int && d().stock >= 0))
           && (!('sizes' in d()) || (d().sizes is list && d().sizes.size() <= 10));

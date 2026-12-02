@@ -1,7 +1,7 @@
-// Shared business rules for Nightdrive. The server (Cloud Functions) is the source of truth for
+// Shared business rules for Nightdrive. The server (the Cloudflare Worker in server/) is the source of truth for
 // anything involving money; the web app imports an identical copy (public/js/logic.js) so the
 // booking form, demo mode and the server agree on prices and availability.
-// Keep the two copies identical: `npm test` in /functions checks this.
+// Keep the two copies identical: `npm test` in /server checks this.
 
 export const FEES = {
   bookingPct: 8,   // platform share of a studio deposit

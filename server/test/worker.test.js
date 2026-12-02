@@ -1,0 +1,166 @@
+// End-to-end tests of the Cloudflare Worker against fake Google/Firestore/Stripe endpoints.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { handleRequest, setup } from '../app.js';
+import worker from '../worker.js';
+import { makeFakeCloud } from './fake-cloud.js';
+import { makeFirestore, FieldValue, Ts } from '../lib/firestore-rest.js';
+import { makeServiceAccountAuth } from '../lib/google-auth.js';
+import { signWebhook, formEncode } from '../lib/stripe-lite.js';
+
+const NOW = Date.parse('2027-03-01T12:00:00Z');
+const now = () => NOW;
+
+async function boot() {
+  const cloud = await makeFakeCloud({ projectId: 'demo-proj', now });
+  const env = { FIREBASE_PROJECT_ID: 'demo-proj', APP_URL: 'https://loss23.github.io/Nightdrive', STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_a, whsec_b', FIREBASE_SERVICE_ACCOUNT: JSON.stringify(cloud.serviceAccount) };
+  const deps = { fetch: cloud.fetch, now };
+  const db = setup(env, deps).db;
+  const call = async (path, { token, body, method = 'POST', origin = 'https://loss23.github.io', headers = {} } = {}) => {
+    const req = new Request('https://api.test' + path, { method, headers: { Origin: origin, 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers }, body: body == null ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
+    const res = await handleRequest(req, env, deps);
+    const text = await res.text();
+    let json; try { json = JSON.parse(text); } catch { json = text; }
+    return { status: res.status, json, headers: res.headers };
+  };
+  const hook = async (event, secret = 'whsec_b') => {
+    const raw = JSON.stringify(event);
+    return call('/stripe-webhook', { body: raw, headers: { 'Stripe-Signature': await signWebhook(raw, secret, Math.floor(NOW / 1000)) } });
+  };
+  const get = async p => (await db.doc(p).get()).data();
+  return { cloud, env, db, call, hook, get };
+}
+
+async function seed(db) {
+  await db.doc('artists/art1').set({ name: 'Nova' });
+  await db.doc('studios/stu1').set({ name: 'Gold Room', ownerId: 'stu1', openHour: 10, closeHour: 24, openDays: [0, 1, 2, 3, 4, 5, 6] });
+  await db.doc('rooms/rA').set({ studioId: 'stu1', name: 'A Room', rate: 6000, depositPct: 50, minHours: 2 });
+  await db.doc('payouts/stu1').set({ stripeAccountId: 'acct_stu', ready: true });
+  await db.doc('payouts/art1').set({ stripeAccountId: 'acct_art', ready: true });
+  await db.doc('shows/s1').set({ artistId: 'art1', artistName: 'Nova', title: 'Live', venue: 'Hall', startsAt: new Ts(NOW + 5 * 86400e3), price: 1500, capacity: 3, sold: 0, status: 'scheduled' });
+  await db.doc('shows/free').set({ artistId: 'art1', artistName: 'Nova', title: 'Free', venue: 'Park', startsAt: new Ts(NOW + 86400e3), price: 0, capacity: 0, status: 'scheduled' });
+}
+
+test('Firestore REST adapter: types, merge, preconditions, transforms, queries, retries', async () => {
+  const cloud = await makeFakeCloud({ now });
+  const getToken = makeServiceAccountAuth(cloud.serviceAccount, { fetch: cloud.fetch, now });
+  const db = makeFirestore({ projectId: 'demo-proj', getToken, fetch: cloud.fetch });
+  const when = new Ts(NOW);
+  await db.doc('t/a').set({ n: 3, x: 1.5, s: 'hi', b: false, nul: null, arr: [1, 'two', { three: 3 }], empty: [], map: { k: { deep: true } }, when, skip: undefined });
+  const a = (await db.doc('t/a').get()).data();
+  assert.deepEqual({ ...a, when: a.when.toMillis() }, { n: 3, x: 1.5, s: 'hi', b: false, nul: null, arr: [1, 'two', { three: 3 }], empty: [], map: { k: { deep: true } }, when: NOW });
+  await db.doc('t/a').set({ s: 'merged', n: FieldValue.increment(2) }, { merge: true });
+  assert.equal((await db.doc('t/a').get()).data().n, 5);
+  assert.equal((await db.doc('t/a').get()).data().x, 1.5);
+  await db.doc('t/a').update({ at: FieldValue.serverTimestamp() });
+  assert.equal((await db.doc('t/a').get()).data().at.toMillis(), NOW);
+  await assert.rejects(db.doc('t/missing').update({ a: 1 }), /No document/);
+  await assert.rejects(db.doc('t/a').create({ a: 1 }), /already exists/);
+  assert.equal((await db.doc('t/none').get()).exists, false);
+  await db.collection('t').doc('b').set({ s: 'hi', n: 1 });
+  await db.collection('t').doc('c').set({ s: 'hi', n: 2 });
+  assert.equal((await db.collection('t').where('s', '==', 'hi').get()).size, 2);
+  assert.equal((await db.collection('t').where('s', '==', 'hi').where('n', '==', 2).get()).docs[0].id, 'c');
+  assert.equal(db.collection('t').doc().id.length, 20);
+  // transaction is retried when Firestore reports contention
+  cloud.abortNextCommit();
+  let runs = 0;
+  const out = await db.runTransaction(async tx => { runs++; const s = await tx.get(db.doc('t/b')); tx.update(db.doc('t/b'), { n: s.data().n + 10 }); return 'done'; });
+  assert.equal(out, 'done'); assert.equal(runs, 2);
+  assert.equal((await db.doc('t/b').get()).data().n, 11);
+  // errors inside a transaction roll back and nothing is written
+  await assert.rejects(db.runTransaction(async tx => { tx.set(db.doc('t/z'), { a: 1 }); throw new Error('nope'); }), /nope/);
+  assert.equal((await db.doc('t/z').get()).exists, false);
+  assert.equal(cloud.log.tokenRequests, 1); // service-account token is cached
+});
+
+test('Stripe form encoding matches Stripe’s nested format', () => {
+  const p = Object.fromEntries(formEncode({ mode: 'payment', line_items: [{ quantity: 2, price_data: { currency: 'usd', unit_amount: 1500 } }], shipping_address_collection: { allowed_countries: ['US', 'CA'] }, x: undefined, ok: true }));
+  assert.deepEqual(p, { mode: 'payment', 'line_items[0][quantity]': '2', 'line_items[0][price_data][currency]': 'usd', 'line_items[0][price_data][unit_amount]': '1500', 'shipping_address_collection[allowed_countries][0]': 'US', 'shipping_address_collection[allowed_countries][1]': 'CA', ok: 'true' });
+});
+
+test('worker entry point exports only fetch', () => {
+  assert.deepEqual(Object.keys(worker), ['fetch']);
+});
+
+test('API: CORS, sign-in checks and error codes', async () => {
+  const { cloud, call } = await boot();
+  const pre = await call('/api/checkout', { method: 'OPTIONS' });
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get('access-control-allow-origin'), 'https://loss23.github.io');
+  assert.equal((await call('/api/checkout', { origin: 'http://localhost:5173', method: 'OPTIONS' })).headers.get('access-control-allow-origin'), 'http://localhost:5173');
+  assert.equal((await call('/api/checkout', { body: {} })).status, 401);
+  assert.equal((await call('/api/checkout', { token: 'garbage', body: {} })).status, 401);
+  assert.equal((await call('/api/checkout', { token: await cloud.idToken({ sub: 'x', aud: 'other-proj' }), body: {} })).status, 401);
+  assert.equal((await call('/api/checkout', { token: await cloud.idToken({ sub: 'x', exp: NOW / 1000 - 600 }), body: {} })).status, 401);
+  const r = await call('/api/nope', { token: await cloud.idToken({ sub: 'x' }), body: {} });
+  assert.equal(r.status, 404);
+  const bad = await call('/api/checkout', { token: await cloud.idToken({ sub: 'x' }), body: { kind: 'wat' } });
+  assert.equal(bad.status, 400);
+  assert.match(bad.json.error.message, /Unknown checkout/);
+});
+
+test('API: studio booking end to end with signed webhook', async () => {
+  const { cloud, db, call, hook, get } = await boot();
+  await seed(db);
+  const artist = await cloud.idToken({ sub: 'art1', name: 'Nova', email: 'nova@test.dev' });
+  const fan = await cloud.idToken({ sub: 'fan1', name: 'Jay' });
+  assert.equal((await call('/api/checkout', { token: fan, body: { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 } })).status, 403);
+  const r = await call('/api/checkout', { token: artist, body: { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const sess = cloud.log.stripe.find(x => x.path === '/v1/checkout/sessions').params;
+  assert.equal(sess['line_items[0][price_data][unit_amount]'], '9000');
+  assert.equal(sess['payment_intent_data[application_fee_amount]'], '720');
+  assert.equal(sess['payment_intent_data[transfer_data][destination]'], 'acct_stu');
+  assert.equal(sess.success_url, `https://loss23.github.io/Nightdrive/#/paid?kind=booking&id=${r.json.bookingId}`);
+  assert.equal((await get(`bookings/${r.json.bookingId}`)).status, 'held');
+  // overlapping request is refused while held
+  await db.doc('artists/art2').set({ name: 'Other' });
+  const clash = await call('/api/checkout', { token: await cloud.idToken({ sub: 'art2' }), body: { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 16, hours: 2 } });
+  assert.equal(clash.status, 409);
+  const event = { id: 'evt_1', type: 'checkout.session.completed', data: { object: { id: 'cs_1', payment_status: 'paid', payment_intent: 'pi_1', amount_total: 9000, metadata: { kind: 'booking', bookingId: r.json.bookingId, uid: 'art1' } } } };
+  assert.equal((await hook(event, 'whsec_wrong')).status, 400);
+  assert.equal((await hook(event)).status, 200);
+  assert.equal((await hook(event)).status, 200); // duplicate delivery is ignored
+  const b = await get(`bookings/${r.json.bookingId}`);
+  assert.equal(b.status, 'confirmed');
+  assert.equal(b.paidAt.toMillis(), NOW);
+  assert.deepEqual((await get('busy/rA_2027-03-05')).slots.map(s => s.status), ['confirmed']);
+  // studio cancels → full refund with reversed transfer
+  const c = await call('/api/cancelBooking', { token: await cloud.idToken({ sub: 'stu1' }), body: { bookingId: r.json.bookingId } });
+  assert.deepEqual(c.json, { refunded: 'full' });
+  const refund = cloud.log.stripe.find(x => x.path === '/v1/refunds').params;
+  assert.equal(refund.reverse_transfer, 'true');
+  assert.equal(refund.payment_intent, 'pi_1');
+});
+
+test('API: tickets, timestamps copied from shows, door check-in', async () => {
+  const { cloud, db, call, hook, get } = await boot();
+  await seed(db);
+  const fan = await cloud.idToken({ sub: 'fan1', name: 'Jay' });
+  const artist = await cloud.idToken({ sub: 'art1', name: 'Nova' });
+  const free = await call('/api/checkout', { token: fan, body: { kind: 'ticket', showId: 'free', qty: 2 } });
+  assert.equal(free.json.free, true);
+  assert.equal(free.json.codes.length, 2);
+  const t = await get(`tickets/${free.json.codes[0]}`);
+  assert.equal(t.startsAt.toMillis(), NOW + 86400e3);
+  assert.equal(t.fanName, 'Jay');
+  await call('/api/checkout', { token: fan, body: { kind: 'ticket', showId: 's1', qty: 2 } });
+  const ev = { id: 'evt_t', type: 'checkout.session.completed', data: { object: { id: 'cs_t', payment_status: 'paid', payment_intent: 'pi_t', amount_total: 3000, metadata: { kind: 'ticket', showId: 's1', qty: '2', uid: 'fan1', name: 'Jay' } } } };
+  assert.equal((await hook(ev)).status, 200);
+  const s1 = await get('shows/s1');
+  assert.equal(s1.sold, 2); assert.equal(s1.gross, 3000);
+  const codes = (await db.collection('tickets').where('showId', '==', 's1').get()).docs.map(d => d.id);
+  assert.equal(codes.length, 2);
+  assert.equal((await call('/api/checkIn', { token: fan, body: { showId: 's1', code: codes[0] } })).status, 403);
+  assert.equal((await call('/api/checkIn', { token: artist, body: { showId: 's1', code: codes[0] } })).json.ok, true);
+  assert.equal((await call('/api/checkIn', { token: artist, body: { showId: 's1', code: codes[0] } })).json.ok, false);
+  assert.equal((await get('shows/s1')).checkedIn, 1);
+  // payouts onboarding for a new artist
+  await db.doc('artists/newbie').set({ name: 'New' });
+  const ob = await call('/api/connectOnboard', { token: await cloud.idToken({ sub: 'newbie', email: 'n@x.dev' }), body: {} });
+  assert.equal(ob.json.url, 'https://connect.stripe.test/onboard');
+  const st = await call('/api/payoutStatus', { token: await cloud.idToken({ sub: 'newbie' }), body: {} });
+  assert.deepEqual(st.json, { hasAccount: true, ready: true });
+  assert.equal((await get('artists/newbie')).payoutsReady, true);
+});

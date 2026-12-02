@@ -72,7 +72,7 @@ export function wirePhotos(root, ctx) {
     file.onchange = async () => {
       const { shrinkImage } = await import('../ui.js');
       try {
-        const blob = await shrinkImage(file.files[0]);
+        const blob = await shrinkImage(file.files[0], 560, 0.78);
         const url = await ctx.api.upload(blob);
         hidden.value = url; img.src = url; img.hidden = false;
       } catch (e) { toast(e.message, 'bad'); }

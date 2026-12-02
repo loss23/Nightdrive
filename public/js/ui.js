@@ -82,7 +82,7 @@ export function myLocation() {
 }
 
 // Shrinks a photo before upload so pages stay fast.
-export function shrinkImage(file, max = 1200) {
+export function shrinkImage(file, max = 1200, quality = 0.85) {
   return new Promise((res, rej) => {
     if (!file?.type?.startsWith('image/')) return rej(new Error('Choose an image file.'));
     const img = new Image();
@@ -91,7 +91,7 @@ export function shrinkImage(file, max = 1200) {
       const c = document.createElement('canvas');
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      c.toBlob(b => b ? res(b) : rej(new Error('Couldn’t read that image.')), 'image/jpeg', 0.85);
+      c.toBlob(b => b ? res(b) : rej(new Error('Couldn’t read that image.')), 'image/jpeg', quality);
       URL.revokeObjectURL(img.src);
     };
     img.onerror = () => rej(new Error('Couldn’t read that image.'));

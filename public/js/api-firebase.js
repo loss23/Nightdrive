@@ -1,16 +1,14 @@
-// Live mode: Firebase Auth + Firestore + Storage, with payments through Cloud Functions.
+// Live mode: Firebase Auth + Firestore (free Spark plan), with payments through the Cloudflare Worker.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, orderBy, limit, Timestamp, getCountFromServer, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
-import { getStorage, ref as sref, uploadBytes, getDownloadURL } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
-import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
 import { getAnalytics, isSupported } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-analytics.js';
-import { firebaseConfig } from '../firebase-config.js';
+import { firebaseConfig, apiUrl } from '../firebase-config.js';
 import { toMs } from './logic.js';
 
 const app = initializeApp(firebaseConfig);
 isSupported().then(ok => { if (ok && firebaseConfig.measurementId) getAnalytics(app); }).catch(() => {});
-const auth = getAuth(app), db = getFirestore(app), storage = getStorage(app), fns = getFunctions(app, 'us-central1');
+const auth = getAuth(app), db = getFirestore(app);
 let current = null;
 const listeners = new Set();
 onAuthStateChanged(auth, u => { current = u ? { uid: u.uid, name: u.displayName || '', email: u.email || '' } : null; listeners.forEach(cb => cb(current)); });
@@ -21,9 +19,21 @@ const many = async q => (await getDocs(q)).docs.map(d => ({ id: d.id, ...d.data(
 const need = () => { if (!current) throw new Error('Sign in first.'); return current.uid; };
 const strip = o => { const { id, ...rest } = o; return rest; };
 const byStart = (a, b) => toMs(a.startsAt) - toMs(b.startsAt);
+// Payments and check-in go to the Cloudflare Worker, signed with the user's Firebase ID token.
 const call = name => async data => {
-  try { return (await httpsCallable(fns, name)(data)).data; }
-  catch (e) { throw new Error(e.message?.replace(/^Firebase: /, '') || 'Something went wrong.'); }
+  if (!apiUrl) throw new Error('Payments aren’t switched on yet. The site owner needs to deploy the payment server.');
+  if (!auth.currentUser) throw new Error('Sign in first.');
+  let res;
+  try {
+    res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/${name}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(data || {}),
+    });
+  } catch { throw new Error('Couldn’t reach the payment server. Check your connection and try again.'); }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error?.message || 'Something went wrong. Try again.');
+  return body;
 };
 const nice = e => {
   const m = { 'auth/invalid-credential': 'Wrong email or password.', 'auth/email-already-in-use': 'That email already has an account. Sign in instead.', 'auth/weak-password': 'Use a password with at least 6 characters.', 'auth/popup-closed-by-user': 'Sign-in window was closed.', 'permission-denied': 'You don’t have permission to do that.' };
@@ -105,9 +115,11 @@ export const api = {
   cancelBooking: id => call('cancelBooking')({ bookingId: id }),
   checkIn: (showId, code) => call('checkIn')({ showId, code }),
   cancelShow: showId => call('cancelShow')({ showId }),
-  upload: guard(async blob => {
-    const r = sref(storage, `uploads/${need()}/${Date.now()}.jpg`);
-    await uploadBytes(r, blob, { contentType: 'image/jpeg' });
-    return getDownloadURL(r);
+  // Free plan: photos are shrunk in the browser and stored in the Firestore document itself.
+  upload: blob => new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => r.result.length > 290000 ? rej(new Error('That photo is too detailed to store. Try a smaller or simpler image.')) : res(r.result);
+    r.onerror = () => rej(new Error('Couldn’t read that photo.'));
+    r.readAsDataURL(blob);
   }),
 };

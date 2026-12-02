@@ -1,0 +1,86 @@
+// Nightdrive API logic for Cloudflare Workers (worker.js is the entry point).
+//   POST /api/<action>   JSON body, header "Authorization: Bearer <Firebase ID token>"
+//   POST /stripe-webhook Stripe events
+// Settings (wrangler.toml [vars] + `wrangler secret put`):
+//   FIREBASE_PROJECT_ID, APP_URL, ALLOWED_ORIGINS (optional, comma separated)
+//   FIREBASE_SERVICE_ACCOUNT, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET (secrets)
+import { makeHandlers } from './handlers.js';
+import { makeFirestore, FieldValue } from './lib/firestore-rest.js';
+import { makeServiceAccountAuth, makeIdTokenVerifier } from './lib/google-auth.js';
+import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
+
+const ACTIONS = {
+  checkout: (h, u, d) => h.checkout(u, d),
+  connectOnboard: (h, u) => h.connectOnboard(u),
+  payoutStatus: (h, u) => h.payoutStatus(u),
+  cancelBooking: (h, u, d) => h.cancelBooking(u, d),
+  checkIn: (h, u, d) => h.checkIn(u, d),
+  cancelShow: (h, u, d) => h.cancelShow(u, d),
+};
+const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
+
+// Built once per Worker instance and reused across requests.
+let cached = null;
+export function setup(env, deps = {}) {
+  const key = [env.FIREBASE_PROJECT_ID, env.APP_URL, env.STRIPE_SECRET_KEY?.slice(-6)].join('|');
+  if (cached?.key === key && !deps.fetch) return cached;
+  const f = deps.fetch || fetch;
+  const getToken = makeServiceAccountAuth(env.FIREBASE_SERVICE_ACCOUNT, { fetch: f });
+  const db = makeFirestore({ projectId: env.FIREBASE_PROJECT_ID, getToken, fetch: f });
+  const stripe = makeStripe(env.STRIPE_SECRET_KEY, { fetch: f, apiBase: deps.stripeBase });
+  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now });
+  const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
+  cached = { key, handlers, verify, db };
+  return cached;
+}
+
+function corsHeaders(req, env) {
+  const origin = req.headers.get('Origin') || '';
+  const allowed = [env.APP_URL, ...(env.ALLOWED_ORIGINS || '').split(',')].map(s => { try { return new URL(s.trim()).origin; } catch { return null; } }).filter(Boolean);
+  const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  return {
+    'Access-Control-Allow-Origin': allowed.includes(origin) || local ? origin : allowed[0] || '*',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
+const json = (body, status, headers) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+
+export async function handleRequest(req, env, deps) {
+  {
+    const url = new URL(req.url);
+    const cors = corsHeaders(req, env);
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (req.method === 'GET' && url.pathname === '/') return json({ ok: true, service: 'nightdrive-api' }, 200, cors);
+    if (req.method !== 'POST') return json({ error: { message: 'Not found' } }, 404, cors);
+
+    let app;
+    try { app = setup(env, deps); }
+    catch (e) { console.error('Setup failed:', e.message); return json({ error: { code: 'internal', message: 'Payments aren’t configured on the server yet.' } }, 500, cors); }
+
+    if (url.pathname === '/stripe-webhook') {
+      const raw = await req.text();
+      const secrets = String(env.STRIPE_WEBHOOK_SECRET || '').split(',').map(s => s.trim()).filter(Boolean);
+      const event = await verifyWebhook(raw, req.headers.get('Stripe-Signature'), secrets, { now: deps?.now });
+      if (!event) return new Response('Invalid signature', { status: 400 });
+      try { await app.handlers.handleEvent(event); return json({ received: true }, 200); }
+      catch (e) { console.error('Webhook failed', event.type, e.message); return new Response('Webhook handler failed', { status: 500 }); } // Stripe retries
+    }
+
+    const m = url.pathname.match(/^\/api\/([A-Za-z]+)$/);
+    const action = m && ACTIONS[m[1]];
+    if (!action) return json({ error: { message: 'Not found' } }, 404, cors);
+    try {
+      const user = await app.verify((req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''));
+      const data = await req.json().catch(() => ({}));
+      return json(await action(app.handlers, user, data || {}) ?? {}, 200, cors);
+    } catch (e) {
+      if (STATUS[e.code]) return json({ error: { code: e.code, message: e.message } }, STATUS[e.code], cors);
+      if (e.type === 'StripeError') { console.error('Stripe error:', e.message); return json({ error: { code: 'internal', message: 'The payment service had a problem. Try again in a minute.' } }, 502, cors); }
+      console.error(e.stack || e.message);
+      return json({ error: { code: 'internal', message: 'Something went wrong. Try again.' } }, 500, cors);
+    }
+  }
+}
