@@ -11,12 +11,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Exo+2:wght@400..800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=202612021221">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top">
-    <a class="brand" href="#/" aria-label="Nightdrive home"><svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="lg-sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD447"/><stop offset=".5" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FF2FD0"/></linearGradient></defs><circle cx="20" cy="20" r="11" fill="url(#lg-sun)"/><ellipse cx="20" cy="21" rx="19" ry="5.5" fill="none" stroke="#2DE2FF" stroke-width="2" transform="rotate(-14 20 21)"/><path d="M9 21a11 11 0 0 0 22 0" fill="url(#lg-sun)"/></svg><span>Nightdrive</span></a>
+    <a class="brand" href="#/" aria-label="Nightdrive home"><svg viewBox="0 0 40 40" width="30" height="30" aria-hidden="true"><defs><linearGradient id="lg-sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD447"/><stop offset=".5" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FF2FD0"/></linearGradient></defs><circle cx="20" cy="20" r="11" fill="url(#lg-sun)"/><ellipse cx="20" cy="21" rx="19" ry="5.5" fill="none" stroke="#2DE2FF" stroke-width="2" transform="rotate(-14 20 21)"/><path d="M9 21a11 11 0 0 0 22 0" fill="url(#lg-sun)"/></svg><span>Nightdrive</span></a>
     <button class="menu-btn" aria-expanded="false" aria-controls="nav">Menu</button>
     <nav id="nav" aria-label="Main"></nav>
   </header>
@@ -32,6 +32,6 @@
       catch { const m = new Map(); try { Object.defineProperty(window, k, { configurable: true, value: { getItem: x => m.has(x) ? m.get(x) : null, setItem: (x, v) => m.set(x, String(v)), removeItem: x => m.delete(x), clear: () => m.clear() } }); } catch {} }
     }
   </script>
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js?v=202612021221"></script>
 </body>
 </html>

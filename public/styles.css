@@ -65,7 +65,7 @@ code { font: 600 1rem/1 var(--display); letter-spacing: .08em; color: var(--cyan
 .loading { padding: 40px 24px; color: var(--muted); }
 
 /* ---------- chrome ---------- */
-.top { display: flex; align-items: center; gap: 24px; padding: 14px clamp(16px, 4vw, 40px); background: rgba(18, 8, 38, .88); backdrop-filter: blur(10px); position: sticky; top: 0; z-index: 20; box-shadow: 0 1px 0 var(--magenta), 0 6px 28px rgba(255, 47, 208, .18); }
+.top { display: flex; align-items: center; gap: 24px; min-height: 64px; padding: 10px clamp(16px, 4vw, 40px); background: rgba(18, 8, 38, .88); backdrop-filter: blur(10px); position: sticky; top: 0; z-index: 20; box-shadow: 0 1px 0 var(--magenta), 0 6px 28px rgba(255, 47, 208, .18); }
 .brand { font: 400 26px/1 var(--display); text-decoration: none; letter-spacing: .02em; filter: drop-shadow(0 0 10px rgba(255, 138, 61, .45)); }
 .brand:hover { color: transparent; }
 #nav { display: flex; align-items: center; gap: 4px 20px; margin-left: auto; flex-wrap: wrap; }
@@ -361,7 +361,7 @@ summary { cursor: pointer; font-weight: 600; color: var(--cyan); }
   -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass);
 }
 .brand { display: inline-flex; align-items: center; gap: 10px; }
-.brand svg { width: 30px; height: 30px; flex: none; filter: drop-shadow(0 0 8px rgba(255, 47, 208, .55)); }
+.brand svg { width: 30px; height: 30px; max-height: 30px; flex: none; filter: drop-shadow(0 0 8px rgba(255, 47, 208, .55)); }
 
 /* ---------- holographic tickets ---------- */
 .stub, .ticket, .bigstub { transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .35s ease, box-shadow .2s, border-color .2s; }
