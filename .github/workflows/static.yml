@@ -12,10 +12,11 @@ permissions:
   pages: write
   id-token: write
 
-# One deployment at a time; a newer push replaces a queued one.
+# One deployment at a time. A newer push cancels an older run, so an old commit can't
+# finish last and roll the site back.
 concurrency:
   group: "pages"
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   # A unique artifact name per run and attempt. GitHub's artifact lookup has been returning
@@ -26,8 +27,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout the newest main
         uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact
