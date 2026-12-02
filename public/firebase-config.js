@@ -1,10 +1,12 @@
-// Paste your Firebase web app config here (Firebase console → Project settings → Your apps).
-// While apiKey is empty, Nightdrive runs in demo mode with sample data saved in your browser.
+// Firebase web app config for Nightdrive (project nightdrive-9cf12).
+// These values are meant to be public: they identify the project, and access is controlled by
+// firestore.rules, storage.rules and Firebase Auth. Clear apiKey to run the app in demo mode.
 export const firebaseConfig = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+  apiKey: 'AIzaSyA3O1_rzVKrY0N0bnw54d0ntn3EZcJ_5wg',
+  authDomain: 'nightdrive-9cf12.firebaseapp.com',
+  projectId: 'nightdrive-9cf12',
+  storageBucket: 'nightdrive-9cf12.firebasestorage.app',
+  messagingSenderId: '596668948050',
+  appId: '1:596668948050:web:45e2da8aa4ef1e3fe2898b',
+  measurementId: 'G-QL3HQ800WR',
 };

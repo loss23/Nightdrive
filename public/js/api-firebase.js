@@ -4,10 +4,12 @@ import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signI
 import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, orderBy, limit, Timestamp, getCountFromServer, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import { getStorage, ref as sref, uploadBytes, getDownloadURL } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-storage.js';
 import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-functions.js';
+import { getAnalytics, isSupported } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-analytics.js';
 import { firebaseConfig } from '../firebase-config.js';
 import { toMs } from './logic.js';
 
 const app = initializeApp(firebaseConfig);
+isSupported().then(ok => { if (ok && firebaseConfig.measurementId) getAnalytics(app); }).catch(() => {});
 const auth = getAuth(app), db = getFirestore(app), storage = getStorage(app), fns = getFunctions(app, 'us-central1');
 let current = null;
 const listeners = new Set();

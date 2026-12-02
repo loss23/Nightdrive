@@ -8,7 +8,7 @@ Nightdrive is a web app for three kinds of users:
 
 Payments go through **Stripe Connect**. When a fan or artist pays, the money goes straight to the artist or studio, and Nightdrive keeps a platform fee (see "Fees" below).
 
-Until you add your Firebase keys, the app runs in **demo mode** with sample data. To try it, open `public/index.html` on any static server (for example `npx serve public`) and use **Switch person** to sign in as the fan, the artist or the studio.
+The repo is connected to the Firebase project `nightdrive-9cf12`. To run it in **demo mode** instead, clear `apiKey` in `public/firebase-config.js`. Demo mode runs with sample data. To try it, open `public/index.html` on any static server (for example `npx serve public`) and use **Switch person** to sign in as the fan, the artist or the studio.
 
 ---
 
@@ -81,7 +81,7 @@ firebase functions:secrets:set STRIPE_SECRET_KEY        # paste sk_test_…
 firebase functions:secrets:set STRIPE_WEBHOOK_SECRET    # use a placeholder for now; you'll update it in step 5
 ```
 
-When you deploy, the CLI asks for `APP_URL`. Enter the public URL of the web app, such as `https://<project-id>.web.app`. Stripe sends people back there after checkout.
+When you deploy, the CLI asks for `APP_URL`. Enter the public URL of the web app: `https://nightdrive-9cf12.web.app` on Firebase Hosting. Stripe sends people back there after checkout.
 
 ### 4. Deploy
 
