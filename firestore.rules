@@ -1,59 +1,83 @@
 rules_version = '2';
 // Nightdrive security rules.
 // Anything involving money (bookings, tickets, orders, payout status, sold counts) is written only
-// by the payment server (Cloudflare Worker with a service account), which bypasses these rules. Clients can only edit their own profiles and listings.
+// by the payment server (Cloudflare Worker with a service account), which bypasses these rules.
+// Browsers can only edit their own profiles and listings.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ---------- helpers ----------
     function signedIn() { return request.auth != null; }
-    function me(uid) { return signedIn() && request.auth.uid == uid; }
-    function d() { return request.resource.data; }
-    function doc(path) { return /databases/$(database)/documents/$(path); }
-    function isArtist() { return signedIn() && exists(doc('artists/' + request.auth.uid)); }
-    function isStudio() { return signedIn() && exists(doc('studios/' + request.auth.uid)); }
-    function untouched(keys) { return !d().diff(resource.data).affectedKeys().hasAny(keys); }
-    function lacks(keys) { return !d().keys().hasAny(keys); }
-    function text(v, max) { return v is string && v.size() <= max; }
-    function name(v) { return text(v, 80) && v.size() > 0; }
-    function optText(field, max) { return !(field in d()) || text(d()[field], max); }
-    function optNum(field) { return !(field in d()) || d()[field] == null || d()[field] is number; }
+    function isMe(uid) { return signedIn() && request.auth.uid == uid; }
+    function incoming() { return request.resource.data; }
+    function isArtist() { return signedIn() && exists(/databases/$(database)/documents/artists/$(request.auth.uid)); }
+    function isStudio() { return signedIn() && exists(/databases/$(database)/documents/studios/$(request.auth.uid)); }
+    function untouched(keys) { return !incoming().diff(resource.data).affectedKeys().hasAny(keys); }
+    function lacks(keys) { return !incoming().keys().hasAny(keys); }
+    function isText(v, max) { return v is string && v.size() <= max; }
+    function nonEmpty(v) { return v is string && v.size() > 0 && v.size() <= 80; }
+    function optText(field, max) { return !(field in incoming()) || isText(incoming()[field], max); }
+    function optNum(field) { return !(field in incoming()) || incoming()[field] == null || incoming()[field] is number; }
+
+    function validArtist() {
+      return nonEmpty(incoming().name) && optText('bio', 1500) && optText('genre', 60) && optText('city', 80)
+        && optText('hood', 80) && optText('photoURL', 300000) && optText('links', 600);
+    }
+    function validStudio(uid) {
+      return nonEmpty(incoming().name) && incoming().ownerId == uid && optText('bio', 1500) && optText('address', 200)
+        && optText('city', 80) && optText('photoURL', 300000) && optNum('lat') && optNum('lng')
+        && incoming().openHour is int && incoming().closeHour is int
+        && incoming().openHour >= 0 && incoming().closeHour <= 24 && incoming().openHour < incoming().closeHour
+        && incoming().openDays is list && incoming().openDays.size() <= 7;
+    }
+    function validRoom() {
+      return incoming().studioId == request.auth.uid && nonEmpty(incoming().name) && optText('gear', 1500)
+        && incoming().rate is int && incoming().rate >= 500 && incoming().rate <= 200000
+        && incoming().depositPct is int && incoming().depositPct >= 10 && incoming().depositPct <= 100
+        && incoming().minHours is int && incoming().minHours >= 1 && incoming().minHours <= 12;
+    }
+    function validShow() {
+      return incoming().artistId == request.auth.uid && nonEmpty(incoming().title) && nonEmpty(incoming().venue)
+        && optText('address', 200) && optText('city', 80) && optText('desc', 2000) && optText('genre', 60)
+        && optText('photoURL', 300000) && optText('artistName', 80) && optNum('lat') && optNum('lng')
+        && incoming().startsAt is timestamp
+        && incoming().price is int && (incoming().price == 0 || (incoming().price >= 100 && incoming().price <= 100000))
+        && incoming().capacity is int && incoming().capacity >= 0 && incoming().capacity <= 100000;
+    }
+    function validMerch() {
+      return incoming().artistId == request.auth.uid && nonEmpty(incoming().name) && optText('desc', 1000)
+        && optText('photoURL', 300000)
+        && incoming().price is int && incoming().price >= 50 && incoming().price <= 100000
+        && (!('stock' in incoming()) || incoming().stock == null || (incoming().stock is int && incoming().stock >= 0))
+        && (!('sizes' in incoming()) || (incoming().sizes is list && incoming().sizes.size() <= 10));
+    }
+
+    // ---------- collections ----------
 
     // Private account settings (roles, saved location)
     match /users/{uid} {
-      allow read, write: if me(uid);
+      allow read, write: if isMe(uid);
     }
 
     // Public artist profiles. payoutsReady is set by the server after Stripe onboarding.
     match /artists/{uid} {
-      function ok() { return name(d().name) && optText('bio', 1500) && optText('genre', 60) && optText('city', 80) && optText('photoURL', 300000) && optText('links', 600); }
       allow read: if true;
-      allow create: if me(uid) && lacks(['payoutsReady']) && ok();
-      allow update: if me(uid) && untouched(['payoutsReady']) && ok();
+      allow create: if isMe(uid) && lacks(['payoutsReady']) && validArtist();
+      allow update: if isMe(uid) && untouched(['payoutsReady']) && validArtist();
       allow delete: if false;
     }
 
     match /studios/{uid} {
-      function ok() {
-        return name(d().name) && d().ownerId == uid && optText('bio', 1500) && optText('address', 200) && optText('city', 80)
-          && optText('photoURL', 300000) && optNum('lat') && optNum('lng')
-          && d().openHour is int && d().closeHour is int && d().openHour >= 0 && d().closeHour <= 24 && d().openHour < d().closeHour
-          && d().openDays is list && d().openDays.size() <= 7;
-      }
       allow read: if true;
-      allow create: if me(uid) && lacks(['payoutsReady']) && ok();
-      allow update: if me(uid) && untouched(['payoutsReady']) && ok();
+      allow create: if isMe(uid) && lacks(['payoutsReady']) && validStudio(uid);
+      allow update: if isMe(uid) && untouched(['payoutsReady']) && validStudio(uid);
       allow delete: if false;
     }
 
     match /rooms/{id} {
-      function ok() {
-        return d().studioId == request.auth.uid && name(d().name) && optText('gear', 1500)
-          && d().rate is int && d().rate >= 500 && d().rate <= 200000
-          && d().depositPct is int && d().depositPct >= 10 && d().depositPct <= 100
-          && d().minHours is int && d().minHours >= 1 && d().minHours <= 12;
-      }
       allow read: if true;
-      allow create: if isStudio() && ok();
-      allow update: if signedIn() && resource.data.studioId == request.auth.uid && ok();
+      allow create: if isStudio() && validRoom();
+      allow update: if signedIn() && resource.data.studioId == request.auth.uid && validRoom();
       allow delete: if signedIn() && resource.data.studioId == request.auth.uid;
     }
 
@@ -69,44 +93,33 @@ service cloud.firestore {
     }
 
     match /shows/{showId} {
-      function ok() {
-        return d().artistId == request.auth.uid && name(d().title) && name(d().venue) && optText('address', 200) && optText('city', 80)
-          && optText('desc', 2000) && optText('genre', 60) && optText('photoURL', 300000) && optNum('lat') && optNum('lng')
-          && d().startsAt is timestamp && d().price is int && (d().price == 0 || (d().price >= 100 && d().price <= 100000))
-          && d().capacity is int && d().capacity >= 0 && d().capacity <= 100000;
-      }
       allow read: if true;
-      allow create: if isArtist() && ok() && d().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn']);
-      allow update: if signedIn() && resource.data.artistId == request.auth.uid && ok()
+      allow create: if isArtist() && validShow() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn']);
+      allow update: if signedIn() && resource.data.artistId == request.auth.uid && validShow()
         && untouched(['sold', 'gross', 'checkedIn', 'status'])
-        && (d().capacity == 0 || d().capacity >= resource.data.get('sold', 0));
+        && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0));
       // Shows with tickets sold must be cancelled (which refunds fans) instead of deleted.
       allow delete: if signedIn() && resource.data.artistId == request.auth.uid && resource.data.get('sold', 0) == 0;
 
       // one doc per signed-in viewer → unique views for artist stats
       match /views/{viewer} {
-        allow create: if me(viewer) && request.resource.data.keys().hasOnly(['at']);
-        allow read: if signedIn() && get(doc('shows/' + showId)).data.artistId == request.auth.uid;
+        allow create: if isMe(viewer) && request.resource.data.keys().hasOnly(['at']);
+        allow read: if signedIn() && get(/databases/$(database)/documents/shows/$(showId)).data.artistId == request.auth.uid;
       }
     }
 
     match /follows/{id} {
       allow read: if true;
-      allow create: if signedIn() && d().fanId == request.auth.uid && id == request.auth.uid + '_' + d().artistId
-        && exists(doc('artists/' + d().artistId)) && d().keys().hasOnly(['fanId', 'artistId', 'artistName', 'at']);
+      allow create: if signedIn() && incoming().fanId == request.auth.uid && id == request.auth.uid + '_' + incoming().artistId
+        && exists(/databases/$(database)/documents/artists/$(incoming().artistId))
+        && incoming().keys().hasOnly(['fanId', 'artistId', 'artistName', 'at']);
       allow delete: if signedIn() && resource.data.fanId == request.auth.uid;
     }
 
     match /merch/{id} {
-      function ok() {
-        return d().artistId == request.auth.uid && name(d().name) && optText('desc', 1000) && optText('photoURL', 300000)
-          && d().price is int && d().price >= 50 && d().price <= 100000
-          && (!('stock' in d()) || d().stock == null || (d().stock is int && d().stock >= 0))
-          && (!('sizes' in d()) || (d().sizes is list && d().sizes.size() <= 10));
-      }
       allow read: if true;
-      allow create: if isArtist() && ok() && lacks(['sold']);
-      allow update: if signedIn() && resource.data.artistId == request.auth.uid && ok() && untouched(['sold']);
+      allow create: if isArtist() && validMerch() && lacks(['sold']);
+      allow update: if signedIn() && resource.data.artistId == request.auth.uid && validMerch() && untouched(['sold']);
       allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
     }
 
@@ -119,14 +132,14 @@ service cloud.firestore {
       allow read: if signedIn() && (resource.data.fanId == request.auth.uid || resource.data.artistId == request.auth.uid);
       // the artist can mark a paid order shipped (and add a tracking note)
       allow update: if signedIn() && resource.data.artistId == request.auth.uid
-        && resource.data.status in ['paid', 'shipped'] && d().status in ['paid', 'shipped']
-        && d().diff(resource.data).affectedKeys().hasOnly(['status', 'tracking', 'shippedAt'])
+        && resource.data.status in ['paid', 'shipped'] && incoming().status in ['paid', 'shipped']
+        && incoming().diff(resource.data).affectedKeys().hasOnly(['status', 'tracking', 'shippedAt'])
         && optText('tracking', 200);
       allow create, delete: if false;
     }
 
     match /payouts/{uid} {
-      allow read: if me(uid);
+      allow read: if isMe(uid);
       allow write: if false;
     }
 
