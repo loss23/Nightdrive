@@ -8,6 +8,10 @@ import * as fan from './views/fan.js';
 import * as artistDash from './views/artist-dash.js';
 import * as studioDash from './views/studio-dash.js';
 import * as account from './views/account.js';
+import { startCosmos, enableTilt } from './cosmos.js';
+
+const cosmos = startCosmos();
+enableTilt();
 
 // Shared state every view can read: who is signed in and which profiles they have.
 export const ctx = {
@@ -98,7 +102,7 @@ $('.menu-btn').addEventListener('click', e => {
   const open = document.body.classList.toggle('nav-open');
   e.currentTarget.setAttribute('aria-expanded', String(open));
 });
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => { cosmos.warp(); route(); });
 window.addEventListener('unhandledrejection', e => { toast(e.reason?.message || 'Something went wrong.', 'bad'); });
 
 api.onAuth(async () => {

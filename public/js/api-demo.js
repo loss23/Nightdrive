@@ -17,7 +17,7 @@ const rid = () => Math.random().toString(36).slice(2, 12);
 const stripe = {
   accounts: {
     create: async () => { const id = 'acct_' + rid(); db.put(`demo_accounts/${id}`, { ready: false }); return { id }; },
-    retrieve: async id => ({ id, details_submitted: !!db.read(`demo_accounts/${id}`)?.ready, capabilities: { transfers: db.read(`demo_accounts/${id}`)?.ready ? 'active' : 'inactive' }, metadata: {} }),
+    retrieve: async id => ({ id, details_submitted: !!db.read(`demo_accounts/${id}`)?.ready, charges_enabled: !!db.read(`demo_accounts/${id}`)?.ready, metadata: {} }),
     createLoginLink: async () => ({ url: '#/payouts?dash=1' }),
   },
   accountLinks: { create: async o => ({ url: `#/demo-onboard/${o.account}` }) },
@@ -137,7 +137,7 @@ export const api = {
   }),
   demoFinishOnboarding: s(async acct => {
     db.put(`demo_accounts/${acct}`, { ready: true });
-    await server.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, capabilities: { transfers: 'active' }, metadata: { uid } } } });
+    await server.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, charges_enabled: true, metadata: { uid } } } });
   }),
 };
 

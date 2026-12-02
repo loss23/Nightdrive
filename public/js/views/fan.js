@@ -21,7 +21,7 @@ export async function me(ctx, params) {
     for (const t of tickets.sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))) (byShow[t.showId] ||= []).push(t);
     const groups = Object.values(byShow);
     const up = groups.filter(g => toMs(g[0].startsAt) > Date.now() - 6 * 3600e3), past = groups.filter(g => !up.includes(g));
-    const card = g => html`<article class="ticket ${g.every(t => t.status !== 'valid') ? 'dim' : ''}">
+    const card = g => html`<article class="ticket ${g.every(t => t.status !== 'valid') ? 'dim' : ''}"><span class="sheen" aria-hidden="true"></span>
       <div class="tear" aria-hidden="true"><span class="tday">${fmt.day(g[0].startsAt)}</span><span class="tnum">${fmt.dnum(g[0].startsAt)}</span><span class="tmon">${fmt.mon(g[0].startsAt)}</span></div>
       <div class="sbody"><span class="sartist">${g[0].artistName}</span><a class="stitle" href="#/show/${g[0].showId}">${g[0].showTitle}</a>
         <span class="smeta">${fmt.time(g[0].startsAt)} at ${g[0].venue}</span>

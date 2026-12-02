@@ -2,6 +2,8 @@
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
 import { stubList, followButton, empty } from './parts.js';
+import { orbitMap, wireOrbit } from './orbit.js';
+import { parallax } from '../cosmos.js';
 
 const LOC = 'bl_loc';
 const getLoc = ctx => {
@@ -17,12 +19,21 @@ export async function home(ctx, params) {
   if (ctx.stale()) return;
   const followed = new Set(follows.map(f => f.artistId));
   const genres = [...new Set(shows.map(s => s.genre).filter(Boolean))].sort();
-  const st = { when: params.when || 'all', genre: params.genre || '', following: params.following === '1' };
+  let savedView = 'list'; try { savedView = localStorage.getItem('bl_view') || 'list'; } catch {}
+  const st = { when: params.when || 'all', genre: params.genre || '', following: params.following === '1', view: params.view || savedView };
   let loc = getLoc(ctx);
 
   ctx.main.innerHTML = String(html`<section class="page">
-    <header class="hero">
+    <header class="hero" data-parallax>
+      <div class="scene" aria-hidden="true">
+        <span class="nebula" data-depth="8"></span>
+        <span class="planet" data-depth="26"><span class="planet-ring"></span></span>
+        <span class="moon" data-depth="40"></span>
+        <span class="sun" data-depth="12"></span>
+        <span class="floor"></span>
+      </div>
       <h1 class="poster">Shows near <button class="city" id="cityBtn" aria-label="Change location">${loc?.city || 'you'}</button></h1>
+      <p class="hero-sub" id="heroSub"></p>
       <form class="locbar" id="locForm" ${loc ? 'hidden' : ''}>
         <input name="q" placeholder="City or neighborhood" aria-label="City or neighborhood" value="${loc?.city && loc.city !== 'Your location' ? loc.city : ''}">
         <button class="btn">Search here</button>
@@ -38,6 +49,9 @@ export async function home(ctx, params) {
       </select>
       <select id="genre" aria-label="Genre"><option value="">All genres</option>${genres.map(g => html`<option ${g === st.genre ? 'selected' : ''}>${g}</option>`)}</select>
       ${ctx.user ? html`<label class="check"><input type="checkbox" id="fol" ${st.following ? 'checked' : ''}> Only artists I follow</label>` : ''}
+      <div class="seg viewseg" role="radiogroup" aria-label="View">
+        ${[['list', 'List'], ['orbit', 'Orbit map']].map(([k, l]) => html`<button role="radio" aria-checked="${st.view === k}" data-view="${k}">${l}</button>`)}
+      </div>
     </div>
     <div id="list"></div>
   </section>`);
@@ -57,6 +71,21 @@ export async function home(ctx, params) {
       if (loc && radius) { const m = distanceMiles(loc, s); if (m == null || m > radius) return false; }
       return true;
     });
+    const sub = $('#heroSub');
+    sub.textContent = list.length
+      ? `${list.length} upcoming show${list.length === 1 ? '' : 's'}${loc && radius ? ` within ${radius} miles` : ''}${st.when === 'week' ? ' in the next 7 days' : st.when === 'weekend' ? ' this weekend' : ''}.`
+      : '';
+    if (st.view === 'orbit' && list.length) {
+      if (!loc) {
+        $('#list').innerHTML = String(empty('The orbit map needs a starting point. Search a city or use your location above.', html`<button class="btn" id="needLoc">Set location</button>`));
+        $('#needLoc').onclick = () => { $('#locForm').hidden = false; $('#locForm input').focus(); };
+        return;
+      }
+      const o = orbitMap(list, loc, { radius, followed });
+      $('#list').innerHTML = String(o.html);
+      wireOrbit($('#list'), o.placed);
+      return;
+    }
     $('#list').innerHTML = list.length
       ? String(stubList(list, { dist: s => loc ? distanceMiles(loc, s) : null, mine: s => s.artistId === ctx.user?.uid }))
       : String(empty(st.following ? 'None of the artists you follow have shows that match. Try a wider distance or any date.' : 'No shows match. Try a wider distance or a different date.',
@@ -80,6 +109,13 @@ export async function home(ctx, params) {
   $('#radius').onchange = e => { loc.radius = Number(e.target.value); setLoc(loc); draw(); };
   $('#genre').onchange = e => { st.genre = e.target.value; draw(); };
   $('#fol')?.addEventListener('change', e => { st.following = e.target.checked; draw(); });
+  $$('[data-view]').forEach(b => b.onclick = () => {
+    st.view = b.dataset.view;
+    try { localStorage.setItem('bl_view', st.view); } catch {}
+    $$('[data-view]').forEach(x => x.setAttribute('aria-checked', String(x === b)));
+    draw();
+  });
+  parallax($('.hero'));
   draw();
 }
 
@@ -99,7 +135,7 @@ export async function show(ctx, params, id) {
   const loc = getLoc(ctx), dist = distanceMiles(loc, s);
 
   ctx.main.innerHTML = String(html`<article class="page showpage">
-    <div class="bigstub">
+    <div class="bigstub"><span class="sheen" aria-hidden="true"></span>
       <div class="tear big" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></div>
       <div class="bigbody">
         <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>

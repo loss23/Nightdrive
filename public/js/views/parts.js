@@ -7,7 +7,7 @@ export function stub(s, { dist = null, mine = false } = {}) {
   const left = s.capacity ? s.capacity - (s.sold || 0) : null;
   const status = s.status === 'cancelled' ? 'Cancelled' : left === 0 ? 'Sold out' : left != null && left <= Math.max(10, s.capacity * 0.1) ? `${left} left` : null;
   const past = toMs(s.startsAt) < Date.now() - 6 * 3600e3;
-  return html`<a class="stub ${status === 'Sold out' || s.status === 'cancelled' || past ? 'dim' : ''}" href="#/show/${s.id}">
+  return html`<a class="stub ${status === 'Sold out' || s.status === 'cancelled' || past ? 'dim' : ''}" href="#/show/${s.id}"><span class="sheen" aria-hidden="true"></span>
     <span class="tear" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></span>
     <span class="sbody">
       <span class="sartist">${s.artistName}</span>

@@ -160,7 +160,7 @@ async function checkin(ctx, params) {
     </div>`,
     wire(root) {
       let stop = null;
-      const stopCam = () => { stop?.(); stop = null; $('#scanner').hidden = true; $('#scanBtn').hidden = false; };
+      const stopCam = () => { stop?.(); stop = null; const sc = $('#scanner'), sb = $('#scanBtn'); if (sc) sc.hidden = true; if (sb) sb.hidden = false; };
       $('#pick', root).onchange = e => { stopCam(); ctx.go(`#/dash?tab=checkin&show=${e.target.value}`); };
       const f = $('#door', root);
       const check = async code => {
