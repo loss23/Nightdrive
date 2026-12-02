@@ -4,6 +4,7 @@ import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges } from './parts.js';
 import { orbitMap, wireOrbit } from './orbit.js';
 import { parallax } from '../cosmos.js';
+import { isRmp } from '../brand.js';
 
 const LOC = 'bl_loc';
 const getLoc = ctx => {
@@ -13,6 +14,33 @@ const getLoc = ctx => {
   return null;
 };
 const setLoc = l => localStorage.setItem(LOC, JSON.stringify(l));
+
+// The soonest upcoming RMP show (tagged with the RMP group, or by an RMP roster name).
+export function nextRmpShow(shows) {
+  const now = Date.now() - 3 * 3600e3;
+  return shows.filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > now && ((s.groups || []).includes('rmp') || isRmp(s.artistName)))
+    .sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))[0] || null;
+}
+function countdown(t) {
+  const days = Math.round((new Date(toMs(t)).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  return days <= 0 ? 'Tonight' : days === 1 ? 'Tomorrow' : days < 7 ? `This ${fmt.day(t)}` : `In ${days} days`;
+}
+function rmpBanner(shows) {
+  const s = nextRmpShow(shows);
+  if (!s) return '';
+  const left = s.capacity ? Math.max(0, s.capacity - (s.sold || 0)) : null;
+  return html`<a class="rmpban" href="#/show/${s.id}" aria-label="Next RMP show: ${s.title}, ${fmt.date(s.startsAt)}. Get tickets">
+    <span class="rb-art ${s.photoURL ? 'has-img' : ''}">${s.photoURL ? html`<img src="${s.photoURL}" alt="" loading="eager" decoding="async">`
+      : html`<span class="rb-date"><span>${fmt.mon(s.startsAt)}</span><b>${fmt.dnum(s.startsAt)}</b><span>${fmt.day(s.startsAt)}</span></span>`}</span>
+    <span class="rb-body">
+      <span class="rb-kick"><img src="images/rmp-logo.jpg" alt="" width="22" height="22">Next RMP show<span class="rb-when">${countdown(s.startsAt)}</span></span>
+      <span class="rb-title">${s.title}</span>
+      <span class="rb-meta">${s.artistName}, ${fmt.date(s.startsAt)} at ${fmt.time(s.startsAt)}</span>
+      <span class="rb-meta">${s.venue}${s.city ? `, ${s.city}` : ''}</span>
+      <span class="rb-cta"><span class="btn">${left === 0 ? 'See the show' : s.price ? `Get tickets, ${money(s.price)}` : 'Get free tickets'}</span>${left != null && left > 0 && left <= 25 ? html`<span class="rb-left">Only ${left} left</span>` : ''}</span>
+    </span>
+  </a>`;
+}
 
 export async function home(ctx, params) {
   const [shows, follows] = await Promise.all([ctx.api.listUpcomingShows(), ctx.api.myFollows()]);
@@ -40,6 +68,7 @@ export async function home(ctx, params) {
         <button class="btn ghost" type="button" id="geo">Use my location</button>
       </form>
     </header>
+    ${rmpBanner(shows)}
     <div class="filters" role="group" aria-label="Filter shows">
       <div class="seg" role="radiogroup" aria-label="When">
         ${[['all', 'Any date'], ['week', 'Next 7 days'], ['weekend', 'This weekend']].map(([k, l]) => html`<button role="radio" aria-checked="${st.when === k}" data-when="${k}">${l}</button>`)}
