@@ -1,32 +1,29 @@
-# Simple workflow for deploying static content to GitHub Pages
+# Deploys the web app (public/) to GitHub Pages.
+# The Cloudflare Worker serves the same files plus the API; this is the github.io copy.
 name: Deploy static content to Pages
 
 on:
-  # Runs on pushes targeting the default branch
   push:
     branches: ["main"]
-
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
   contents: read
   pages: write
   id-token: write
 
-# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
-# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
+# One deployment at a time; a newer push replaces a queued one.
 concurrency:
   group: "pages"
   cancel-in-progress: false
 
+env:
+  # A unique artifact name per run and attempt. GitHub's artifact lookup has been returning
+  # zero or two "github-pages" artifacts for a run, which made deploy-pages fail.
+  ARTIFACT: pages-${{ github.run_id }}-${{ github.run_attempt }}
+
 jobs:
-  # Single deploy job since we're just deploying
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -36,8 +33,30 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Only the web app; functions and rules deploy to Firebase separately
           path: 'public'
+          name: ${{ env.ARTIFACT }}
+          retention-days: 1
+
+  # A separate job, so the upload is finished and indexed before deploy-pages looks it up.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.retry.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ env.ARTIFACT }}
+      - name: Wait before retrying
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+      - name: Retry deploy
+        id: retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ env.ARTIFACT }}
