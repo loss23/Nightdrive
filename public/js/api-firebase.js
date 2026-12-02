@@ -117,6 +117,16 @@ export const api = {
   checkIn: (showId, code) => call('checkIn')({ showId, code }),
   cancelShow: showId => call('cancelShow')({ showId }),
 
+  // ---------- door team ----------
+  createDoorInvite: opts => call('createDoorInvite')(opts),
+  claimDoor: token => call('claimDoor', { fresh: true })({ token }),
+  getDoorInvite: token => one(`doorInvites/${token}`),
+  listDoorInvites: async () => (await many(query(collection(db, 'doorInvites'), where('artistId', '==', need())))).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  deleteDoorInvite: guard(token => deleteDoc(doc(db, 'doorInvites', token))),
+  listDoorStaff: async () => many(query(collection(db, 'doorStaff'), where('artistId', '==', need()))),
+  removeDoorStaff: guard(id => deleteDoc(doc(db, 'doorStaff', id))),
+  myDoorTeams: async uid => { try { return await many(query(collection(db, 'doorStaff'), where('uid', '==', uid))); } catch { return []; } },
+
   // ---------- admins and groups ----------
   isAdmin: async uid => { try { return (await getDoc(doc(db, 'admins', uid))).exists(); } catch { return false; } },
   claimAdmin: call('claimAdmin', { fresh: true }),

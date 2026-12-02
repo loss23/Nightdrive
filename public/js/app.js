@@ -13,6 +13,8 @@ import * as vip from './views/vip.js';
 import * as forum from './views/forum.js';
 import * as admin from './views/admin.js';
 import * as groups from './views/groups.js';
+import * as door from './views/door.js';
+import * as tonight from './views/tonight.js';
 import { setGroupMap } from './views/parts.js';
 import { startCosmos, enableTilt } from './cosmos.js';
 
@@ -21,14 +23,21 @@ enableTilt();
 
 // Shared state every view can read: who is signed in and which profiles they have.
 export const ctx = {
-  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {},
+  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [],
   get roles() { return this.profile?.roles || []; },
   async refresh() {
     const u = api.user;
     this.user = u;
     if (u) {
       [this.profile, this.artist, this.studio, this.isAdmin] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.isAdmin(u.uid)]);
-    } else { this.profile = this.artist = this.studio = null; this.isAdmin = false; }
+      // show-day tickets (saved on the phone for bad signal) and door teams
+      const [tix, teams] = await Promise.all([
+        api.myTickets().then(t => tonight.cacheTickets(u.uid, t)).catch(() => tonight.cachedTickets(u.uid)),
+        api.myDoorTeams(u.uid).catch(() => []),
+      ]);
+      this.soonTickets = tonight.soonTickets(tix);
+      this.doorTeams = teams;
+    } else { this.profile = this.artist = this.studio = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
     this.groupMap = Object.fromEntries(this.groups.map(g => [g.id, g]));
     setGroupMap(this.groupMap);
@@ -58,6 +67,9 @@ const routes = [
   [/^\/forum\/new$/, forum.compose],
   [/^\/post\/([A-Za-z0-9_-]+)$/, forum.post],
   [/^\/admin$/, admin.page],
+  [/^\/tonight$/, tonight.page],
+  [/^\/scan$/, door.scan],
+  [/^\/door\/([A-Za-z0-9]+)$/, door.join],
   [/^\/group\/([a-z0-9-]+)$/, groups.page],
   [/^\/demo-pay\/([^/]+)$/, account.demoPay],
   [/^\/demo-onboard\/([^/]+)$/, account.demoOnboard],
@@ -68,10 +80,12 @@ function renderNav() {
   if (ctx.user) links.push(['#/forum', 'Forum']);
   if (ctx.artist) links.push(['#/dash', 'Desk']);
   else if (ctx.studio) links.push(['#/studio-dash', 'Desk']);
+  if (ctx.doorTeams.length && !ctx.artist) links.push(['#/scan', 'Scan']);
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
   $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}</a>`)}
     ${ctx.user ? html`<a class="btn sm ghost" href="#/me" ${cur === '#/me' ? html`aria-current="page"` : ''}>My stuff</a>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;
   renderTabbar(cur);
+  tonight.renderStrip(ctx);
   if (api.demo) {
     const bar = $('#demo-bar');
     bar.hidden = false;
@@ -87,16 +101,21 @@ const ICONS = {
   shows: '<path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 5v12" stroke-dasharray="2 2"/>',
   artists: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
   studios: '<rect x="6" y="3" width="5" height="12" rx="2.5"/><path d="M3.5 11a5 5 0 0 0 10 0M8.5 16v4M5.5 20h6"/><path d="M15 8h5M15 12h5M15 16h5"/>',
+  ticket: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h3v3H8zM13 7h3v3h-3zM8 12h3v3H8zM13.5 13.5h2v2h-2zM16 16v1M13 17h.5"/>',
+  scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>',
   forum: '<path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
   me: '<path d="M12 21s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.6-7 10-7 10z"/>',
   signin: '<path d="M10 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-8"/><path d="M4 12h11M11 8l4 4-4 4"/>',
 };
 function renderTabbar(cur) {
   const items = [['#/', 'Shows', 'shows'], ['#/artists', 'Artists', 'artists'], ['#/studios', 'Studios', 'studios']];
+  // on show day the ticket takes the Studios spot; door staff get Scan
+  if (ctx.soonTickets.length) items[2] = ['#/tonight', 'Ticket', 'ticket'];
+  else if (ctx.doorTeams.length && !ctx.artist) items[2] = ['#/scan', 'Scan', 'scan'];
   if (ctx.user) items.push(['#/forum', 'Forum', 'forum'], ['#/me', 'My stuff', 'me']);
   else items.push(['#/signin', 'Sign in', 'signin']);
   const on = h => h === '#/' ? cur === '#/' || cur.startsWith('#/show/') : cur === h || cur.startsWith(h + '/') || (h === '#/forum' && cur.startsWith('#/post/')) || (h === '#/artists' && cur.startsWith('#/artist/')) || (h === '#/studios' && cur.startsWith('#/studio/'));
-  $('#tabbar').innerHTML = html`${items.map(([h, l, i]) => html`<a href="${h}" ${on(h) ? html`aria-current="page"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${raw(ICONS[i])}</svg><span>${l}</span></a>`)}`;
+  $('#tabbar').innerHTML = html`${items.map(([h, l, i]) => html`<a href="${h}" class="${i === 'ticket' ? 'hot' : ''}" ${on(h) ? html`aria-current="page"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${raw(ICONS[i])}</svg><span>${l}</span></a>`)}`;
 }
 
 // On phones, tables become stacked cards; each cell needs its column name as a label.

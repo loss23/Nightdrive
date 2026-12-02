@@ -191,6 +191,22 @@ service cloud.firestore {
         || get(/databases/$(database)/documents/shows/$(resource.data.showId)).data.artistId == request.auth.uid);
     }
 
+    // Door team links: made by the payment server (createDoorInvite). The link token is the document id,
+    // so only people who were sent the link can open it; artists list and revoke their own.
+    match /doorInvites/{token} {
+      allow get: if signedIn();
+      allow list: if signedIn() && resource.data.artistId == request.auth.uid;
+      allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
+      allow create, update: if false;
+    }
+    // Door team members, written by the payment server when someone uses a door link (claimDoor).
+    // The artist can see and remove members; members can see and leave their own teams.
+    match /doorStaff/{id} {
+      allow read: if signedIn() && (resource.data.artistId == request.auth.uid || resource.data.uid == request.auth.uid);
+      allow delete: if signedIn() && (resource.data.artistId == request.auth.uid || resource.data.uid == request.auth.uid);
+      allow create, update: if false;
+    }
+
     // Admins: created by the payment server for the owner's email (claimAdmin), then by other admins.
     match /admins/{uid} {
       allow read: if signedIn();

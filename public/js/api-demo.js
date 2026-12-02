@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode } from './logic.js';
 
-const KEY = 'nightdrive_demo_v2', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v4', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -115,6 +115,16 @@ export const api = {
   checkIn: s(async (showId, code) => server.checkIn(user(), { showId, code })),
   cancelShow: s(async showId => server.cancelShow(user(), { showId })),
 
+  // ---------- door team ----------
+  createDoorInvite: s(async opts => server.createDoorInvite(user(), opts || {})),
+  claimDoor: s(async token => server.claimDoor(user(), { token })),
+  getDoorInvite: async token => one(`doorInvites/${token}`),
+  listDoorInvites: async () => all('doorInvites', d => d.artistId === uid).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  deleteDoorInvite: s(async token => { db.store.delete(`doorInvites/${token}`); }),
+  listDoorStaff: async () => all('doorStaff', d => d.artistId === uid),
+  removeDoorStaff: s(async id => { db.store.delete(`doorStaff/${id}`); }),
+  myDoorTeams: async id => all('doorStaff', d => d.uid === id),
+
   // ---------- admins and groups ----------
   isAdmin: async id => !!db.read(`admins/${id}`),
   claimAdmin: s(async () => server.claimAdmin(user())),
@@ -224,6 +234,7 @@ function seed() {
     ['Rhythm Room', '1129 Chicago Ave, Oak Park', 41.8954, -87.8012],
   ];
   const shows = [
+    ['sh0', 'a-dune', 'Late set: Dune all night', 0, 5, 23, 1000, 150, 96, 0],
     ['sh1', 'demo-artist', 'Static Bloom release night', 2, 0, 20, 2000, 180, 143, 0],
     ['sh2', 'a-kilo', 'Crate Tape live', 4, 1, 21, 1500, 250, 88, 0],
     ['sh3', 'a-paper', 'Paper Saints w/ Heavy Lid', 5, 3, 20, 1200, 300, 300, 0],
@@ -247,7 +258,7 @@ function seed() {
   put('invites/vipdemocrew01', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Opening act crew', maxGuests: 6, perGuest: 1, claimed: 1, active: true, createdAt: Date.now() - 3600e3 });
   put('invites/vipdemomom0001', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Mom', email: 'mom@example.com', maxGuests: 1, perGuest: 2, claimed: 0, active: true, createdAt: Date.now() - 7200e3 });
   { const code = ticketCode(); put(`tickets/${code}`, { code, showId: 'sh1', artistId: 'demo-artist', fanId: 'f9', fanName: 'Remy (drums)', showTitle: 'Static Bloom release night', artistName: 'Nova Reyes', venue: 'The Hideaway', startsAt: at(2, 20), price: 0, status: 'valid', type: 'vip', inviteId: 'vipdemocrew01', inviteLabel: 'Opening act crew', createdAt: Date.now() }); }
-  tix('sh1', 'demo-fan', 2); tix('sh3', 'demo-fan', 1); tix('sh-past', 'demo-fan', 1);
+  tix('sh0', 'demo-fan', 2); tix('sh1', 'demo-fan', 2); tix('sh3', 'demo-fan', 1); tix('sh-past', 'demo-fan', 1);
   for (const a of ['demo-artist', 'a-kilo', 'a-paper']) put(`follows/demo-fan_${a}`, { fanId: 'demo-fan', artistId: a, artistName: art[a][1], at: Date.now() });
   for (let i = 0; i < 412; i++) put(`follows/f${i}_demo-artist`, { fanId: 'f' + i, artistId: 'demo-artist', artistName: 'Nova Reyes', at: Date.now() });
   for (let i = 0; i < 37; i++) put(`follows/f${i}_a-kilo`, { fanId: 'f' + i, artistId: 'a-kilo', artistName: 'Kilo Varsity', at: Date.now() });
@@ -281,6 +292,7 @@ function seed() {
 
   // admins, the RMP group and members, forum
   put('admins/demo-artist', { name: 'Nova Reyes', email: 'demo-artist@demo.nightdrive', addedBy: 'server', at: Date.now() });
+  put('doorStaff/demo-artist_demo-fan', { artistId: 'demo-artist', artistName: 'Nova Reyes', uid: 'demo-fan', name: 'Jay Park', email: '', all: true, shows: [], invites: [], label: 'Door', joinedAt: Date.now() });
   put('groups/rmp', { name: 'RMP', fullName: 'Remunerative Media Productions', color: '#ff4fa3', logoURL: 'images/rmp-logo.jpg', site: 'https://loss23.github.io/RMPro/', description: 'A joint venture production team in Huntsville, Alabama and Atlanta, Georgia, supporting artists in music and media.' });
   for (const id of ['demo-artist', 'a-kilo']) {
     put(`artists/${id}`, { ...db.read(`artists/${id}`), groups: ['rmp'], verified: true });

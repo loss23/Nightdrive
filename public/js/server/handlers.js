@@ -344,7 +344,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     code = L.normalizeCode(code);
     const show = showId && await get(`shows/${showId}`);
     if (!show) fail('not-found', 'Show not found.');
-    if (show.artistId !== user.uid) fail('permission-denied', 'Only the artist hosting this show can check people in.');
+    if (show.artistId !== user.uid && !(await canScan(user.uid, show.artistId, showId)))
+      fail('permission-denied', 'You’re not on the door team for this show. Ask the artist for a door link.');
     const tRef = db.doc(`tickets/${code}`);
     return db.runTransaction(async tx => {
       const t = await tx.get(tRef);
@@ -352,9 +353,9 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       const tk = t.data();
       if (tk.status === 'used') return { ok: false, reason: 'Already checked in.', fanName: tk.fanName, vip: tk.type === 'vip' };
       if (tk.status !== 'valid') return { ok: false, reason: 'This ticket was refunded.' };
-      tx.update(tRef, { status: 'used', usedAt: ts() });
+      tx.update(tRef, { status: 'used', usedAt: ts(), usedBy: user.uid });
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1) });
-      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '' };
+      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', checkedIn: (show.checkedIn || 0) + 1 };
     });
   }
 
@@ -422,6 +423,60 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     });
   }
 
+  // ---------- door team ----------
+  // An artist makes a door link; whoever opens it and signs in joins the artist's door team and can check
+  // tickets in (all shows, or one show), and nothing else. Links can be single-use and always expire.
+  async function canScan(uid, artistId, showId) {
+    const m = await get(`doorStaff/${artistId}_${uid}`);
+    return !!m && (m.all === true || (m.shows || []).includes(showId));
+  }
+
+  async function createDoorInvite(user, { showId = '', label = '', maxUses = 1, days = 7 }) {
+    const artist = await get(`artists/${user.uid}`);
+    if (!artist) fail('permission-denied', 'Only artists can make door links.');
+    showId = String(showId || '');
+    if (showId) {
+      const show = await get(`shows/${showId}`);
+      if (!show || show.artistId !== user.uid) fail('permission-denied', 'That isn’t your show.');
+    }
+    const uses = Number(maxUses) === 0 ? 0 : 1;
+    const span = Math.min(90, Math.max(1, Number(days) || 7));
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    let token = '';
+    const bytes = new Uint8Array(24);
+    (globalThis.crypto?.getRandomValues ? globalThis.crypto.getRandomValues(bytes) : bytes.forEach((_, i) => { bytes[i] = Math.floor(rand() * 256); }));
+    bytes.forEach(b => { token += abc[b % abc.length]; });
+    await db.doc(`doorInvites/${token}`).set({
+      artistId: user.uid, artistName: artist.name || '', showId, label: String(label || '').slice(0, 60),
+      maxUses: uses, uses: 0, expiresAt: new Date(now() + span * 86400e3), createdAt: ts(),
+    });
+    return { token };
+  }
+
+  async function claimDoor(user, { token }) {
+    if (!token || !/^[A-Za-z0-9]{20,40}$/.test(String(token))) fail('invalid-argument', 'That door link isn’t valid.');
+    const invRef = db.doc(`doorInvites/${token}`);
+    return db.runTransaction(async tx => {
+      const inv = await tx.get(invRef);
+      if (!inv.exists) fail('not-found', 'This door link doesn’t work anymore. Ask the artist for a new one.');
+      const v = inv.data();
+      if (v.artistId === user.uid) fail('failed-precondition', 'This is your own door link. Send it to the person who’ll scan tickets.');
+      if (L.toMs(v.expiresAt) < now()) fail('failed-precondition', 'This door link has expired. Ask the artist for a new one.');
+      const mRef = db.doc(`doorStaff/${v.artistId}_${user.uid}`);
+      const m = await tx.get(mRef), prev = m.exists ? m.data() : null;
+      const joinedWith = prev?.invites || [];
+      if (!joinedWith.includes(token) && v.maxUses === 1 && (v.uses || 0) >= 1) fail('failed-precondition', 'Someone already used this one-person door link. Ask the artist for a new one.');
+      const all = !!prev?.all || !v.showId;
+      const shows = [...new Set([...(prev?.shows || []), ...(v.showId ? [v.showId] : [])])];
+      tx.set(mRef, {
+        artistId: v.artistId, artistName: v.artistName || '', uid: user.uid, name: user.name || '', email: user.email || '',
+        all, shows, invites: [...new Set([...joinedWith, token])], label: v.label || prev?.label || '', joinedAt: prev?.joinedAt || ts(), updatedAt: ts(),
+      });
+      if (!joinedWith.includes(token)) tx.update(invRef, { uses: inc(1) });
+      return { artistId: v.artistId, artistName: v.artistName || '', showId: v.showId || '', all };
+    });
+  }
+
   // ---------- admins ----------
   // The first admin: someone signed in with an email from the server's ADMIN_EMAILS list. After that,
   // admins add other admins in the app (firestore.rules lets admins write admins/{uid}).
@@ -441,5 +496,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { admin: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor };
 }

@@ -18,6 +18,8 @@ const ACTIONS = {
   cancelShow: (h, u, d) => h.cancelShow(u, d),
   claimVip: (h, u, d) => h.claimVip(u, d),
   claimAdmin: (h, u) => h.claimAdmin(u),
+  createDoorInvite: (h, u, d) => h.createDoorInvite(u, d),
+  claimDoor: (h, u, d) => h.claimDoor(u, d),
 };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
 

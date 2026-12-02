@@ -170,7 +170,7 @@ export async function show(ctx, params, id) {
         ${others.length ? html`<h2 class="h2">More from ${s.artistName}</h2><ul class="plain">${others.map(o => html`<li><a href="#/show/${o.id}">${fmt.date(o.startsAt)}: ${o.title}</a> <span class="muted">at ${o.venue}</span></li>`)}</ul>` : ''}
       </div>
       <aside class="buybox" aria-label="Tickets">
-        ${myT.length ? html`<p class="have">You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}. <a href="#/me?tab=tickets">See ${myT.length > 1 ? 'them' : 'it'}</a></p>` : ''}
+        ${myT.length ? html`<div class="have"><p>You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}.</p>${!past ? html`<a class="btn" href="#/tonight?show=${id}">Show my ticket${myT.length > 1 ? 's' : ''}</a>` : ''}</div>` : ''}
         ${canBuy ? html`<form id="buy">
             <label class="field"><span class="lbl">How many</span>
               <select name="qty">${Array.from({ length: maxQty }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>

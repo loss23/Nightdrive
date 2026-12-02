@@ -2,6 +2,7 @@
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
+import { scanPanel, teamTab } from './door.js';
 
 const TABS = [['shows', 'Shows'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
 
@@ -9,14 +10,14 @@ export async function dash(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
   const tab = params.tab || 'shows';
-  const view = { stats, shows, guests, checkin, merch, sessions, profile }[tab] || shows;
+  const view = { stats, shows, guests, checkin, door: teamTab, merch, sessions, profile }[tab] || shows;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
   const a = ctx.artist;
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">${a.name}</h1><a class="linkish" href="#/artist/${ctx.user.uid}">Public page</a></div>
     ${!a.payoutsReady ? html`<p class="note">To sell tickets and merch, <a href="#/payouts">set up payouts</a>.</p>` : ''}
-    ${['guests', 'checkin'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=shows">Back to shows</a>` : tabs(TABS, tab, '#/dash')}
+    ${['guests', 'checkin', 'door'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=shows">Back to shows</a>` : tabs(TABS, tab, '#/dash')}
     <div id="tab">${body.html}</div>
   </section>`);
   body.wire?.(ctx.main);
@@ -71,7 +72,7 @@ async function shows(ctx, params) {
     <td class="acts"><a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=checkin&show=${s.id}">Check-in</a> <a href="#/dash?tab=guests&show=${s.id}">Guest list</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
   return {
     html: html`
-      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">Add a show</a></div>`}
+      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">Add a show</a><a class="btn ghost" href="#/dash?tab=door">Door team</a></div>`}
       <h2 class="h2">Upcoming</h2>
       ${up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>Show</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tblwrap"><table class="tbl"><tbody>${past.map(row)}</tbody></table></div>` : ''}`,
@@ -232,61 +233,11 @@ async function guests(ctx, params) {
 
 // ---------- door check-in ----------
 async function checkin(ctx, params) {
-  const list = (await ctx.api.showsByArtist(ctx.user.uid)).filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > Date.now() - 24 * 3600e3);
+  const list = (await ctx.api.showsByArtist(ctx.user.uid)).filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > Date.now() - 24 * 3600e3).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
   const cur = list.find(s => s.id === params.show) || list[0];
   if (!cur) return { html: empty('Check-in opens for shows happening today or later.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>`) };
-  const tickets = await ctx.api.ticketsForShow(cur.id);
-  const used = tickets.filter(t => t.status === 'used').length;
-  return {
-    html: html`<div class="checkin">
-      <label class="field"><span class="lbl">Show</span><select id="pick">${list.map(s => html`<option value="${s.id}" ${s.id === cur.id ? 'selected' : ''}>${fmt.date(s.startsAt)}: ${s.title}</option>`)}</select></label>
-      <div class="scanbox">
-        <button class="btn" type="button" id="scanBtn">Scan tickets with camera</button>
-        <div id="scanner" hidden><div class="camwrap"><video id="cam" playsinline muted></video><span class="aim" aria-hidden="true"></span></div>
-          <p class="hint">Hold a ticket’s QR code in the box.</p>
-          <button class="btn ghost sm" type="button" id="stopScan">Stop camera</button></div>
-      </div>
-      <form id="door" class="door">
-        <label class="field"><span class="lbl">Ticket code</span><input name="code" autocomplete="off" autocapitalize="characters" placeholder="ABCD-1234" required></label>
-        <button class="btn">Check in</button>
-      </form>
-      <div id="result" aria-live="assertive"></div>
-      <p class="counts"><b id="cin">${used}</b> of ${tickets.filter(t => t.status !== 'refunded').length} checked in</p>
-      <details><summary>Guest list</summary><ul class="plain guest">${tickets.map(t => html`<li><code>${t.code}</code> ${t.fanName || 'Guest'} ${statusChip(t.status)}</li>`)}</ul></details>
-    </div>`,
-    wire(root) {
-      let stop = null;
-      const stopCam = () => { stop?.(); stop = null; const sc = $('#scanner'), sb = $('#scanBtn'); if (sc) sc.hidden = true; if (sb) sb.hidden = false; };
-      $('#pick', root).onchange = e => { stopCam(); ctx.go(`#/dash?tab=checkin&show=${e.target.value}`); };
-      const f = $('#door', root);
-      const check = async code => {
-        const r = await ctx.api.checkIn(cur.id, code);
-        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok ${r.vip ? 'vip' : ''}">${r.vip ? 'VIP: let them in' : 'Let them in'}${r.fanName ? `: ${r.fanName}` : ''}${r.vip && r.guestOf ? html`<span class="small">Guest list: ${r.guestOf}</span>` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
-        if (r.ok) $('#cin').textContent = +$('#cin').textContent + 1;
-        navigator.vibrate?.(r.ok ? 60 : [60, 80, 60]);
-        return r;
-      };
-      f.onsubmit = e => {
-        e.preventDefault();
-        busy(e.submitter, async () => { await check(normalizeCode(f.code.value)); f.code.value = ''; f.code.focus(); });
-      };
-      $('#scanBtn').onclick = e => busy(e.currentTarget, async () => {
-        const { startScanner } = await import('../scanner.js');
-        const { codeFromScan } = await import('../qr.js');
-        $('#scanner').hidden = false;
-        try {
-          stop = await startScanner($('#cam'), async text => {
-            const code = codeFromScan(text);
-            if (!code) { $('#result').innerHTML = String(html`<p class="verdict no">That isn’t a Nightdrive ticket.</p>`); return; }
-            await check(code).catch(err => toast(err.message, 'bad'));
-          });
-          $('#scanBtn').hidden = true;
-        } catch (err) { $('#scanner').hidden = true; throw err; }
-      });
-      $('#stopScan').onclick = stopCam;
-      window.addEventListener('hashchange', stopCam, { once: true });
-    },
-  };
+  const panel = scanPanel(ctx, { shows: list, cur, base: '#/dash?tab=checkin', tickets: await ctx.api.ticketsForShow(cur.id) });
+  return { html: html`${panel.html}<p class="hint center"><a href="#/dash?tab=door&show=${cur.id}">Invite door staff</a> to scan on their own phones.</p>`, wire: panel.wire };
 }
 
 // ---------- merch ----------

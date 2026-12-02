@@ -120,7 +120,7 @@ test('tickets: paid checkout issues codes, caps capacity, refunds oversell, chec
   assert.equal(await h.handleEvent(paid(stripe.calls.sessions[2])), 'refunded');
   assert.equal(db.read('shows/s1').sold, 3);
   // check-in
-  await assert.rejects(h.checkIn(fan, { code: codes[0], showId: 's1' }), /Only the artist/);
+  await assert.rejects(h.checkIn(fan, { code: codes[0], showId: 's1' }), /not on the door team/);
   assert.equal((await h.checkIn(artist, { code: codes[0].toLowerCase().replace('-', ''), showId: 's1' })).ok, true);
   const again = await h.checkIn(artist, { code: codes[0], showId: 's1' });
   assert.equal(again.ok, false);
@@ -250,4 +250,35 @@ test('claimAdmin: only listed, verified emails; creates the RMP group once', asy
   assert.equal(db.read('groups/rmp').description, 'edited'); // not overwritten
   const none = makeHandlers({ db, stripe, FieldValue, appUrl: '' });
   await assert.rejects(none.claimAdmin({ uid: 'u3', email: 'a@b.c' }), /No admin emails/);
+});
+
+test('door team: link joins, scans only allowed shows, single-use, expiry, removal', async () => {
+  const { db, stripe, h } = setup();
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2 });
+  const codes = await h.handleEvent(paid(stripe.calls.sessions[0]));
+  const door = { uid: 'door1', name: 'Mike', email: 'mike@x.dev' }, door2 = { uid: 'door2', name: 'Jo' };
+  await assert.rejects(h.createDoorInvite(fan, {}), /Only artists/);
+  await assert.rejects(h.checkIn(door, { code: codes[0], showId: 's1' }), /not on the door team/);
+  const { token } = await h.createDoorInvite(artist, { showId: 's1', label: 'Mike', maxUses: 1, days: 2 });
+  assert.match(token, /^[A-Za-z0-9]{24}$/);
+  await assert.rejects(h.claimDoor(artist, { token }), /your own door link/);
+  const j = await h.claimDoor(door, { token });
+  assert.equal(j.all, false);
+  assert.equal((await h.claimDoor(door, { token })).artistId, artist.uid); // same person again is fine
+  await assert.rejects(h.claimDoor(door2, { token }), /already used/);
+  const r = await h.checkIn(door, { code: codes[0], showId: 's1' });
+  assert.equal(r.ok, true);
+  assert.equal(db.read(`tickets/${codes[0]}`).usedBy, 'door1');
+  // a crew link for all shows, many people
+  const crew = await h.createDoorInvite(artist, { maxUses: 0, days: 1 });
+  await h.claimDoor(door2, { token: crew.token });
+  assert.equal((await h.checkIn(door2, { code: codes[1], showId: 's1' })).ok, true);
+  // expired
+  const old = await h.createDoorInvite(artist, { days: 1 });
+  db.put(`doorInvites/${old.token}`, { ...db.read(`doorInvites/${old.token}`), expiresAt: new Date(Date.now() - 1000) });
+  await assert.rejects(h.claimDoor({ uid: 'door3' }, { token: old.token }), /expired/);
+  // removed members lose access right away
+  db.store.delete(`doorStaff/${artist.uid}_door1`);
+  await assert.rejects(h.checkIn(door, { code: codes[0], showId: 's1' }), /not on the door team/);
+  await assert.rejects(h.claimDoor(door, { token: 'short' }), /isn’t valid/);
 });
