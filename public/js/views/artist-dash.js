@@ -2,22 +2,22 @@
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
-import { scanPanel, teamTab } from './door.js';
+import { scanPanel, doorTab } from './door.js';
 
-const TABS = [['shows', 'Shows'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
+const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
 
 export async function dash(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
   const tab = params.tab || 'shows';
-  const view = { stats, shows, guests, checkin, door: teamTab, merch, sessions, profile }[tab] || shows;
+  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile }[tab] || shows;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
   const a = ctx.artist;
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">${a.name}</h1><a class="linkish" href="#/artist/${ctx.user.uid}">Public page</a></div>
     ${!a.payoutsReady ? html`<p class="note">To sell tickets and merch, <a href="#/payouts">set up payouts</a>.</p>` : ''}
-    ${['guests', 'checkin', 'door'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=shows">Back to shows</a>` : tabs(TABS, tab, '#/dash')}
+    ${['guests', 'checkin'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=door${params.show ? `&show=${params.show}` : ''}">Back to the door page</a>` : tabs(TABS, tab, '#/dash')}
     <div id="tab">${body.html}</div>
   </section>`);
   body.wire?.(ctx.main);
@@ -69,10 +69,10 @@ async function shows(ctx, params) {
   if (params.edit && editing && /^https:\/\/\S+$/.test(params.photo || '')) editing = { ...editing, photoURL: params.photo.slice(0, 600), flyerFromLink: true };
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
     <td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
-    <td class="acts"><a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=checkin&show=${s.id}">Check-in</a> <a href="#/dash?tab=guests&show=${s.id}">Guest list</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
+    <td class="acts"><a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=door&show=${s.id}">Door</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
   return {
     html: html`
-      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">Add a show</a><a class="btn ghost" href="#/dash?tab=door">Door team</a></div>`}
+      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">Add a show</a></div>`}
       <h2 class="h2">Upcoming</h2>
       ${up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>Show</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tblwrap"><table class="tbl"><tbody>${past.map(row)}</tbody></table></div>` : ''}`,
@@ -240,7 +240,7 @@ async function checkin(ctx, params) {
   const cur = list.find(s => s.id === params.show) || list[0];
   if (!cur) return { html: empty('Check-in opens for shows happening today or later.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>`) };
   const panel = scanPanel(ctx, { shows: list, cur, base: '#/dash?tab=checkin', tickets: await ctx.api.ticketsForShow(cur.id) });
-  return { html: html`${panel.html}<p class="hint center"><a href="#/dash?tab=door&show=${cur.id}">Invite door staff</a> to scan on their own phones.</p>`, wire: panel.wire };
+  return { html: html`${panel.html}<p class="hint center"><a href="#/dash?tab=door&show=${cur.id}">Door page</a>: see every ticket and invite door staff.</p>`, wire: panel.wire };
 }
 
 // ---------- merch ----------

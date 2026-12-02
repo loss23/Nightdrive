@@ -761,7 +761,7 @@ h1 .verified { font-size: .5em; }
 /* ---------- door team ---------- */
 .scanfor { display: grid; gap: 2px; margin: 0 0 6px; }
 .scanfor b { font: 700 20px/1.2 var(--head); }
-.doorlist li { padding: 12px 16px; margin-bottom: 8px; gap: 12px; }
+.doorlist li { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; margin-bottom: 8px; gap: 12px; }
 .newlink { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--well); border: 1px dashed var(--edge); }
 .newlink code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .doorjoin p { margin-top: 0; }
@@ -779,3 +779,24 @@ h1 .verified { font-size: .5em; }
 .agenote { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 210, 120, .08); border: 1px solid rgba(255, 210, 120, .3); font-size: 15px; }
 .agenote .ages { flex: none; margin-top: 1px; }
 .tn-ages { display: flex; justify-content: center; align-items: center; gap: 8px; margin: -8px 0 16px; color: var(--muted); }
+
+/* ---------- door page ---------- */
+.showpick { max-width: 460px; }
+.doorhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px 24px; margin: 6px 0 16px; }
+.doorhead p { margin: 4px 0 0; }
+.h2.flush { margin: 0; }
+.kpis dd small { font-size: .5em; color: var(--muted); text-shadow: none; }
+.doorsec { margin-top: 30px; }
+.sechead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.doorsec .h3 { margin-top: 22px; }
+.invite { margin-top: 12px; padding: 0; }
+.invite summary { padding: 14px 18px; cursor: pointer; font-weight: 700; list-style: none; }
+.invite summary::before { content: '+'; display: inline-block; width: 1.2em; color: var(--magenta); font-weight: 800; }
+.invite[open] summary::before { content: '–'; }
+.invite .form { padding: 0 18px 18px; }
+@media (max-width: 720px) {
+  .doorhead .row { width: 100%; }
+  .kpis { grid-template-columns: repeat(2, 1fr); }
+  .kpis > div:nth-child(2n) { border-right: 0; }
+  .kpis > div:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+}

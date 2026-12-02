@@ -116,36 +116,119 @@ export async function join(ctx, params, token) {
   }));
 }
 
-// Artist desk: Door team tab.
-export async function teamTab(ctx, params) {
-  const [shows, invites, staff] = await Promise.all([ctx.api.showsByArtist(ctx.user.uid), ctx.api.listDoorInvites(), ctx.api.listDoorStaff()]);
-  const up = upcomingOnly(shows);
-  const showName = id => { const s = shows.find(x => x.id === id); return s ? `${fmt.date(s.startsAt)}: ${s.title}` : 'A past show'; };
-  const liveInv = invites.filter(i => toMs(i.expiresAt) > Date.now() && !(i.maxUses === 1 && i.uses >= 1));
+// Artist desk: Door tab. One show at a time: live counts, every ticket (search by name, check in by hand),
+// who scanned what, and the door staff for that show.
+export async function doorTab(ctx, params) {
+  const [allShows, invites, staff] = await Promise.all([ctx.api.showsByArtist(ctx.user.uid), ctx.api.listDoorInvites(), ctx.api.listDoorStaff()]);
+  const up = upcomingOnly(allShows);
+  const cur = up.find(s => s.id === params.show) || up[0];
+  if (!cur) return { html: empty('The door page opens for shows happening today or later.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>`) };
+  const tickets = await ctx.api.ticketsForShow(cur.id);
+  const showName = id => { const s = allShows.find(x => x.id === id); return s ? `${fmt.date(s.startsAt)}: ${s.title}` : 'A past show'; };
+  const team = staff.filter(m => m.all || (m.shows || []).includes(cur.id));
+  const links = invites.filter(i => toMs(i.expiresAt) > Date.now() && !(i.maxUses === 1 && i.uses >= 1) && (!i.showId || i.showId === cur.id));
+  const who = uid => uid === ctx.user.uid ? 'You' : (staff.find(m => m.uid === uid)?.name || 'Door staff');
+  const isToday = new Date(toMs(cur.startsAt)).toDateString() === new Date().toDateString();
+  const st = { q: '', filter: 'all' };
+
+  const counts = list => {
+    const live = list.filter(t => t.status !== 'refunded');
+    return { sold: live.length, inn: live.filter(t => t.status === 'used').length, vip: live.filter(t => t.type === 'vip').length };
+  };
+  const statsHtml = list => {
+    const c = counts(list);
+    return html`<div><dt>Checked in</dt><dd>${c.inn}</dd><span class="hint">of ${c.sold}</span></div>
+      <div><dt>Still to come</dt><dd>${c.sold - c.inn}</dd></div>
+      <div><dt>Tickets</dt><dd>${c.sold}${cur.capacity ? html`<small>/${cur.capacity}</small>` : ''}</dd>${cur.capacity ? html`<span class="hint">${Math.max(0, cur.capacity - (cur.sold || 0))} left to sell</span>` : ''}</div>
+      <div><dt>Guest list</dt><dd>${c.vip}</dd></div>`;
+  };
+
   return {
     html: html`
-      <form class="card form" id="doorForm">
-        <h2 class="h2">Invite door staff</h2>
-        <p class="muted">Send the link to whoever is working the door, like a manager or a friend. They sign in, then can check tickets in, and nothing else.</p>
-        <div class="grid2">
-          ${field('Shows', html`<select name="showId"><option value="">All my shows</option>${up.map(s => html`<option value="${s.id}" ${params.show === s.id ? 'selected' : ''}>${fmt.date(s.startsAt)}: ${s.title}</option>`)}</select>`)}
-          ${field('Who can use it', html`<select name="maxUses"><option value="1">One person</option><option value="0">Anyone with the link</option></select>`)}
-          ${field('Link works for', html`<select name="days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select>`)}
-          ${field('Label (optional)', html`<input name="label" maxlength="60" placeholder="Mike, front door">`)}
+      ${up.length > 1 ? html`<label class="field showpick"><span class="lbl">Show</span><select id="dpick">${up.map(s => html`<option value="${s.id}" ${s.id === cur.id ? 'selected' : ''}>${fmt.date(s.startsAt)}: ${s.title}</option>`)}</select></label>` : ''}
+      <div class="doorhead">
+        <div><h2 class="h2 flush">${cur.title}</h2><p class="muted">${isToday ? 'Tonight' : fmt.date(cur.startsAt)}, ${fmt.time(cur.startsAt)} at ${cur.venue}${cur.ages ? `, ${cur.ages}` : ''}</p></div>
+        <div class="row"><a class="btn" href="#/dash?tab=checkin&show=${cur.id}">Scan tickets</a><a class="btn ghost" href="#/dash?tab=guests&show=${cur.id}">Guest list</a><a class="btn ghost" href="#/dash?tab=shows&edit=${cur.id}">Edit show</a></div>
+      </div>
+      <dl class="kpis" id="dstats" aria-live="polite">${statsHtml(tickets)}</dl>
+
+      <section class="doorsec">
+        <div class="sechead"><h2 class="h2 flush">Tickets</h2><span class="small muted" id="dsync">Updates every 20 seconds</span></div>
+        <div class="filters">
+          <input class="search" id="dq" type="search" placeholder="Search by name or code" aria-label="Search tickets">
+          <div class="seg" role="radiogroup" aria-label="Which tickets">
+            ${[['all', 'All'], ['waiting', 'Not here yet'], ['in', 'Checked in'], ['vip', 'Guest list']].map(([k, l]) => html`<button role="radio" aria-checked="${k === 'all'}" data-df="${k}">${l}</button>`)}
+          </div>
         </div>
-        <div class="row end"><button class="btn">Make link</button></div>
-        <div id="newLink"></div>
-      </form>
-      <h2 class="h2">Door team (${staff.length})</h2>
-      ${staff.length ? html`<ul class="plain doorlist">${staff.map(m => html`<li class="card row between">
-          <span><b>${m.name || m.email || 'Someone'}</b>${m.label ? html` <span class="muted">${m.label}</span>` : ''}<br><span class="small muted">${m.all ? 'All shows' : (m.shows || []).map(showName).join(', ')}</span></span>
-          <button class="btn ghost sm" data-rmstaff="${m.id}">Remove</button></li>`)}</ul>`
-        : empty('No one yet. Make a link and send it to your door staff.')}
-      ${liveInv.length ? html`<h2 class="h2">Open links (${liveInv.length})</h2>
-        <ul class="plain doorlist">${liveInv.map(i => html`<li class="card row between">
-          <span><b>${i.label || (i.maxUses === 1 ? 'One person' : 'Anyone with the link')}</b><br><span class="small muted">${i.showId ? showName(i.showId) : 'All shows'}. ${i.maxUses === 1 ? 'Not used yet' : `${i.uses || 0} joined`}. Expires ${fmt.date(i.expiresAt)}.</span></span>
-          <span class="row"><button class="btn ghost sm" data-copy="${i.id}">Copy link</button><button class="btn ghost sm" data-revoke="${i.id}">Turn off</button></span></li>`)}</ul>` : ''}`,
+        <div class="tblwrap"><table class="tbl"><thead><tr><th>Name</th><th>Code</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody id="drows"></tbody></table></div>
+      </section>
+
+      <section class="doorsec">
+        <h2 class="h2">Door staff for this show (${team.length})</h2>
+        ${team.length ? html`<ul class="plain doorlist">${team.map(m => html`<li class="card row between">
+            <span><b>${m.name || m.email || 'Someone'}</b>${m.label ? html` <span class="muted">${m.label}</span>` : ''}<br><span class="small muted">${m.all ? 'All your shows' : (m.shows || []).map(showName).join(', ')}. Checked in ${tickets.filter(t => t.usedBy === m.uid).length} here.</span></span>
+            <button class="btn ghost sm" data-rmstaff="${m.id}">Remove</button></li>`)}</ul>`
+          : html`<p class="muted">No one yet. Only you can scan this show.</p>`}
+        <details class="card invite" ${team.length ? '' : 'open'}>
+          <summary>Invite door staff</summary>
+          <form class="form" id="doorForm">
+            <p class="muted">They sign in from the link, then can check tickets in, and nothing else.</p>
+            <div class="grid2">
+              ${field('Shows', html`<select name="showId"><option value="${cur.id}">Just this show</option><option value="">All my shows</option></select>`)}
+              ${field('Who can use it', html`<select name="maxUses"><option value="1">One person</option><option value="0">Anyone with the link</option></select>`)}
+              ${field('Link works for', html`<select name="days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select>`)}
+              ${field('Label (optional)', html`<input name="label" maxlength="60" placeholder="Mike, front door">`)}
+            </div>
+            <div class="row end"><button class="btn">Make link</button></div>
+            <div id="newLink"></div>
+          </form>
+        </details>
+        ${links.length ? html`<h3 class="h3">Open links (${links.length})</h3>
+          <ul class="plain doorlist">${links.map(i => html`<li class="card row between">
+            <span><b>${i.label || (i.maxUses === 1 ? 'One person' : 'Anyone with the link')}</b><br><span class="small muted">${i.showId ? 'This show' : 'All shows'}. ${i.maxUses === 1 ? 'Not used yet' : `${i.uses || 0} joined`}. Expires ${fmt.date(i.expiresAt)}.</span></span>
+            <span class="row"><button class="btn ghost sm" data-copy="${i.id}">Copy link</button><button class="btn ghost sm" data-revoke="${i.id}">Turn off</button></span></li>`)}</ul>` : ''}
+      </section>`,
     wire(root) {
+      let list = tickets;
+      const draw = () => {
+        const q = st.q.toLowerCase();
+        const rows = list.filter(t => t.status !== 'refunded' || st.filter === 'all')
+          .filter(t => st.filter === 'all' || (st.filter === 'waiting' && t.status === 'valid') || (st.filter === 'in' && t.status === 'used') || (st.filter === 'vip' && t.type === 'vip'))
+          .filter(t => !q || [t.fanName, t.code, t.inviteLabel].join(' ').toLowerCase().includes(q))
+          .sort((a, b) => (a.status === 'used') - (b.status === 'used') || String(a.fanName || '').localeCompare(String(b.fanName || '')));
+        $('#drows', root).innerHTML = rows.length ? String(html`${rows.map(t => html`<tr>
+            <td><b>${t.fanName || 'Guest'}</b>${t.inviteLabel ? html`<br><span class="small muted">${t.inviteLabel}</span>` : ''}</td>
+            <td><code>${t.code}</code></td>
+            <td>${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : t.price ? 'Paid' : 'Free'}</td>
+            <td>${statusChip(t.status)}${t.status === 'used' ? html`<br><span class="small muted">${who(t.usedBy)}${t.usedAt ? `, ${timeAgo(t.usedAt)}` : ''}</span>` : ''}</td>
+            <td class="acts">${t.status === 'valid' ? html`<button class="linkish" data-in="${t.code}">Check in</button>` : ''}</td></tr>`)}`)
+          : String(html`<tr><td colspan="5" class="muted">${list.length ? 'No tickets match.' : 'No tickets yet.'}</td></tr>`);
+        $$('[data-in]', root).forEach(b => b.onclick = async () => {
+          const t = list.find(x => x.code === b.dataset.in);
+          if (!await confirmBox(`Check in ${t.fanName || 'this guest'} (${t.code}) without scanning?`, 'Check in')) return;
+          busy(b, async () => {
+            const r = await ctx.api.checkIn(cur.id, t.code);
+            if (r.ok) toast(`${t.fanName || 'Guest'} is checked in.`, 'good'); else toast(r.reason, 'bad');
+            await refresh();
+          });
+        });
+      };
+      const refresh = async () => {
+        try {
+          list = await ctx.api.ticketsForShow(cur.id);
+          if (!$('#dstats', root)) return;
+          $('#dstats', root).innerHTML = String(statsHtml(list));
+          $('#dsync', root).textContent = `Updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`;
+          draw();
+        } catch {}
+      };
+      draw();
+      const timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 20000);
+      window.addEventListener('hashchange', () => clearInterval(timer), { once: true });
+      $('#dq', root).oninput = e => { st.q = e.target.value.trim(); draw(); };
+      $$('[data-df]', root).forEach(b => b.onclick = () => { st.filter = b.dataset.df; $$('[data-df]', root).forEach(x => x.setAttribute('aria-checked', String(x === b))); draw(); });
+      $('#dpick', root)?.addEventListener('change', e => ctx.go(`#/dash?tab=door&show=${e.target.value}`));
+
       const share = async token => {
         const url = doorLink(token);
         if (navigator.share) { try { await navigator.share({ title: 'Door team for ' + (ctx.artist?.name || 'my show'), text: 'Open this to scan tickets at the door.', url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -161,14 +244,15 @@ export async function teamTab(ctx, params) {
           await share(token);
         });
       };
+      const back = () => ctx.go(`#/dash?tab=door&show=${cur.id}&r=${Date.now()}`);
       $$('[data-copy]', root).forEach(b => b.onclick = () => share(b.dataset.copy));
       $$('[data-revoke]', root).forEach(b => b.onclick = async () => {
         if (!await confirmBox('Turn off this link? People who already joined stay on the team until you remove them.', 'Turn off link', true)) return;
-        busy(b, async () => { await ctx.api.deleteDoorInvite(b.dataset.revoke); ctx.go('#/dash?tab=door&r=' + Date.now()); });
+        busy(b, async () => { await ctx.api.deleteDoorInvite(b.dataset.revoke); back(); });
       });
       $$('[data-rmstaff]', root).forEach(b => b.onclick = async () => {
-        if (!await confirmBox('Remove this person from your door team? They won’t be able to scan anymore.', 'Remove', true)) return;
-        busy(b, async () => { await ctx.api.removeDoorStaff(b.dataset.rmstaff); ctx.go('#/dash?tab=door&r=' + Date.now()); });
+        if (!await confirmBox('Remove this person from your door team? They won’t be able to scan any of your shows.', 'Remove', true)) return;
+        busy(b, async () => { await ctx.api.removeDoorStaff(b.dataset.rmstaff); back(); });
       });
     },
   };
