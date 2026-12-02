@@ -118,7 +118,7 @@ If you skip the second endpoint, payouts still switch on when the seller comes b
 
 Switch Stripe to live mode, create the live webhooks (step 5 again), set the live `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, and redeploy functions.
 
-> **Hosting on GitHub Pages instead?** That works too: publish the `public/` folder, add the Pages domain to Firebase's authorized domains, and set `APP_URL` to the Pages URL. You still deploy functions and rules with `firebase deploy --only functions,firestore,storage`.
+> **GitHub Pages:** every push to `main` publishes `public/` to <https://loss23.github.io/Nightdrive/> (see `.github/workflows/static.yml`). If you use that as the main site, add `loss23.github.io` to Firebase's authorized domains, set `APP_URL` to `https://loss23.github.io/Nightdrive`, and deploy only the backend with `firebase deploy --only functions,firestore,storage`.
 
 ---
 
