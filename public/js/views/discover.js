@@ -154,7 +154,7 @@ export async function show(ctx, params, id) {
         <div class="row">
           <button class="btn ghost" id="ics">Add to calendar</button>
           <span id="follow"></span>
-          ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit show</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check people in</a>` : ''}
+          ${own ? html`<a class="btn ghost" href="#/dash?tab=guests&show=${id}">Guest list</a><a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit show</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check people in</a>` : ''}
         </div>
         ${others.length ? html`<h2 class="h2">More from ${s.artistName}</h2><ul class="plain">${others.map(o => html`<li><a href="#/show/${o.id}">${fmt.date(o.startsAt)}: ${o.title}</a> <span class="muted">at ${o.venue}</span></li>`)}</ul>` : ''}
       </div>

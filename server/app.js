@@ -16,6 +16,7 @@ const ACTIONS = {
   cancelBooking: (h, u, d) => h.cancelBooking(u, d),
   checkIn: (h, u, d) => h.checkIn(u, d),
   cancelShow: (h, u, d) => h.cancelShow(u, d),
+  claimVip: (h, u, d) => h.claimVip(u, d),
 };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
 

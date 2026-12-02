@@ -3,13 +3,13 @@ import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dolla
 import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
 
-const TABS = [['stats', 'Stats'], ['shows', 'Shows'], ['checkin', 'Door check-in'], ['merch', 'Merch'], ['sessions', 'Studio sessions'], ['profile', 'Profile']];
+const TABS = [['stats', 'Stats'], ['shows', 'Shows'], ['guests', 'Guest list'], ['checkin', 'Door check-in'], ['merch', 'Merch'], ['sessions', 'Studio sessions'], ['profile', 'Profile']];
 
 export async function dash(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
   const tab = params.tab || 'stats';
-  const view = { stats, shows, checkin, merch, sessions, profile }[tab] || stats;
+  const view = { stats, shows, guests, checkin, merch, sessions, profile }[tab] || stats;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
   const a = ctx.artist;
@@ -52,7 +52,7 @@ async function stats(ctx) {
         const isPast = past.includes(s);
         return html`<tr class="${isPast ? 'past' : ''}"><td>${fmt.date(s.startsAt)}</td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
         <td class="num">${s.views ?? '—'}</td>
-        <td><span class="bar" style="--p:${pct ?? 0}%"><span>${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</span></span>${pct != null ? html`<span class="small muted">${pct}% sold${s.views ? `, ${fmt.pct(s.sold || 0, s.views)} of viewers bought` : ''}</span>` : ''}</td>
+        <td><span class="bar" style="--p:${pct ?? 0}%"><span>${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</span></span>${pct != null ? html`<span class="small muted">${pct}% sold${s.views ? `, ${fmt.pct((s.sold || 0) - (s.comps || 0), s.views)} of viewers bought` : ''}</span>` : ''}${s.comps ? html`<span class="small vipnote">${s.comps} on the guest list</span>` : ''}</td>
         <td class="num">${isPast || s.checkedIn ? `${s.checkedIn || 0}${s.sold ? ` (${fmt.pct(s.checkedIn || 0, s.sold)})` : ''}` : '—'}</td><td class="num">${money(s.gross || 0)}</td></tr>`;
       })}</tbody></table></div>` : empty('Stats show up once you add a show.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>`)}
   ` };
@@ -66,7 +66,7 @@ async function shows(ctx, params) {
   const editing = params.edit ? list.find(s => s.id === params.edit) : params.new ? {} : null;
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
     <td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
-    <td class="acts">${s.status !== 'cancelled' && up.includes(s) ? html`<a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
+    <td class="acts">${s.status !== 'cancelled' && up.includes(s) ? html`<a href="#/dash?tab=guests&show=${s.id}">Guest list</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
   return {
     html: html`
       ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">Add a show</a></div>`}
@@ -134,6 +134,76 @@ function wireShowForm(ctx, s, root) {
   };
 }
 
+// ---------- VIP guest list ----------
+const inviteLink = id => `${location.origin}${location.pathname}#/vip/${id}`;
+async function guests(ctx, params) {
+  const list = (await ctx.api.showsByArtist(ctx.user.uid)).filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > Date.now() - 6 * 3600e3);
+  const cur = list.find(s => s.id === params.show) || list[0];
+  if (!cur) return { html: empty('Guest lists are made per show. Add a show first.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>`) };
+  const [invites, tickets] = await Promise.all([ctx.api.listInvites(cur.id), ctx.api.ticketsForShow(cur.id)]);
+  const vips = tickets.filter(t => t.type === 'vip').sort((a, b) => toMs(a.createdAt) - toMs(b.createdAt));
+  const left = cur.capacity ? Math.max(0, cur.capacity - (cur.sold || 0)) : null;
+  return {
+    html: html`<div class="guestdesk">
+      <label class="field"><span class="lbl">Show</span><select id="gpick">${list.map(s => html`<option value="${s.id}" ${s.id === cur.id ? 'selected' : ''}>${fmt.date(s.startsAt)}: ${s.title}</option>`)}</select></label>
+      <form class="card form vipform" id="vipForm">
+        <h2 class="h2">New guest list link</h2>
+        <p class="muted">Anyone who opens the link and signs in gets free VIP tickets, until the link’s spots run out. Lock it to one email for a personal invite.</p>
+        ${field('Who it’s for', html`<input name="label" maxlength="80" placeholder="Opening act crew, Press, Mom" required>`, 'Shows on the pass and at the door.')}
+        <div class="grid3">
+          ${field('Spots on this link', html`<input name="maxGuests" type="number" min="1" max="500" value="1" required>`, 'How many people can claim it.')}
+          ${field('Tickets per person', html`<select name="perGuest">${[1, 2, 3, 4].map(n => html`<option value="${n}">${n === 1 ? '1 ticket' : n === 2 ? '2 tickets (+1)' : `${n} tickets (+${n - 1})`}</option>`)}</select>`)}
+          ${field('Only this email (optional)', html`<input name="email" type="email" maxlength="200" placeholder="name@example.com">`, 'Leave blank to let anyone with the link claim.')}
+        </div>
+        ${left != null ? html`<p class="hint">${left} of ${cur.capacity} spots left at this show. Guest list tickets count toward capacity.</p>` : ''}
+        <div class="row end"><button class="btn">Create link</button></div>
+      </form>
+      <h2 class="h2">Links for this show</h2>
+      ${invites.length ? html`<ul class="invites">${invites.map(i => html`<li class="invite ${i.active === false ? 'paused' : ''}" data-id="${i.id}">
+          <div class="inv-head"><b>${i.label || 'Guest list'}</b>
+            <span class="muted small">${i.claimed || 0} of ${i.maxGuests} claimed, ${i.perGuest > 1 ? `${i.perGuest} tickets each` : '1 ticket each'}${i.email ? `, only ${i.email}` : ''}</span>
+            ${i.active === false ? html`<span class="chip">Paused</span>` : (i.claimed || 0) >= i.maxGuests ? html`<span class="chip used">Full</span>` : html`<span class="chip vip">Live</span>`}</div>
+          <div class="inv-link"><input readonly value="${inviteLink(i.id)}" aria-label="Guest list link for ${i.label || 'guests'}"><button class="btn sm" type="button" data-copy="${i.id}">Copy link</button></div>
+          <div class="inv-acts"><button class="linkish" type="button" data-toggle="${i.id}">${i.active === false ? 'Resume link' : 'Pause link'}</button><button class="linkish" type="button" data-del="${i.id}">Delete link</button></div>
+        </li>`)}</ul>` : empty('No guest list links yet. Create one above and share it by text or DM.')}
+      <h2 class="h2">On the guest list (${vips.length})</h2>
+      ${vips.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Guest</th><th>Link</th><th>Code</th><th>Status</th></tr></thead><tbody>
+        ${vips.map(t => html`<tr><td>${t.fanName || 'Guest'}</td><td class="muted">${t.inviteLabel || ''}</td><td><code>${t.code}</code></td><td>${statusChip(t.status)}</td></tr>`)}</tbody></table></div>` : html`<p class="muted">Nobody has claimed a spot yet.</p>`}
+    </div>`,
+    wire(root) {
+      $('#gpick', root).onchange = e => ctx.go(`#/dash?tab=guests&show=${e.target.value}`);
+      const copy = async id => {
+        const input = $(`[data-id="${id}"] input`, root);
+        try { await navigator.clipboard.writeText(inviteLink(id)); toast('Link copied. Send it to your guests.', 'good'); }
+        catch { input.select(); toast('Press Ctrl+C (or ⌘C) to copy the selected link.'); }
+      };
+      $('#vipForm', root).onsubmit = e => {
+        e.preventDefault();
+        busy(e.submitter, async () => {
+          const f = e.target;
+          const maxGuests = Math.min(500, Math.max(1, parseInt(f.maxGuests.value) || 1));
+          const email = f.email.value.trim().toLowerCase();
+          const id = await ctx.api.saveInvite({ showId: cur.id, showTitle: cur.title.slice(0, 120), label: f.label.value.trim(), maxGuests, perGuest: +f.perGuest.value, active: true, ...(email ? { email } : {}) });
+          try { await navigator.clipboard.writeText(inviteLink(id)); toast('Link created and copied.', 'good'); } catch { toast('Link created. Copy it from the list below.', 'good'); }
+          ctx.go(`#/dash?tab=guests&show=${cur.id}&keep=1`);
+        });
+      };
+      $$('[data-copy]', root).forEach(b => b.onclick = () => copy(b.dataset.copy));
+      $$('[data-toggle]', root).forEach(b => b.onclick = () => busy(b, async () => {
+        const inv = invites.find(i => i.id === b.dataset.toggle);
+        const { id, claimed, createdAt, ...rest } = inv;
+        await ctx.api.saveInvite({ ...rest, id, active: inv.active === false });
+        ctx.go(`#/dash?tab=guests&show=${cur.id}&keep=1`);
+      }));
+      $$('[data-del]', root).forEach(b => b.onclick = async () => {
+        const inv = invites.find(i => i.id === b.dataset.del);
+        if (!await confirmBox(`Delete the “${inv.label || 'guest list'}” link? Guests who already claimed keep their tickets; nobody else can use the link.`, 'Delete link', true)) return;
+        busy(b, async () => { await ctx.api.deleteInvite(inv.id); ctx.go(`#/dash?tab=guests&show=${cur.id}&keep=1`); });
+      });
+    },
+  };
+}
+
 // ---------- door check-in ----------
 async function checkin(ctx, params) {
   const list = (await ctx.api.showsByArtist(ctx.user.uid)).filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > Date.now() - 24 * 3600e3);
@@ -165,7 +235,7 @@ async function checkin(ctx, params) {
       const f = $('#door', root);
       const check = async code => {
         const r = await ctx.api.checkIn(cur.id, code);
-        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok">Let them in${r.fanName ? `: ${r.fanName}` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
+        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok ${r.vip ? 'vip' : ''}">${r.vip ? 'VIP: let them in' : 'Let them in'}${r.fanName ? `: ${r.fanName}` : ''}${r.vip && r.guestOf ? html`<span class="small">Guest list: ${r.guestOf}</span>` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
         if (r.ok) $('#cin').textContent = +$('#cin').textContent + 1;
         navigator.vibrate?.(r.ok ? 60 : [60, 80, 60]);
         return r;

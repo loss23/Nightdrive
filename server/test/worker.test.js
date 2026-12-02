@@ -168,6 +168,12 @@ test('API: tickets, timestamps copied from shows, door check-in', async () => {
   assert.equal((await call('/api/checkIn', { token: artist, body: { showId: 's1', code: codes[0] } })).json.ok, true);
   assert.equal((await call('/api/checkIn', { token: artist, body: { showId: 's1', code: codes[0] } })).json.ok, false);
   assert.equal((await get('shows/s1')).checkedIn, 1);
+  // VIP guest list over the API (email_verified comes from the ID token)
+  await db.doc('invites/vipA').set({ artistId: 'art1', showId: 's1', label: 'Band', email: 'guest@x.dev', maxGuests: 1, perGuest: 1, claimed: 0 });
+  assert.equal((await call('/api/claimVip', { token: await cloud.idToken({ sub: 'g1', email: 'guest@x.dev', email_verified: false }), body: { inviteId: 'vipA' } })).status, 403);
+  const vip = await call('/api/claimVip', { token: await cloud.idToken({ sub: 'g1', email: 'guest@x.dev', email_verified: true, name: 'Guest' }), body: { inviteId: 'vipA' } });
+  assert.equal(vip.status, 200, JSON.stringify(vip.json));
+  assert.equal((await get(`tickets/${vip.json.codes[0]}`)).type, 'vip');
   // payouts onboarding for a new artist
   await db.doc('artists/newbie').set({ name: 'New' });
   const ob = await call('/api/connectOnboard', { token: await cloud.idToken({ sub: 'newbie', email: 'n@x.dev' }), body: {} });

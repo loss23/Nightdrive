@@ -1,6 +1,6 @@
 // Live mode: Firebase Auth + Firestore (free Spark plan), with payments through the Cloudflare Worker.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
-import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, sendEmailVerification } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, orderBy, limit, Timestamp, getCountFromServer, serverTimestamp } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import { getAnalytics, isSupported } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-analytics.js';
 import { firebaseConfig, apiUrl } from '../firebase-config.js';
@@ -20,14 +20,14 @@ const need = () => { if (!current) throw new Error('Sign in first.'); return cur
 const strip = o => { const { id, ...rest } = o; return rest; };
 const byStart = (a, b) => toMs(a.startsAt) - toMs(b.startsAt);
 // Payments and check-in go to the Cloudflare Worker, signed with the user's Firebase ID token.
-const call = name => async data => {
+const call = (name, { fresh = false } = {}) => async data => {
   if (!apiUrl) throw new Error('Payments aren’t switched on yet. The site owner needs to deploy the payment server.');
   if (!auth.currentUser) throw new Error('Sign in first.');
   let res;
   try {
     res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/${name}`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken(fresh)}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(data || {}),
     });
   } catch { throw new Error('Couldn’t reach the payment server. Check your connection and try again.'); }
@@ -36,6 +36,7 @@ const call = name => async data => {
   return body;
 };
 const nice = e => {
+  if (e.code === 'auth/too-many-requests') return new Error('Too many tries. Wait a minute and try again.');
   const m = { 'auth/invalid-credential': 'Wrong email or password.', 'auth/email-already-in-use': 'That email already has an account. Sign in instead.', 'auth/weak-password': 'Use a password with at least 6 characters.', 'auth/popup-closed-by-user': 'Sign-in window was closed.', 'permission-denied': 'You don’t have permission to do that.' };
   return new Error(m[e.code] || e.message || 'Something went wrong.');
 };
@@ -115,6 +116,20 @@ export const api = {
   cancelBooking: id => call('cancelBooking')({ bookingId: id }),
   checkIn: (showId, code) => call('checkIn')({ showId, code }),
   cancelShow: showId => call('cancelShow')({ showId }),
+
+  // VIP guest list
+  getInvite: id => one(`invites/${id}`),
+  listInvites: async showId => (await many(query(collection(db, 'invites'), where('artistId', '==', need()), where('showId', '==', showId)))).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  saveInvite: guard(async inv => {
+    const data = { ...strip(inv), artistId: need() };
+    if (inv.id) { await updateDoc(doc(db, 'invites', inv.id), data); return inv.id; }
+    return (await addDoc(collection(db, 'invites'), { ...data, createdAt: serverTimestamp() })).id;
+  }),
+  deleteInvite: guard(id => deleteDoc(doc(db, 'invites', id))),
+  // a fresh token so a just-verified email counts
+  claimVip: inviteId => call('claimVip', { fresh: true })({ inviteId }),
+  get emailVerified() { return !!auth.currentUser?.emailVerified; },
+  sendVerification: guard(() => sendEmailVerification(auth.currentUser)),
   // Free plan: photos are shrunk in the browser and stored in the Firestore document itself.
   upload: blob => new Promise((res, rej) => {
     const r = new FileReader();

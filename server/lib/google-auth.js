@@ -69,6 +69,6 @@ export function makeIdTokenVerifier(projectId, { fetch: f = fetch, now = () => D
     if (claims.aud !== projectId || claims.iss !== `https://securetoken.google.com/${projectId}`) bad('That sign-in is for a different app.');
     if (!(claims.exp > t - 30) || !(claims.iat < t + 300)) bad('Your sign-in expired. Refresh the page.');
     if (!claims.sub) bad('Your sign-in is invalid. Sign in again.');
-    return { uid: claims.sub, name: claims.name || '', email: claims.email || '' };
+    return { uid: claims.sub, name: claims.name || '', email: claims.email || '', emailVerified: claims.email_verified === true };
   };
 }

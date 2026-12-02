@@ -205,3 +205,34 @@ test('ticket QR payloads round-trip', async () => {
   assert.equal(codeFromScan('ndt:abcdefgh'), 'ABCD-EFGH');
   assert.equal(codeFromScan('https://example.com'), null);
 });
+
+test('VIP guest list: claim once, limits, email lock, capacity, check-in shows VIP', async () => {
+  const { db, h } = setup();
+  db.put('invites/inv1', { artistId: 'art1', showId: 's1', label: 'Crew', maxGuests: 2, perGuest: 1, claimed: 0, active: true });
+  const a = await h.claimVip(fan, { inviteId: 'inv1' });
+  assert.equal(a.codes.length, 1);
+  const t = db.read(`tickets/${a.codes[0]}`);
+  assert.deepEqual([t.type, t.price, t.inviteLabel, t.fanId], ['vip', 0, 'Crew', 'fan1']);
+  assert.deepEqual(await h.claimVip(fan, { inviteId: 'inv1' }), { already: true, codes: a.codes, showId: 's1' }); // no double claim
+  await h.claimVip({ uid: 'fan2', name: 'B' }, { inviteId: 'inv1' });
+  await assert.rejects(h.claimVip({ uid: 'fan3' }, { inviteId: 'inv1' }), /Every spot/);
+  assert.equal(db.read('invites/inv1').claimed, 2);
+  assert.equal(db.read('shows/s1').sold, 2);
+  assert.equal(db.read('shows/s1').comps, 2);
+  // email-locked +1 link; capacity is 3 so a 2-ticket claim no longer fits
+  db.put('invites/inv2', { artistId: 'art1', showId: 's1', label: 'Mom', email: 'Mom@Example.com', maxGuests: 1, perGuest: 2, claimed: 0 });
+  await assert.rejects(h.claimVip({ uid: 'x', email: 'other@example.com' }, { inviteId: 'inv2' }), /reserved for M•••@Example.com/);
+  await assert.rejects(h.claimVip({ uid: 'm', email: 'mom@example.com', emailVerified: false }, { inviteId: 'inv2' }), /Verify your email/);
+  await assert.rejects(h.claimVip({ uid: 'm', email: 'mom@example.com', emailVerified: true }, { inviteId: 'inv2' }), /at capacity/);
+  db.put('shows/s1', { ...db.read('shows/s1'), capacity: 10 });
+  const m = await h.claimVip({ uid: 'm', email: 'mom@example.com', emailVerified: true, name: 'Mom' }, { inviteId: 'inv2' });
+  assert.equal(m.codes.length, 2);
+  // paused link, bad id, invite pointing at someone else's show
+  db.put('invites/inv3', { artistId: 'art1', showId: 's1', maxGuests: 5, perGuest: 1, claimed: 0, active: false });
+  await assert.rejects(h.claimVip({ uid: 'z' }, { inviteId: 'inv3' }), /paused/);
+  await assert.rejects(h.claimVip(fan, { inviteId: '../x' }), /isn’t valid/);
+  db.put('invites/inv4', { artistId: 'evil', showId: 's1', maxGuests: 5, perGuest: 1, claimed: 0 });
+  await assert.rejects(h.claimVip({ uid: 'z' }, { inviteId: 'inv4' }), /isn’t valid/);
+  const ci = await h.checkIn(artist, { showId: 's1', code: m.codes[0] });
+  assert.deepEqual([ci.ok, ci.vip, ci.guestOf], [true, true, 'Mom']);
+});

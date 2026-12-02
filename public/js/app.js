@@ -8,6 +8,7 @@ import * as fan from './views/fan.js';
 import * as artistDash from './views/artist-dash.js';
 import * as studioDash from './views/studio-dash.js';
 import * as account from './views/account.js';
+import * as vip from './views/vip.js';
 import { startCosmos, enableTilt } from './cosmos.js';
 
 const cosmos = startCosmos();
@@ -44,6 +45,7 @@ const routes = [
   [/^\/signin$/, account.signin],
   [/^\/welcome$/, account.welcome],
   [/^\/payouts$/, account.payouts],
+  [/^\/vip\/([A-Za-z0-9_-]+)$/, vip.claim],
   [/^\/demo-pay\/([^/]+)$/, account.demoPay],
   [/^\/demo-onboard\/([^/]+)$/, account.demoOnboard],
 ];

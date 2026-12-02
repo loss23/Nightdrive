@@ -119,11 +119,11 @@ export function parallax(scene) {
 export function enableTilt(root = document) {
   if (!matchMedia('(pointer: fine)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   root.addEventListener('pointermove', e => {
-    const el = e.target.closest?.('.stub, .bigstub, .ticket');
+    const el = e.target.closest?.('.stub, .bigstub, .ticket, .vippass');
     if (!el) return;
     const r = el.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-    const max = el.classList.contains('bigstub') ? 3 : 7;
+    const max = el.classList.contains('bigstub') ? 3 : el.classList.contains('vippass') ? 5 : 7;
     el.style.setProperty('--rx', `${(0.5 - y) * max}deg`);
     el.style.setProperty('--ry', `${(x - 0.5) * max}deg`);
     el.style.setProperty('--gx', `${x * 100}%`);
@@ -131,7 +131,7 @@ export function enableTilt(root = document) {
     el.classList.add('tilting');
   });
   root.addEventListener('pointerout', e => {
-    const el = e.target.closest?.('.stub, .bigstub, .ticket');
+    const el = e.target.closest?.('.stub, .bigstub, .ticket, .vippass');
     if (el && !el.contains(e.relatedTarget)) { el.classList.remove('tilting'); el.style.removeProperty('--rx'); el.style.removeProperty('--ry'); }
   });
 }

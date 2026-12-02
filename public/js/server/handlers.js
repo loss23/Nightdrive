@@ -350,11 +350,11 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       const t = await tx.get(tRef);
       if (!t.exists || t.data().showId !== showId) return { ok: false, reason: 'No ticket with that code for this show.' };
       const tk = t.data();
-      if (tk.status === 'used') return { ok: false, reason: 'Already checked in.', fanName: tk.fanName };
+      if (tk.status === 'used') return { ok: false, reason: 'Already checked in.', fanName: tk.fanName, vip: tk.type === 'vip' };
       if (tk.status !== 'valid') return { ok: false, reason: 'This ticket was refunded.' };
       tx.update(tRef, { status: 'used', usedAt: ts() });
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1) });
-      return { ok: true, fanName: tk.fanName, code };
+      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '' };
     });
   }
 
@@ -375,5 +375,52 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { refundedPayments: refunded.size, tickets: tickets.size };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets };
+  // ---------- VIP guest list ----------
+  // An artist creates invites (invites/{id}, written by the browser under firestore.rules). Anyone with
+  // the link can claim one spot; the claim is done here so limits can't be bypassed.
+  const maskEmail = e => String(e).replace(/^(.)[^@]*(@.*)$/, (m, a, b) => `${a}•••${b}`);
+  async function claimVip(user, { inviteId }) {
+    if (!inviteId || !/^[A-Za-z0-9_-]{3,64}$/.test(String(inviteId))) fail('invalid-argument', 'That guest list link isn’t valid.');
+    const invRef = db.doc(`invites/${inviteId}`);
+    const claimRef = db.doc(`vipClaims/${inviteId}_${user.uid}`);
+    return db.runTransaction(async tx => {
+      const inv = await tx.get(invRef);
+      const claim = await tx.get(claimRef);
+      if (!inv.exists) fail('not-found', 'That guest list link isn’t valid anymore. Ask the artist for a new one.');
+      const v = inv.data();
+      if (claim.exists) return { already: true, codes: claim.data().codes, showId: v.showId };
+      if (v.active === false) fail('failed-precondition', 'This guest list link has been paused by the artist.');
+      if (v.email) {
+        if (String(v.email).trim().toLowerCase() !== String(user.email || '').toLowerCase())
+          fail('permission-denied', `This spot is reserved for ${maskEmail(v.email)}. Sign in with that email to claim it.`);
+        if (user.emailVerified === false) fail('permission-denied', 'Verify your email address first, or sign in with Google using that email.');
+      }
+      if ((v.claimed || 0) >= v.maxGuests) fail('failed-precondition', 'Every spot on this guest list link has been claimed.');
+      const showRef = db.doc(`shows/${v.showId}`);
+      const s = await tx.get(showRef);
+      if (!s.exists) fail('not-found', 'This show doesn’t exist anymore.');
+      const show = s.data();
+      if (show.artistId !== v.artistId) fail('permission-denied', 'That guest list link isn’t valid.');
+      if (show.status === 'cancelled') fail('failed-precondition', 'This show was cancelled.');
+      if (L.toMs(show.startsAt) < now() - 6 * 3600e3) fail('failed-precondition', 'This show already happened.');
+      const qty = Math.min(4, Math.max(1, Number(v.perGuest) || 1));
+      if (show.capacity && (show.sold || 0) + qty > show.capacity) fail('failed-precondition', 'The show is at capacity, so the guest list is closed.');
+      const codes = [];
+      for (let i = 0; i < qty; i++) {
+        const code = L.ticketCode(rand);
+        codes.push(code);
+        tx.create(db.doc(`tickets/${code}`), {
+          code, showId: v.showId, artistId: show.artistId, fanId: user.uid, fanName: user.name || '',
+          showTitle: show.title, artistName: show.artistName, venue: show.venue, startsAt: show.startsAt,
+          price: 0, status: 'valid', type: 'vip', inviteId, inviteLabel: v.label || '', paymentIntent: null, createdAt: ts(),
+        });
+      }
+      tx.update(showRef, { sold: inc(qty), comps: inc(qty) });
+      tx.update(invRef, { claimed: inc(1) });
+      tx.set(claimRef, { inviteId, uid: user.uid, codes, at: ts() });
+      return { codes, showId: v.showId };
+    });
+  }
+
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip };
 }

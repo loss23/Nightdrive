@@ -52,6 +52,14 @@ service cloud.firestore {
         && (!('sizes' in incoming()) || (incoming().sizes is list && incoming().sizes.size() <= 10));
     }
 
+    function validInvite() {
+      return incoming().artistId == request.auth.uid && incoming().showId is string && incoming().showId.size() <= 64
+        && optText('label', 80) && optText('email', 200) && optText('showTitle', 120)
+        && incoming().maxGuests is int && incoming().maxGuests >= 1 && incoming().maxGuests <= 500
+        && incoming().perGuest is int && incoming().perGuest >= 1 && incoming().perGuest <= 4
+        && (!('active' in incoming()) || incoming().active is bool);
+    }
+
     // ---------- collections ----------
 
     // Private account settings (roles, saved location)
@@ -136,6 +144,22 @@ service cloud.firestore {
         && incoming().diff(resource.data).affectedKeys().hasOnly(['status', 'tracking', 'shippedAt'])
         && optText('tracking', 200);
       allow create, delete: if false;
+    }
+
+    // VIP guest list links. The random document ID is the secret in the shared link, so anyone can
+    // read one invite by ID, but only its artist can list them. Claims happen on the payment server.
+    match /invites/{id} {
+      allow get: if true;
+      allow list: if signedIn() && resource.data.artistId == request.auth.uid;
+      allow create: if isArtist() && validInvite() && lacks(['claimed'])
+        && get(/databases/$(database)/documents/shows/$(incoming().showId)).data.artistId == request.auth.uid;
+      allow update: if signedIn() && resource.data.artistId == request.auth.uid && validInvite()
+        && untouched(['claimed', 'showId', 'artistId']) && incoming().maxGuests >= resource.data.get('claimed', 0);
+      allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
+    }
+
+    match /vipClaims/{id} {
+      allow read, write: if false;
     }
 
     match /payouts/{uid} {

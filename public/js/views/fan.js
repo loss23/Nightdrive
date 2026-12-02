@@ -21,11 +21,11 @@ export async function me(ctx, params) {
     for (const t of tickets.sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))) (byShow[t.showId] ||= []).push(t);
     const groups = Object.values(byShow);
     const up = groups.filter(g => toMs(g[0].startsAt) > Date.now() - 6 * 3600e3), past = groups.filter(g => !up.includes(g));
-    const card = g => html`<article class="ticket ${g.every(t => t.status !== 'valid') ? 'dim' : ''}"><span class="sheen" aria-hidden="true"></span>
+    const card = g => html`<article class="ticket ${g.every(t => t.status !== 'valid') ? 'dim' : ''} ${g.some(t => t.type === 'vip') ? 'is-vip' : ''}"><span class="sheen" aria-hidden="true"></span>
       <div class="tear" aria-hidden="true"><span class="tday">${fmt.day(g[0].startsAt)}</span><span class="tnum">${fmt.dnum(g[0].startsAt)}</span><span class="tmon">${fmt.mon(g[0].startsAt)}</span></div>
       <div class="sbody"><span class="sartist">${g[0].artistName}</span><a class="stitle" href="#/show/${g[0].showId}">${g[0].showTitle}</a>
         <span class="smeta">${fmt.time(g[0].startsAt)} at ${g[0].venue}</span>
-        <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}</span></li>`)}</ul>
+        <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.type === 'vip' ? html`<span class="chip vip">VIP</span>` : ''}</span></li>`)}</ul>
         <span class="hint">At the door, tap a code to show it full size. Each code lets one person in.</span></div></article>`;
     body = tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
@@ -49,7 +49,7 @@ export async function me(ctx, params) {
     modal(html`<div class="qrbig">
       <p class="muted">${t.artistName}: ${t.showTitle}<br>${fmt.date(t.startsAt)}, ${fmt.time(t.startsAt)}</p>
       ${raw(qrSvg(ticketPayload(t.code)))}
-      <p><code class="bigcode">${t.code}</code> ${statusChip(t.status)}</p>
+      <p><code class="bigcode">${t.code}</code> ${statusChip(t.status)}${t.type === 'vip' ? html` <span class="chip vip">VIP guest list</span>` : ''}</p>
       <p class="hint">Turn your screen brightness up so the door scanner can read it.</p>
       <button class="btn ghost" data-close>Done</button></div>`);
   });

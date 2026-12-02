@@ -11,7 +11,7 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store
 
 let uid = localStorage.getItem(UKEY) || null;
 const listeners = new Set();
-const user = () => uid ? { uid, name: db.read(`users/${uid}`)?.name || 'Guest', email: db.read(`users/${uid}`)?.email || '' } : null;
+const user = () => uid ? { uid, name: db.read(`users/${uid}`)?.name || 'Guest', email: db.read(`users/${uid}`)?.email || '', emailVerified: true } : null;
 
 const rid = () => Math.random().toString(36).slice(2, 12);
 const stripe = {
@@ -114,6 +114,14 @@ export const api = {
   cancelBooking: s(async id => server.cancelBooking(user(), { bookingId: id })),
   checkIn: s(async (showId, code) => server.checkIn(user(), { showId, code })),
   cancelShow: s(async showId => server.cancelShow(user(), { showId })),
+
+  getInvite: async id => one(`invites/${id}`),
+  listInvites: async showId => all('invites', i => i.showId === showId && i.artistId === uid).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  saveInvite: s(async inv => { const id = inv.id || rid() + rid(); db.store.set(`invites/${id}`, { claimed: 0, ...(db.read(`invites/${id}`) || {}), ...strip(inv), artistId: need(), createdAt: db.read(`invites/${id}`)?.createdAt || Date.now() }); return id; }),
+  deleteInvite: s(async id => { db.store.delete(`invites/${id}`); }),
+  claimVip: s(async inviteId => server.claimVip(user(), { inviteId })),
+  emailVerified: true,
+  sendVerification: async () => {},
   async upload(blob) { return new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); }); },
 
   // demo-only: pretend Stripe pages
@@ -169,7 +177,7 @@ function seed() {
     ['Rhythm Room', '1129 Chicago Ave, Oak Park', 41.8954, -87.8012],
   ];
   const shows = [
-    ['sh1', 'demo-artist', 'Static Bloom release night', 2, 0, 20, 2000, 180, 142, 0],
+    ['sh1', 'demo-artist', 'Static Bloom release night', 2, 0, 20, 2000, 180, 143, 0],
     ['sh2', 'a-kilo', 'Crate Tape live', 4, 1, 21, 1500, 250, 88, 0],
     ['sh3', 'a-paper', 'Paper Saints w/ Heavy Lid', 5, 3, 20, 1200, 300, 300, 0],
     ['sh4', 'a-dune', 'Day party: house all afternoon', 6, 5, 15, 0, 0, 64, 0],
@@ -188,6 +196,10 @@ function seed() {
     for (let i = 0; i < Math.round(sold * 2.3); i++) put(`views/${id}_v${i}`, { showId: id, at: Date.now() });
   }
   const tix = (showId, fanId, n) => { const sh = db.read(`shows/${showId}`); for (let i = 0; i < n; i++) { const code = ticketCode(); put(`tickets/${code}`, { code, showId, artistId: sh.artistId, fanId, fanName: 'Jay Park', showTitle: sh.title, artistName: sh.artistName, venue: sh.venue, startsAt: sh.startsAt, price: sh.price, status: showId === 'sh-past' ? 'used' : 'valid', createdAt: Date.now() }); } };
+  put('shows/sh1', { ...db.read('shows/sh1'), comps: 1, gross: 142 * 2000 });
+  put('invites/vipdemocrew01', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Opening act crew', maxGuests: 6, perGuest: 1, claimed: 1, active: true, createdAt: Date.now() - 3600e3 });
+  put('invites/vipdemomom0001', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Mom', email: 'mom@example.com', maxGuests: 1, perGuest: 2, claimed: 0, active: true, createdAt: Date.now() - 7200e3 });
+  { const code = ticketCode(); put(`tickets/${code}`, { code, showId: 'sh1', artistId: 'demo-artist', fanId: 'f9', fanName: 'Remy (drums)', showTitle: 'Static Bloom release night', artistName: 'Nova Reyes', venue: 'The Hideaway', startsAt: at(2, 20), price: 0, status: 'valid', type: 'vip', inviteId: 'vipdemocrew01', inviteLabel: 'Opening act crew', createdAt: Date.now() }); }
   tix('sh1', 'demo-fan', 2); tix('sh3', 'demo-fan', 1); tix('sh-past', 'demo-fan', 1);
   for (const a of ['demo-artist', 'a-kilo', 'a-paper']) put(`follows/demo-fan_${a}`, { fanId: 'demo-fan', artistId: a, artistName: art[a][1], at: Date.now() });
   for (let i = 0; i < 412; i++) put(`follows/f${i}_demo-artist`, { fanId: 'f' + i, artistId: 'demo-artist', artistName: 'Nova Reyes', at: Date.now() });
