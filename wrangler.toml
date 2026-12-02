@@ -5,6 +5,10 @@ name = "nightdrive"
 main = "server/worker.js"
 compatibility_date = "2025-01-01"
 
+# Keep request logs and errors in the Cloudflare dashboard (Workers → nightdrive → Logs)
+[observability]
+enabled = true
+
 [assets]
 directory = "./public"
 binding = "ASSETS"

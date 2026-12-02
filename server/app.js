@@ -96,7 +96,13 @@ export async function handleRequest(req, env, deps) {
       return json(await action(app.handlers, user, data || {}) ?? {}, 200, cors);
     } catch (e) {
       if (STATUS[e.code]) return json({ error: { code: e.code, message: e.message } }, STATUS[e.code], cors);
-      if (e.type === 'StripeError') { console.error('Stripe error:', e.message); return json({ error: { code: 'internal', message: 'The payment service had a problem. Try again in a minute.' } }, 502, cors); }
+      if (e.type === 'StripeError') {
+        console.error('Stripe error:', m[1], e.message);
+        // Payout setup is only used by artists/studios, so show Stripe's own reason there; it usually
+        // names the setting to fix (for example Connect not finished in the Stripe dashboard).
+        const seller = m[1] === 'connectOnboard' || m[1] === 'payoutStatus';
+        return json({ error: { code: 'internal', message: seller ? `Stripe couldn’t set up payouts: ${e.message}` : 'The payment service had a problem. Try again in a minute.' } }, 502, cors);
+      }
       console.error(e.stack || e.message);
       return json({ error: { code: 'internal', message: 'Something went wrong. Try again.' } }, 500, cors);
     }
