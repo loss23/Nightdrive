@@ -11,7 +11,6 @@ export const firebaseConfig = {
   measurementId: 'G-QL3HQ800WR',
 };
 
-// Address of the Cloudflare Worker that handles payments (see server/README section in the main README).
-// Example: 'https://nightdrive-api.your-name.workers.dev'. Leave empty until it's deployed;
-// browsing, profiles and follows work without it, but checkout and check-in need it.
-export const apiUrl = '';
+// Address of the Cloudflare Worker that handles payments (and also serves a copy of the site).
+// Browsing, profiles and follows work without it; checkout, payouts and check-in need it.
+export const apiUrl = 'https://nightdrive.creynolds1126-2006.workers.dev';

@@ -53,7 +53,12 @@ export async function handleRequest(req, env, deps) {
     const url = new URL(req.url);
     const cors = corsHeaders(req, env);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (req.method === 'GET' && url.pathname === '/') return json({ ok: true, service: 'nightdrive-api' }, 200, cors);
+    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/api/health')) {
+      // Health check: says which settings are present (never their values).
+      const has = k => !!String(env[k] || '').trim();
+      return json({ ok: true, service: 'nightdrive-api', project: env.FIREBASE_PROJECT_ID || null,
+        configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET') } }, 200, cors);
+    }
     if (req.method !== 'POST') return json({ error: { message: 'Not found' } }, 404, cors);
 
     let app;

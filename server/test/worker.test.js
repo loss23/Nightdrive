@@ -79,8 +79,15 @@ test('Stripe form encoding matches Stripe’s nested format', () => {
   assert.deepEqual(p, { mode: 'payment', 'line_items[0][quantity]': '2', 'line_items[0][price_data][currency]': 'usd', 'line_items[0][price_data][unit_amount]': '1500', 'shipping_address_collection[allowed_countries][0]': 'US', 'shipping_address_collection[allowed_countries][1]': 'CA', ok: 'true' });
 });
 
-test('worker entry point exports only fetch', () => {
+test('worker entry point: site files go to assets, API paths to the API', async () => {
   assert.deepEqual(Object.keys(worker), ['fetch']);
+  const ASSETS = { fetch: async () => new Response('site') };
+  const env = { ASSETS, FIREBASE_PROJECT_ID: 'p', STRIPE_SECRET_KEY: 'sk_test_x' };
+  assert.equal(await (await worker.fetch(new Request('https://w.dev/'), env)).text(), 'site');
+  assert.equal(await (await worker.fetch(new Request('https://w.dev/js/app.js'), env)).text(), 'site');
+  const h = await (await worker.fetch(new Request('https://w.dev/api/health'), env)).json();
+  assert.deepEqual(h.configured, { firebaseServiceAccount: false, stripeSecretKey: true, stripeWebhookSecret: false });
+  assert.equal((await worker.fetch(new Request('https://w.dev/stripe-webhook', { method: 'POST', body: '{}' }), env)).status, 500); // no service account yet
 });
 
 test('API: CORS, sign-in checks and error codes', async () => {

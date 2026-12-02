@@ -1,6 +1,13 @@
-// Cloudflare Worker entry point for Nightdrive's payment API. The logic lives in app.js.
+// Cloudflare Worker entry point. Files in public/ are served by Cloudflare's static assets before
+// this code runs; anything else (the payment API) comes here. The API logic lives in app.js.
 import { handleRequest } from './app.js';
 
+const API = /^\/(api\/|stripe-webhook$)/;
+
 export default {
-  fetch: (req, env) => handleRequest(req, env),
+  fetch(req, env) {
+    const { pathname } = new URL(req.url);
+    if (API.test(pathname) || !env.ASSETS) return handleRequest(req, env);
+    return env.ASSETS.fetch(req);
+  },
 };

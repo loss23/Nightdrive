@@ -29,7 +29,7 @@ server/                 payment server for Cloudflare Workers (free plan), no np
   logic.js              shared rules (master copy)
   lib/                  Firestore over REST, Google/Firebase sign-in checks, a small Stripe client
   test/                 tests, including the Worker end to end against fake Google/Firestore/Stripe
-  wrangler.toml         Worker settings
+wrangler.toml           the Cloudflare Worker: serves public/ and runs server/worker.js
 firestore.rules         who can read and write what
 .github/workflows/      publishes public/ to GitHub Pages on every push to main
 sync-shared.sh          copies logic/handlers into public/ after you edit server/
@@ -82,23 +82,27 @@ Stripe has no monthly fee. It takes a cut of each payment, and Connect can add p
 
 ### 3. Payment server on Cloudflare (Workers free plan)
 
-1. Create a free account at <https://dash.cloudflare.com>.
-2. From the `server/` folder:
-   ```sh
-   cd server
-   npx wrangler login
-   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT   # paste the whole JSON file from step 1.4
-   npx wrangler secret put STRIPE_SECRET_KEY          # sk_test_…
-   npx wrangler secret put STRIPE_WEBHOOK_SECRET      # placeholder for now; you'll update it in step 4
-   npx wrangler deploy
-   ```
-3. The deploy prints the Worker's address, for example `https://nightdrive-api.<your-subdomain>.workers.dev`. Put it in `public/firebase-config.js` as `apiUrl`, then commit and push. Opening that address in a browser should show `{"ok":true,…}`.
+The Worker **nightdrive** (`wrangler.toml` in the repo root) serves the site from `public/` and runs the payment API at `/api/*` and `/stripe-webhook`. Its address is `https://nightdrive.creynolds1126-2006.workers.dev`, and `apiUrl` in `public/firebase-config.js` already points there.
 
-`server/wrangler.toml` already holds the project ID and the site address (`APP_URL`). Change `APP_URL` if the site moves, and add any other site addresses to `ALLOWED_ORIGINS`.
+From the **repo root**:
+
+```sh
+npx wrangler login
+npx wrangler secret put FIREBASE_SERVICE_ACCOUNT   # paste the whole JSON file from step 1.4
+npx wrangler secret put STRIPE_SECRET_KEY          # sk_test_…
+npx wrangler secret put STRIPE_WEBHOOK_SECRET      # placeholder for now; you'll update it in step 4
+npx wrangler deploy
+```
+
+Then open <https://nightdrive.creynolds1126-2006.workers.dev/api/health>. It should show `"ok": true`, and each item under `configured` should say `true`.
+
+`wrangler.toml` already holds the project ID and the site address Stripe returns people to (`APP_URL`, set to GitHub Pages). Change `APP_URL` if the site moves.
+
+If you connected the Worker to this GitHub repo in the Cloudflare dashboard (Workers Builds), every push to `main` redeploys it with this config automatically. Secrets stay as they are.
 
 ### 4. Stripe webhooks
 
-Stripe sends events from your own account and from your sellers' accounts through separate endpoints. In Stripe, go to **Developers → Webhooks → Add endpoint** and create **two** endpoints, both pointing at `https://<your-worker-address>/stripe-webhook`:
+Stripe sends events from your own account and from your sellers' accounts through separate endpoints. In Stripe, go to **Developers → Webhooks → Add endpoint** and create **two** endpoints, both pointing at `https://nightdrive.creynolds1126-2006.workers.dev/stripe-webhook`:
 
 1. **Your account** events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`.
 2. **Connected accounts** events: `account.updated`. This tells Nightdrive when an artist or studio finishes payout setup.
@@ -116,11 +120,11 @@ npx wrangler secret put STRIPE_WEBHOOK_SECRET   # whsec_aaa,whsec_bbb
 3. Check that the booking appears on both desks, and that the deposit shows in Stripe under **Connect → the studio's account**.
 4. Do the same for tickets and merch, and scan a ticket at the door from a phone.
 
-If something fails, `npx wrangler tail` (in `server/`) shows the Worker's logs live.
+If something fails, `npx wrangler tail` (from the repo root) shows the Worker's logs live.
 
 ### 6. Go live
 
-Switch Stripe to live mode, create the two webhooks again in live mode, set the live `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, and run `npx wrangler deploy` again.
+Switch Stripe to live mode, create the two webhooks again in live mode, set the live `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, and run `npx wrangler deploy` again from the repo root.
 
 ### What "free" covers
 
@@ -148,8 +152,7 @@ Stripe's card fee comes out of the seller's share.
 
 ```sh
 cd server && npm test        # 20 tests, including the Worker end to end (no network needed)
-npx wrangler dev             # run the Worker locally (put secrets in server/.dev.vars, which is git-ignored)
-npx serve public             # run the site; set apiUrl to http://localhost:8787 while testing
+npx wrangler dev             # from the repo root: site + API at http://localhost:8787 (secrets go in .dev.vars, git-ignored)
 ```
 
 To try the app with sample data and pretend payments, clear `apiKey` in `public/firebase-config.js`. That switches it to demo mode.

@@ -1,0 +1,22 @@
+# Cloudflare Worker "nightdrive" (free plan): serves the website from public/ and runs the
+# payment API at /api/* and /stripe-webhook (server/worker.js).
+# Deploy from the repo root:  npx wrangler deploy
+name = "nightdrive"
+main = "server/worker.js"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[vars]
+FIREBASE_PROJECT_ID = "nightdrive-9cf12"
+# Where Stripe sends people back after checkout
+APP_URL = "https://loss23.github.io/Nightdrive"
+# Other sites allowed to call the API, comma separated (localhost is always allowed)
+ALLOWED_ORIGINS = "https://nightdrive.creynolds1126-2006.workers.dev"
+
+# Secrets (set once from the repo root with `npx wrangler secret put NAME`; never commit them):
+#   FIREBASE_SERVICE_ACCOUNT  whole JSON key from Firebase → Project settings → Service accounts
+#   STRIPE_SECRET_KEY         sk_test_… (later sk_live_…)
+#   STRIPE_WEBHOOK_SECRET     whsec_aaa,whsec_bbb (both webhook signing secrets, comma separated)
