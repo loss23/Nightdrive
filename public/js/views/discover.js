@@ -1,7 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
-import { stubList, followButton, empty } from './parts.js';
+import { stubList, followButton, empty, rmpBadge } from './parts.js';
 import { orbitMap, wireOrbit } from './orbit.js';
 import { parallax } from '../cosmos.js';
 
@@ -138,7 +138,7 @@ export async function show(ctx, params, id) {
     <div class="bigstub"><span class="sheen" aria-hidden="true"></span>
       <div class="tear big" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></div>
       <div class="bigbody">
-        <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>
+        <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}
         <h1 class="poster tight">${s.title}</h1>
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
         <dl class="facts">

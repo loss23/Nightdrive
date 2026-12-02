@@ -1,7 +1,7 @@
 // The night sky behind every page: a canvas starfield with depth, twinkle, the odd shooting star,
 // pointer parallax, and a short "warp" when you move between pages. Stays still if the visitor
 // prefers reduced motion, and pauses when the tab is hidden.
-const TINTS = ['255,255,255', '255,255,255', '200,240,255', '255,200,240', '255,236,190'];
+const TINTS = ['255,255,255', '255,255,255', '225,205,255', '255,200,240', '255,236,190'];
 
 export function startCosmos() {
   const canvas = document.createElement('canvas');
@@ -67,7 +67,7 @@ export function startCosmos() {
     if (shooting) {
       const s = shooting, len = 110;
       const g = ctx.createLinearGradient(s.x, s.y, s.x - s.vx * len, s.y - s.vy * len);
-      g.addColorStop(0, `rgba(255,255,255,${s.life})`); g.addColorStop(1, 'rgba(255,47,208,0)');
+      g.addColorStop(0, `rgba(255,255,255,${s.life})`); g.addColorStop(1, 'rgba(255,79,163,0)');
       ctx.strokeStyle = g; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * len, s.y - s.vy * len); ctx.stroke();
       s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt / 1400;

@@ -1,6 +1,7 @@
 // Router, navigation and signed-in state.
 import { api, LIVE } from './api.js';
 import { $, html, toast } from './ui.js';
+import { RMP } from './brand.js';
 import * as discover from './views/discover.js';
 import * as people from './views/people.js';
 import * as studios from './views/studios.js';
@@ -57,6 +58,7 @@ function renderNav() {
   if (ctx.studio) links.push(['#/studio-dash', 'Studio desk']);
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
   $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}</a>`)}
+    <a class="rmp-link" href="${RMP.site}" target="_blank" rel="noopener" title="Remunerative Media Productions">RMP</a>
     ${ctx.user ? html`<button class="linkish" id="signout">Sign out</button>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;
   $('#signout')?.addEventListener('click', async () => { await api.signOut(); ctx.go('#/'); });
   if (api.demo) {

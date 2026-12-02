@@ -1,0 +1,10 @@
+/* Nightdrive shows on the RMP site */
+.nd-tickets{color:inherit}
+.nd-note a{color:var(--fg)}
+.nd-studio{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin:-12px 0 24px;padding:16px 20px;border-radius:18px;border:1px solid var(--line);background:var(--glass),#100e1be0}
+.nd-studio p{margin:0;flex:1 1 260px}
+.nd-flyer{display:block;text-decoration:none;color:#fff;max-width:300px;width:100%}
+.nd-face{aspect-ratio:3/4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:radial-gradient(circle at 50% 120%,#ff4fa399,transparent 60%),repeating-linear-gradient(0deg,#ffffff0a 0 1px,transparent 1px 28px),linear-gradient(160deg,#1d1a30,#0b0916)}
+.nd-face b{font:400 clamp(5rem,12vw,8rem)/.9 var(--poster);background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.nd-face small{font:400 1.4rem/1 var(--poster);letter-spacing:.08em;color:var(--fg);text-transform:uppercase}
+.nd-artist{margin:0;font:700 .95rem/1 var(--display);color:var(--pink);letter-spacing:.02em}

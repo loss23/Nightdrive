@@ -3,27 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Nightdrive: local shows and studio time</title>
-  <meta name="description" content="Find live shows near you, follow artists, and book recording studio time.">
-  <meta name="theme-color" content="#120826">
+  <title>Nightdrive by RMP: local shows and studio time</title>
+  <meta name="description" content="Nightdrive by Remunerative Media Productions: find live shows near you, follow RMP artists, get tickets and book studio time.">
+  <meta name="theme-color" content="#04030a">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/rmp.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Exo+2:wght@400..800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=202612021226">
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=202612021230">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top">
-    <a class="brand" href="#/" aria-label="Nightdrive home"><svg viewBox="0 0 40 40" width="30" height="30" aria-hidden="true"><defs><linearGradient id="lg-sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD447"/><stop offset=".5" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FF2FD0"/></linearGradient></defs><circle cx="20" cy="20" r="11" fill="url(#lg-sun)"/><ellipse cx="20" cy="21" rx="19" ry="5.5" fill="none" stroke="#2DE2FF" stroke-width="2" transform="rotate(-14 20 21)"/><path d="M9 21a11 11 0 0 0 22 0" fill="url(#lg-sun)"/></svg><span>Nightdrive</span></a>
+    <a class="brand" href="#/" aria-label="Nightdrive by RMP, home"><img class="rmp-mark" src="images/rmp-logo.jpg" width="36" height="36" alt=""><span class="brand-name">Nightdrive</span><span class="brand-by">by RMP</span></a>
     <button class="menu-btn" aria-expanded="false" aria-controls="nav">Menu</button>
     <nav id="nav" aria-label="Main"></nav>
   </header>
   <div id="demo-bar" hidden></div>
   <main id="main" tabindex="-1"><p class="loading">Loading…</p></main>
   <footer class="foot">
-    <p>Nightdrive connects fans, artists and studios. Payments are processed by Stripe.</p>
+    <div class="foot-brand">
+      <img src="images/rmp-logo.jpg" width="56" height="56" alt="RMP: Remunerative Media Productions">
+      <p><b>Nightdrive is a Remunerative Media Productions platform.</b><br>Huntsville, AL and Atlanta, GA. Payments are processed by Stripe.</p>
+    </div>
+    <nav class="foot-links" aria-label="RMP">
+      <a href="https://loss23.github.io/RMPro/" target="_blank" rel="noopener">RMP home</a>
+      <a href="https://loss23.github.io/RMPro/#listen" target="_blank" rel="noopener">Listen</a>
+      <a href="https://loss23.github.io/RMPro/tv.html" target="_blank" rel="noopener">RMP.TV</a>
+      <a href="https://loss23.github.io/RMPro/#artists" target="_blank" rel="noopener">RMP artists</a>
+      <a href="https://loss23.github.io/RMPro/#book" target="_blank" rel="noopener">Book RMP</a>
+      <a href="mailto:Remunerativerecords@gmail.com">Remunerativerecords@gmail.com</a>
+    </nav>
   </footer>
   <script>
     // Some embedded viewers block browser storage; fall back to memory so the app still runs.
@@ -32,6 +43,6 @@
       catch { const m = new Map(); try { Object.defineProperty(window, k, { configurable: true, value: { getItem: x => m.has(x) ? m.get(x) : null, setItem: (x, v) => m.set(x, String(v)), removeItem: x => m.delete(x), clear: () => m.clear() } }); } catch {} }
     }
   </script>
-  <script type="module" src="js/app.js?v=202612021226"></script>
+  <script type="module" src="js/app.js?v=202612021230"></script>
 </body>
 </html>

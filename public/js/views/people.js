@@ -1,23 +1,32 @@
 // Artists directory, artist page (follow, shows, merch) and the merch cart.
 import { html, $, $$, money, toast, busy, avatar, confirmBox } from '../ui.js';
 import { toMs } from '../logic.js';
-import { stubList, followButton, empty } from './parts.js';
+import { stubList, followButton, empty, rmpBadge } from './parts.js';
+import { isRmp, RMP } from '../brand.js';
 
 export async function list(ctx, params) {
   const artists = await ctx.api.listArtists();
   if (ctx.stale()) return;
   ctx.main.innerHTML = String(html`<section class="page">
     <h1 class="poster">Artists</h1>
-    <input class="search" id="q" type="search" placeholder="Search by name, genre or neighborhood" aria-label="Search artists" value="${params.q || ''}">
+    <div class="filters">
+      <input class="search" id="q" type="search" placeholder="Search by name, genre or neighborhood" aria-label="Search artists" value="${params.q || ''}">
+      <div class="seg" role="radiogroup" aria-label="Which artists">
+        <button role="radio" aria-checked="${params.rmp !== '1'}" data-rmp="0">Everyone</button><button role="radio" aria-checked="${params.rmp === '1'}" data-rmp="1">RMP roster</button>
+      </div>
+    </div>
     <ul class="roster" id="roster"></ul>
   </section>`);
+  let onlyRmp = params.rmp === '1';
   const draw = () => {
     const q = $('#q').value.trim().toLowerCase();
-    const hits = artists.filter(a => !q || [a.name, a.genre, a.hood, a.city].join(' ').toLowerCase().includes(q));
-    $('#roster').innerHTML = hits.length ? String(html`${hits.map(a => html`<li><a href="#/artist/${a.id}">${avatar(a.name, a.photoURL)}<span><b>${a.name}</b><span class="muted">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}</span></span></a></li>`)}`)
-      : String(html`<li class="empty">No artists match “${q}”.</li>`);
+    const hits = artists.filter(a => (!onlyRmp || isRmp(a.name)) && (!q || [a.name, a.genre, a.hood, a.city].join(' ').toLowerCase().includes(q)))
+      .sort((a, b) => isRmp(b.name) - isRmp(a.name));
+    $('#roster').innerHTML = hits.length ? String(html`${hits.map(a => html`<li><a href="#/artist/${a.id}" class="${isRmp(a.name) ? 'is-rmp' : ''}">${avatar(a.name, a.photoURL)}<span><b>${a.name}${rmpBadge(a.name)}</b><span class="muted">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}</span></span></a></li>`)}`)
+      : String(html`<li class="empty">${onlyRmp ? html`No RMP artists have Nightdrive profiles yet. Roster artists sign up as artists using the same name as on <a href="${RMP.site}#artists" target="_blank" rel="noopener">the RMP site</a>.` : `No artists match “${q}”.`}</li>`);
   };
   $('#q').oninput = draw;
+  $$('[data-rmp]').forEach(b => b.onclick = () => { onlyRmp = b.dataset.rmp === '1'; $$('[data-rmp]').forEach(x => x.setAttribute('aria-checked', String(x === b))); draw(); });
   draw();
 }
 
@@ -36,7 +45,7 @@ export async function artist(ctx, params, id) {
       ${avatar(a.name, a.photoURL, 'xl')}
       <div>
         <h1 class="poster tight">${a.name}</h1>
-        <p class="muted">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}</p>
+        <p class="muted">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}${isRmp(a.name) ? html` <a class="rmpbadge lg" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP artist</a>` : ''}</p>
         <p class="counts"><span id="fc">${followers}</span> followers, ${upcoming.length} upcoming show${upcoming.length === 1 ? '' : 's'}, ${played} played</p>
         <div class="row"><span id="follow"></span>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}</div>
       </div>

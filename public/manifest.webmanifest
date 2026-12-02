@@ -1,10 +1,10 @@
 {
-  "name": "Nightdrive",
+  "name": "Nightdrive by RMP",
   "short_name": "Nightdrive",
   "description": "Find local shows, follow artists and book studio time.",
   "start_url": "./#/",
   "display": "standalone",
-  "background_color": "#120826",
-  "theme_color": "#120826",
-  "icons": [{ "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+  "background_color": "#04030a",
+  "theme_color": "#04030a",
+  "icons": [{ "src": "icons/rmp.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
 }

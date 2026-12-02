@@ -37,10 +37,10 @@ export function orbitMap(shows, loc, { radius = 0, followed = new Set() } = {}) 
   const markup = html`<div class="orbit" data-orbit>
     <svg viewBox="0 0 600 600" role="group" aria-label="Map of shows around ${loc.city || 'you'}, north at the top">
       <defs>
-        <radialGradient id="o-core-soon"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#FF2FD0"/><stop offset="1" stop-color="#7a0f6a"/></radialGradient>
+        <radialGradient id="o-core-soon"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#ff4fa3"/><stop offset="1" stop-color="#7a1050"/></radialGradient>
         <radialGradient id="o-core-week"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#FF8A3D"/><stop offset="1" stop-color="#7a3410"/></radialGradient>
-        <radialGradient id="o-core-later"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#2DE2FF"/><stop offset="1" stop-color="#0d4a66"/></radialGradient>
-        <linearGradient id="o-sweep" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2DE2FF" stop-opacity="0"/><stop offset="1" stop-color="#2DE2FF" stop-opacity=".28"/></linearGradient>
+        <radialGradient id="o-core-later"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#a875ff"/><stop offset="1" stop-color="#3b1f73"/></radialGradient>
+        <linearGradient id="o-sweep" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#a875ff" stop-opacity="0"/><stop offset="1" stop-color="#a875ff" stop-opacity=".28"/></linearGradient>
       </defs>
       ${rings.map(g => html`<circle class="ring" cx="${C}" cy="${C}" r="${g.r.toFixed(1)}"/><text class="ringlabel" x="${C + 6}" y="${(C - g.r + 14).toFixed(1)}">${g.label}</text>`)}
       <line class="axis" x1="${C}" y1="${C - OUTER - 6}" x2="${C}" y2="${C + OUTER + 6}"/><line class="axis" x1="${C - OUTER - 6}" y1="${C}" x2="${C + OUTER + 6}" y2="${C}"/>
