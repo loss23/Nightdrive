@@ -33,6 +33,7 @@ export function makeStripe(secretKey, { fetch: f = fetch, apiBase = 'https://api
     accountLinks: { create: p => call('POST', '/v1/account_links', p) },
     checkout: { sessions: { create: p => call('POST', '/v1/checkout/sessions', p) } },
     refunds: { create: p => call('POST', '/v1/refunds', p) },
+    platformAccount: () => call('GET', '/v1/account'),
   };
 }
 

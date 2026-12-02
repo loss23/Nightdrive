@@ -92,6 +92,8 @@ test('worker entry point: site files go to assets, API paths to the API', async 
 
 test('API: CORS, sign-in checks and error codes', async () => {
   const { cloud, call } = await boot();
+  const deep = await call('/api/health?deep=1', { method: 'GET' });
+  assert.deepEqual([deep.json.ok, deep.json.firestore, deep.json.stripe, deep.json.stripeMode], [true, 'ok', 'ok', 'test']);
   const pre = await call('/api/checkout', { method: 'OPTIONS' });
   assert.equal(pre.status, 204);
   assert.equal(pre.headers.get('access-control-allow-origin'), 'https://loss23.github.io');

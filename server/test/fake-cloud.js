@@ -103,6 +103,7 @@ export async function makeFakeCloud({ projectId = 'demo-proj', now = () => Date.
       if (p === '/v1/account_links') return res(200, { url: 'https://connect.stripe.test/onboard' });
       if (p === '/v1/checkout/sessions') return res(200, { id: id('cs'), url: 'https://checkout.stripe.test/' + log.stripe.length, metadata: {} });
       if (p === '/v1/refunds') return res(200, { id: id('re') });
+      if (p === '/v1/account') return res(200, { id: 'acct_platform', charges_enabled: true });
       return res(404, { error: { message: 'Unrecognized request URL' } });
     }
     throw new Error('Unexpected fetch ' + url);

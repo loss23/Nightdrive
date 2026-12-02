@@ -30,7 +30,7 @@ export function setup(env, deps = {}) {
   const stripe = makeStripe(env.STRIPE_SECRET_KEY, { fetch: f, apiBase: deps.stripeBase });
   const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now });
   const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
-  cached = { key, handlers, verify, db };
+  cached = { key, handlers, verify, db, stripe };
   return cached;
 }
 
@@ -56,8 +56,21 @@ export async function handleRequest(req, env, deps) {
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/api/health')) {
       // Health check: says which settings are present (never their values).
       const has = k => !!String(env[k] || '').trim();
-      return json({ ok: true, service: 'nightdrive-api', project: env.FIREBASE_PROJECT_ID || null,
-        configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET') } }, 200, cors);
+      const out = { ok: true, service: 'nightdrive-api', project: env.FIREBASE_PROJECT_ID || null,
+        configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET') },
+        stripeMode: /^sk_live_/.test(env.STRIPE_SECRET_KEY || '') ? 'live' : /^sk_test_/.test(env.STRIPE_SECRET_KEY || '') ? 'test' : null };
+      // ?deep=1 also tries one Firestore read and one Stripe call, reporting only whether they worked.
+      if (url.searchParams.get('deep') === '1') {
+        const short = e => String(e?.message || e).slice(0, 140);
+        let a;
+        try { a = setup(env, deps); } catch (e) { out.firestore = out.stripe = 'not configured: ' + short(e); }
+        if (a) {
+          try { await a.db.doc('payments/_healthcheck').get(); out.firestore = 'ok'; } catch (e) { out.firestore = 'failed: ' + short(e); }
+          try { const acct = await a.stripe.platformAccount(); out.stripe = acct.charges_enabled ? 'ok' : 'ok (charges not enabled yet)'; } catch (e) { out.stripe = 'failed: ' + short(e); }
+        }
+        out.ok = out.firestore === 'ok' && String(out.stripe).startsWith('ok');
+      }
+      return json(out, 200, cors);
     }
     if (req.method !== 'POST') return json({ error: { message: 'Not found' } }, 404, cors);
 
