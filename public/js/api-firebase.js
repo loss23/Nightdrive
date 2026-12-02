@@ -117,6 +117,11 @@ export const api = {
   checkIn: (showId, code) => call('checkIn')({ showId, code }),
   cancelShow: showId => call('cancelShow')({ showId }),
 
+  // event pictures
+  listShowPhotos: async showId => (await many(query(collection(db, 'showPhotos'), where('showId', '==', showId)))).sort((a, b) => toMs(a.at) - toMs(b.at)),
+  addShowPhoto: guard(async (showId, photo, caption = '') => (await addDoc(collection(db, 'showPhotos'), { showId, artistId: need(), photo, caption, at: serverTimestamp() })).id),
+  deleteShowPhoto: guard(id => deleteDoc(doc(db, 'showPhotos', id))),
+
   // VIP guest list
   getInvite: id => one(`invites/${id}`),
   listInvites: async showId => (await many(query(collection(db, 'invites'), where('artistId', '==', need()), where('showId', '==', showId)))).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),

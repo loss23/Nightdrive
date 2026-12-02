@@ -152,6 +152,7 @@ export async function show(ctx, params, id) {
       <div>
         ${s.photoURL ? html`<button class="showflyer" id="flyerBtn" aria-label="View the flyer full size"><img src="${s.photoURL}" alt="Flyer for ${s.title}" loading="lazy"></button>` : ''}
         ${s.desc ? html`<p class="prose">${s.desc}</p>` : ''}
+        <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <div class="row">
           <button class="btn ghost" id="ics">Add to calendar</button>
           <span id="follow"></span>
@@ -175,6 +176,7 @@ export async function show(ctx, params, id) {
   </article>`);
 
   $('#ics').onclick = () => icsFile(s);
+  gallery(ctx, s, own);
   $('#flyerBtn')?.addEventListener('click', () => modal(html`<img class="flyerbig" src="${s.photoURL}" alt="Flyer for ${s.title}"><div class="row end"><button class="btn ghost" data-close>Close</button></div>`, { wide: true }));
   if (artist) followButton(ctx, artist, $('#follow'));
   const form = $('#buy');
@@ -190,4 +192,69 @@ export async function show(ctx, params, id) {
       });
     };
   }
+}
+
+// ---------- event pictures ----------
+const MAX_PHOTOS = 30;
+async function photoDataUrl(file) {
+  const { shrinkImage } = await import('../ui.js');
+  for (const max of [1400, 1100, 860, 680]) {
+    const blob = await shrinkImage(file, max, 0.8);
+    const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Couldn’t read that picture.')); r.readAsDataURL(blob); });
+    if (url.length <= 340000) return url;
+  }
+  throw new Error(`${file.name} is too detailed to store. Try a smaller picture.`);
+}
+
+async function gallery(ctx, show, own) {
+  const box = $('#gallery');
+  if (!box) return;
+  let photos = [];
+  try { photos = await ctx.api.listShowPhotos(show.id); } catch { photos = []; }
+  if (ctx.stale()) return;
+  const paint = () => {
+    if (!photos.length && !own) { box.innerHTML = ''; return; }
+    box.innerHTML = String(html`<div class="gal-head"><h2 class="h2">Pictures</h2>
+        ${own ? html`<label class="btn ghost sm" ${photos.length >= MAX_PHOTOS ? 'hidden' : ''}>Add pictures<input type="file" accept="image/*" multiple hidden id="addPics"></label>` : ''}</div>
+      ${photos.length ? html`<ul class="gal">${photos.map((p, i) => html`<li><button class="gal-thumb" data-i="${i}" aria-label="Open picture ${i + 1} of ${photos.length}"><img src="${p.photo}" alt="${p.caption || `Picture ${i + 1} from ${show.title}`}" loading="lazy" decoding="async"></button>
+          ${own ? html`<button class="gal-del" data-del="${p.id}" aria-label="Delete picture ${i + 1}">Delete</button>` : ''}</li>`)}</ul>`
+        : html`<p class="muted">Add flyers, behind-the-scenes shots or pictures from the night. Fans see them here.</p>`}`);
+    $$('.gal-thumb', box).forEach(b => b.onclick = () => viewer(+b.dataset.i));
+    $$('.gal-del', box).forEach(b => b.onclick = () => busy(b, async () => {
+      await ctx.api.deleteShowPhoto(b.dataset.del);
+      photos = photos.filter(p => p.id !== b.dataset.del); paint(); toast('Picture deleted.');
+    }));
+    const input = $('#addPics', box);
+    if (input) input.onchange = async () => {
+      const files = [...input.files].filter(f => f.type.startsWith('image/')).slice(0, MAX_PHOTOS - photos.length);
+      if (!files.length) return;
+      const label = input.closest('label'); label.classList.add('wait');
+      let added = 0;
+      for (const f of files) {
+        try {
+          const url = await photoDataUrl(f);
+          const id = await ctx.api.addShowPhoto(show.id, url);
+          photos.push({ id, photo: url, caption: '' }); added++;
+        } catch (e) { toast(e.message, 'bad'); }
+      }
+      label.classList.remove('wait');
+      paint();
+      if (added) toast(`${added} picture${added > 1 ? 's' : ''} added.`, 'good');
+    };
+  };
+  const viewer = start => {
+    let i = start;
+    const d = modal(html`<figure class="lightbox"><img id="lbImg" alt=""><figcaption id="lbCap"></figcaption>
+      <div class="row end"><button class="btn ghost sm" id="lbPrev">Previous</button><button class="btn ghost sm" id="lbNext">Next</button><button class="btn sm" data-close>Close</button></div></figure>`, { wide: true });
+    const show1 = () => {
+      const p = photos[i];
+      $('#lbImg', d).src = p.photo; $('#lbImg', d).alt = p.caption || `Picture ${i + 1} from ${show.title}`;
+      $('#lbCap', d).textContent = `${i + 1} of ${photos.length}${p.caption ? ': ' + p.caption : ''}`;
+    };
+    const step = n => { i = (i + n + photos.length) % photos.length; show1(); };
+    $('#lbPrev', d).onclick = () => step(-1); $('#lbNext', d).onclick = () => step(1);
+    d.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') step(-1); if (e.key === 'ArrowRight') step(1); });
+    show1();
+  };
+  paint();
 }

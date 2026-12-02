@@ -63,7 +63,9 @@ async function shows(ctx, params) {
   const list = await ctx.api.showsByArtist(ctx.user.uid);
   const now = Date.now();
   const up = list.filter(s => toMs(s.startsAt) >= now - 6 * 3600e3), past = list.filter(s => !up.includes(s)).reverse();
-  const editing = params.edit ? list.find(s => s.id === params.edit) : params.new ? prefill(params) : null;
+  let editing = params.edit ? list.find(s => s.id === params.edit) : params.new ? prefill(params) : null;
+  // #/dash?tab=shows&edit=<id>&photo=https://… puts a flyer into the edit form
+  if (params.edit && editing && /^https:\/\/\S+$/.test(params.photo || '')) editing = { ...editing, photoURL: params.photo.slice(0, 600), flyerFromLink: true };
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
     <td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
     <td class="acts">${s.status !== 'cancelled' && up.includes(s) ? html`<a href="#/dash?tab=guests&show=${s.id}">Guest list</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
@@ -113,6 +115,7 @@ function showForm(s, ctx) {
   return html`<form class="card form" id="showForm">
     <h2 class="h2">${s.id ? 'Edit show' : 'New show'}</h2>
     ${!s.id && s.title ? html`<p class="note">This form was filled in from a link. Check the details, then press Add show.</p>` : ''}
+    ${s.flyerFromLink ? html`<p class="note">A flyer was added from a link. Press Save changes to keep it.</p>` : ''}
     ${photoInput('photoURL', s.photoURL)}<p class="hint flyer-hint">Flyer (optional): shown on the show page.</p>
     ${field('Show title', html`<input name="title" required maxlength="80" value="${s.title || ''}" placeholder="Release night">`)}
     <div class="grid2">

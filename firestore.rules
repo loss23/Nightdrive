@@ -158,6 +158,17 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
     }
 
+    // Event pictures: one image per document (kept small in the browser), added by the show's artist.
+    match /showPhotos/{id} {
+      allow read: if true;
+      allow create: if isArtist() && incoming().artistId == request.auth.uid
+        && incoming().showId is string && incoming().showId.size() <= 64
+        && get(/databases/$(database)/documents/shows/$(incoming().showId)).data.artistId == request.auth.uid
+        && incoming().photo is string && incoming().photo.size() <= 350000
+        && optText('caption', 200) && incoming().keys().hasOnly(['showId', 'artistId', 'photo', 'caption', 'at']);
+      allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
+    }
+
     match /vipClaims/{id} {
       allow read, write: if false;
     }

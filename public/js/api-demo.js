@@ -115,6 +115,13 @@ export const api = {
   checkIn: s(async (showId, code) => server.checkIn(user(), { showId, code })),
   cancelShow: s(async showId => server.cancelShow(user(), { showId })),
 
+  listShowPhotos: async showId => all('showPhotos', x => x.showId === showId).sort((a, b) => a.at - b.at),
+  addShowPhoto: s(async (showId, photo, caption = '') => {
+    if (db.read(`shows/${showId}`)?.artistId !== need()) throw new Error('Only the artist hosting this show can add pictures.');
+    const id = rid() + rid(); db.put(`showPhotos/${id}`, { showId, artistId: uid, photo, caption, at: Date.now() }); return id;
+  }),
+  deleteShowPhoto: s(async id => { db.store.delete(`showPhotos/${id}`); }),
+
   getInvite: async id => one(`invites/${id}`),
   listInvites: async showId => all('invites', i => i.showId === showId && i.artistId === uid).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
   saveInvite: s(async inv => { const id = inv.id || rid() + rid(); db.store.set(`invites/${id}`, { claimed: 0, ...(db.read(`invites/${id}`) || {}), ...strip(inv), artistId: need(), createdAt: db.read(`invites/${id}`)?.createdAt || Date.now() }); return id; }),
