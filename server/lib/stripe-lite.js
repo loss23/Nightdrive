@@ -12,12 +12,19 @@ export function formEncode(obj, prefix = '', out = new URLSearchParams()) {
   return out;
 }
 
+export const ACCOUNTS_VERSION = '2026-11-18.endive';
+
 export function makeStripe(secretKey, { fetch: f = fetch, apiBase = 'https://api.stripe.com' } = {}) {
   if (!secretKey) throw new Error('STRIPE_SECRET_KEY isn’t set.');
-  async function call(method, path, params) {
+  async function call(method, path, params, opts = {}) {
     const res = await f(apiBase + path, {
       method,
-      headers: { Authorization: `Bearer ${secretKey}`, ...(params ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        ...(params ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+        ...(opts.stripeAccount ? { 'Stripe-Account': opts.stripeAccount } : {}),
+        ...(opts.version ? { 'Stripe-Version': opts.version } : {}),
+      },
       body: params ? formEncode(params).toString() : undefined,
     });
     const j = await res.json().catch(() => ({}));
@@ -26,13 +33,14 @@ export function makeStripe(secretKey, { fetch: f = fetch, apiBase = 'https://api
   }
   return {
     accounts: {
-      create: p => call('POST', '/v1/accounts', p),
+      // controller.losses / controller.fees.payer for Express need API version 2026-11-18 or later
+      create: p => call('POST', '/v1/accounts', p, { version: ACCOUNTS_VERSION }),
       retrieve: id => call('GET', `/v1/accounts/${encodeURIComponent(id)}`),
       createLoginLink: id => call('POST', `/v1/accounts/${encodeURIComponent(id)}/login_links`, {}),
     },
     accountLinks: { create: p => call('POST', '/v1/account_links', p) },
-    checkout: { sessions: { create: p => call('POST', '/v1/checkout/sessions', p) } },
-    refunds: { create: p => call('POST', '/v1/refunds', p) },
+    checkout: { sessions: { create: (p, o) => call('POST', '/v1/checkout/sessions', p, o) } },
+    refunds: { create: (p, o) => call('POST', '/v1/refunds', p, o) },
     platformAccount: () => call('GET', '/v1/account'),
   };
 }

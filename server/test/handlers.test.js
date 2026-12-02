@@ -22,7 +22,7 @@ function setup(clock = { t: NOW }) {
   db.put('shows/s1', { artistId: 'art1', artistName: 'Nova', title: 'Live', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 1500, capacity: 3, sold: 0 });
   return { db, stripe, h, clock };
 }
-const paid = (s, extra = {}) => ({ id: 'evt_' + s.id, type: 'checkout.session.completed', data: { object: { id: s.id, payment_status: 'paid', metadata: s.metadata, payment_intent: 'pi_' + s.id, amount_total: s.line_items.reduce((a, l) => a + l.price_data.unit_amount * l.quantity, 0), ...extra } } });
+const paid = (s, extra = {}) => ({ id: 'evt_' + s.id, account: s._account, type: 'checkout.session.completed', data: { object: { id: s.id, payment_status: 'paid', metadata: s.metadata, payment_intent: 'pi_' + s.id, amount_total: s.line_items.reduce((a, l) => a + l.price_data.unit_amount * l.quantity, 0), ...extra } } });
 
 test('web and server copies of logic.js are identical', () => {
   assert.equal(readFileSync(new URL('../logic.js', import.meta.url), 'utf8'), readFileSync(new URL('../../public/js/logic.js', import.meta.url), 'utf8'));
@@ -34,7 +34,8 @@ test('booking: hold, block overlap, confirm on payment with fee + destination', 
   const s = stripe.calls.sessions[0];
   assert.equal(s.line_items[0].price_data.unit_amount, 9000); // 50% of 3h × $60
   assert.equal(s.payment_intent_data.application_fee_amount, 720); // 8%
-  assert.equal(s.payment_intent_data.transfer_data.destination, 'acct_stu');
+  assert.equal(s._account, 'acct_stu'); // direct charge on the studio's account
+  assert.equal(s.payment_intent_data.transfer_data, undefined);
   assert.equal(db.read(`bookings/${res.bookingId}`).status, 'held');
   // another artist can't grab 16:00–18:00 while held
   db.put('artists/art2', { name: 'Other' });
@@ -78,7 +79,8 @@ test('booking: late payment after the slot was taken gets refunded', async () =>
   assert.equal(db.read(`bookings/${b.bookingId}`).status, 'confirmed');
   assert.equal(db.read(`bookings/${a.bookingId}`).status, 'cancelled');
   assert.equal(stripe.calls.refunds.length, 1);
-  assert.equal(stripe.calls.refunds[0].reverse_transfer, true);
+  assert.equal(stripe.calls.refunds[0]._account, 'acct_stu');
+  assert.equal(stripe.calls.refunds[0].refund_application_fee, true);
 });
 
 test('booking: cancellation refund policy', async () => {
@@ -97,6 +99,7 @@ test('booking: cancellation refund policy', async () => {
   clock.t = Date.parse('2027-03-05T10:00:00Z');
   assert.deepEqual(await h.cancelBooking(owner, { bookingId: r2.bookingId }), { refunded: 'full' });
   assert.equal(stripe.calls.refunds.length, 1);
+  assert.equal(stripe.calls.refunds[0]._account, 'acct_stu');
 });
 
 test('tickets: paid checkout issues codes, caps capacity, refunds oversell, check-in once', async () => {
@@ -104,7 +107,7 @@ test('tickets: paid checkout issues codes, caps capacity, refunds oversell, chec
   await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2 });
   const s = stripe.calls.sessions[0];
   assert.equal(s.payment_intent_data.application_fee_amount, 180); // 6% of $30
-  assert.equal(s.payment_intent_data.transfer_data.destination, 'acct_art');
+  assert.equal(s._account, 'acct_art');
   const codes = await h.handleEvent(paid(s));
   assert.equal(codes.length, 2);
   assert.equal(db.read('shows/s1').sold, 2);
@@ -141,6 +144,7 @@ test('show cancel refunds every paid ticket once', async () => {
   await assert.rejects(h.cancelShow(fan, { showId: 's1' }), /isn’t your show/);
   const r = await h.cancelShow(artist, { showId: 's1' });
   assert.deepEqual(r, { refundedPayments: 1, tickets: 2 });
+  assert.equal(stripe.calls.refunds[0]._account, 'acct_art');
   assert.equal(db.read('shows/s1').status, 'cancelled');
   await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 }), /not selling/);
 });
@@ -167,11 +171,15 @@ test('payouts: onboarding creates one Express account; webhook mirrors readiness
   const u = { uid: 'new', email: 'n@test.dev' };
   const a = await h.connectOnboard(u);
   assert.match(a.url, /onboard/);
+  assert.deepEqual(stripe.calls.accounts[0].controller, { fees: { payer: 'account' }, losses: { payments: 'stripe' }, stripe_dashboard: { type: 'express' }, requirement_collection: 'stripe' });
+  assert.equal(stripe.calls.accounts[0].type, undefined);
   await h.connectOnboard(u);
   assert.equal(stripe.calls.accounts.length, 1);
   await assert.rejects(h.connectOnboard(fan), /artist or studio profile/);
   const acct = db.read('payouts/new').stripeAccountId;
-  await h.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, capabilities: { transfers: 'active' }, metadata: { uid: 'new' } } } });
+  await h.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, charges_enabled: false, metadata: { uid: 'new' } } } });
+  assert.equal(db.read('artists/new').payoutsReady, false); // not ready until card payments are enabled
+  await h.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, charges_enabled: true, metadata: { uid: 'new' } } } });
   assert.equal(db.read('artists/new').payoutsReady, true);
   assert.match((await h.connectOnboard(u)).url, /login/);
 });

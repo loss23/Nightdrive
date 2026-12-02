@@ -73,11 +73,11 @@ export function makeStripe() {
     calls,
     accounts: {
       create: async o => { calls.accounts.push(o); return { id: 'acct_' + (++n) }; },
-      retrieve: async id => ({ id, details_submitted: true, capabilities: { transfers: 'active' }, metadata: {} }),
+      retrieve: async id => ({ id, details_submitted: true, charges_enabled: true, capabilities: { card_payments: 'active' }, metadata: {} }),
       createLoginLink: async id => ({ url: 'https://connect.stripe.test/login/' + id }),
     },
     accountLinks: { create: async o => ({ url: 'https://connect.stripe.test/onboard/' + o.account }) },
-    checkout: { sessions: { create: async o => { const s = { id: 'cs_' + (++n), url: 'https://checkout.stripe.test/' + n, ...o }; calls.sessions.push(s); return s; } } },
-    refunds: { create: async o => { calls.refunds.push(o); return { id: 're_' + (++n) }; } },
+    checkout: { sessions: { create: async (o, opts) => { const s = { id: 'cs_' + (++n), url: 'https://checkout.stripe.test/' + n, ...o, _account: opts?.stripeAccount }; calls.sessions.push(s); return s; } } },
+    refunds: { create: async (o, opts) => { calls.refunds.push({ ...o, _account: opts?.stripeAccount }); return { id: 're_' + (++n) }; } },
   };
 }

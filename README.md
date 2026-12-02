@@ -6,7 +6,7 @@ Nightdrive is a web app for three kinds of users:
 - **Artists** host shows, sell tickets and merch, check people in at the door, book studio time, and see their stats.
 - **Studios** list rooms with hourly rates and take paid bookings from artists.
 
-Everything runs on **free plans**: Firebase Spark (sign-in and database), GitHub Pages (the website) and Cloudflare Workers (the payment server). Payments go through **Stripe Connect**. When a fan or artist pays, the money goes straight to the artist or studio, and Nightdrive keeps a platform fee (see "Fees" below).
+Everything runs on **free plans**: Firebase Spark (sign-in and database), GitHub Pages (the website) and Cloudflare Workers (the payment server). Payments go through **Stripe Connect**. Each sale is charged on the artist's or studio's own Stripe account (an Express account where **Stripe covers losses** from fraud and chargebacks, called Managed Risk), and Nightdrive's platform fee is taken out automatically (see "Fees" below).
 
 The repo is connected to the Firebase project `nightdrive-9cf12`. To run it in **demo mode** instead, clear `apiKey` in `public/firebase-config.js`. Demo mode runs with sample data. To try it, open `public/index.html` on any static server (for example `npx serve public`) and use **Switch person** to sign in as the fan, the artist or the studio.
 
@@ -75,7 +75,7 @@ The website itself is published by GitHub Pages at <https://loss23.github.io/Nig
 ### 2. Stripe
 
 1. Create an account at <https://dashboard.stripe.com> and stay in **test mode** for now.
-2. Go to **Connect → Get started**, choose the **Platform/marketplace** model with **Express** accounts, and fill in the platform profile.
+2. Go to **Connect → Get started** and fill in the platform profile. Sellers get Express accounts where Stripe covers losses, and Nightdrive creates them automatically when an artist or studio sets up payouts.
 3. Copy your **secret key** (`sk_test_…`).
 
 Stripe has no monthly fee. It takes a cut of each payment, and Connect can add per-seller or per-payout fees depending on your setup. See <https://stripe.com/connect/pricing>.
@@ -104,8 +104,8 @@ If you connected the Worker to this GitHub repo in the Cloudflare dashboard (Wor
 
 Stripe sends events from your own account and from your sellers' accounts through separate endpoints. In Stripe, go to **Developers → Webhooks → Add endpoint** and create **two** endpoints, both pointing at `https://nightdrive.creynolds1126-2006.workers.dev/stripe-webhook`:
 
-1. **Your account** events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`.
-2. **Connected accounts** events: `account.updated`. This tells Nightdrive when an artist or studio finishes payout setup.
+1. **Connected accounts** events: `account.updated`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`. Sales happen on sellers' accounts, so this one carries payments and payout-setup updates.
+2. **Your account** events: the same three `checkout.session.*` events. This is optional, but it's harmless to keep.
 
 Copy both signing secrets and save them together, separated by a comma:
 
@@ -117,7 +117,7 @@ npx wrangler secret put STRIPE_WEBHOOK_SECRET   # whsec_aaa,whsec_bbb
 
 1. Sign up as a studio, add a room, then go to **Payouts** and finish Stripe's test onboarding. Stripe's test values work here (routing `110000000`, account `000123456789`).
 2. In another browser, sign up as an artist and book a session with card `4242 4242 4242 4242`.
-3. Check that the booking appears on both desks, and that the deposit shows in Stripe under **Connect → the studio's account**.
+3. Check that the booking appears on both desks, and that the deposit shows in Stripe under **Connect → the studio's account**, with your fee listed under **Collected fees**.
 4. Do the same for tickets and merch, and scan a ticket at the door from a phone.
 
 If something fails, `npx wrangler tail` (from the repo root) shows the Worker's logs live.
@@ -146,7 +146,7 @@ Fees are set in `server/logic.js` (`FEES`). After editing that file, run `./sync
 | Ticket | 6% |
 | Merch | 5% |
 
-Stripe's card fee comes out of the seller's share.
+Stripe charges its card fee to the seller's account directly, and refunds come out of the seller's account with your fee returned.
 
 ## Local development
 

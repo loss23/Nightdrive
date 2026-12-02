@@ -117,17 +117,19 @@ test('API: studio booking end to end with signed webhook', async () => {
   assert.equal((await call('/api/checkout', { token: fan, body: { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 } })).status, 403);
   const r = await call('/api/checkout', { token: artist, body: { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 14, hours: 3 } });
   assert.equal(r.status, 200, JSON.stringify(r.json));
-  const sess = cloud.log.stripe.find(x => x.path === '/v1/checkout/sessions').params;
+  const sessCall = cloud.log.stripe.find(x => x.path === '/v1/checkout/sessions');
+  assert.equal(sessCall.account, 'acct_stu'); // direct charge: Stripe-Account header
+  const sess = sessCall.params;
   assert.equal(sess['line_items[0][price_data][unit_amount]'], '9000');
   assert.equal(sess['payment_intent_data[application_fee_amount]'], '720');
-  assert.equal(sess['payment_intent_data[transfer_data][destination]'], 'acct_stu');
+  assert.equal(sess['payment_intent_data[transfer_data][destination]'], undefined);
   assert.equal(sess.success_url, `https://loss23.github.io/Nightdrive/#/paid?kind=booking&id=${r.json.bookingId}`);
   assert.equal((await get(`bookings/${r.json.bookingId}`)).status, 'held');
   // overlapping request is refused while held
   await db.doc('artists/art2').set({ name: 'Other' });
   const clash = await call('/api/checkout', { token: await cloud.idToken({ sub: 'art2' }), body: { kind: 'booking', roomId: 'rA', date: '2027-03-05', start: 16, hours: 2 } });
   assert.equal(clash.status, 409);
-  const event = { id: 'evt_1', type: 'checkout.session.completed', data: { object: { id: 'cs_1', payment_status: 'paid', payment_intent: 'pi_1', amount_total: 9000, metadata: { kind: 'booking', bookingId: r.json.bookingId, uid: 'art1' } } } };
+  const event = { id: 'evt_1', account: 'acct_stu', type: 'checkout.session.completed', data: { object: { id: 'cs_1', payment_status: 'paid', payment_intent: 'pi_1', amount_total: 9000, metadata: { kind: 'booking', bookingId: r.json.bookingId, uid: 'art1' } } } };
   assert.equal((await hook(event, 'whsec_wrong')).status, 400);
   assert.equal((await hook(event)).status, 200);
   assert.equal((await hook(event)).status, 200); // duplicate delivery is ignored
@@ -138,9 +140,10 @@ test('API: studio booking end to end with signed webhook', async () => {
   // studio cancels → full refund with reversed transfer
   const c = await call('/api/cancelBooking', { token: await cloud.idToken({ sub: 'stu1' }), body: { bookingId: r.json.bookingId } });
   assert.deepEqual(c.json, { refunded: 'full' });
-  const refund = cloud.log.stripe.find(x => x.path === '/v1/refunds').params;
-  assert.equal(refund.reverse_transfer, 'true');
-  assert.equal(refund.payment_intent, 'pi_1');
+  const refundCall = cloud.log.stripe.find(x => x.path === '/v1/refunds');
+  assert.equal(refundCall.account, 'acct_stu');
+  assert.equal(refundCall.params.refund_application_fee, 'true');
+  assert.equal(refundCall.params.payment_intent, 'pi_1');
 });
 
 test('API: tickets, timestamps copied from shows, door check-in', async () => {
@@ -155,7 +158,7 @@ test('API: tickets, timestamps copied from shows, door check-in', async () => {
   assert.equal(t.startsAt.toMillis(), NOW + 86400e3);
   assert.equal(t.fanName, 'Jay');
   await call('/api/checkout', { token: fan, body: { kind: 'ticket', showId: 's1', qty: 2 } });
-  const ev = { id: 'evt_t', type: 'checkout.session.completed', data: { object: { id: 'cs_t', payment_status: 'paid', payment_intent: 'pi_t', amount_total: 3000, metadata: { kind: 'ticket', showId: 's1', qty: '2', uid: 'fan1', name: 'Jay' } } } };
+  const ev = { id: 'evt_t', account: 'acct_art', type: 'checkout.session.completed', data: { object: { id: 'cs_t', payment_status: 'paid', payment_intent: 'pi_t', amount_total: 3000, metadata: { kind: 'ticket', showId: 's1', qty: '2', uid: 'fan1', name: 'Jay' } } } };
   assert.equal((await hook(ev)).status, 200);
   const s1 = await get('shows/s1');
   assert.equal(s1.sold, 2); assert.equal(s1.gross, 3000);
@@ -169,6 +172,12 @@ test('API: tickets, timestamps copied from shows, door check-in', async () => {
   await db.doc('artists/newbie').set({ name: 'New' });
   const ob = await call('/api/connectOnboard', { token: await cloud.idToken({ sub: 'newbie', email: 'n@x.dev' }), body: {} });
   assert.equal(ob.json.url, 'https://connect.stripe.test/onboard');
+  const created = cloud.log.stripe.find(x => x.path === '/v1/accounts' && x.method === 'POST');
+  assert.equal(created.version, '2026-11-18.endive');
+  assert.equal(created.params['controller[losses][payments]'], 'stripe');
+  assert.equal(created.params['controller[fees][payer]'], 'account');
+  assert.equal(created.params['controller[stripe_dashboard][type]'], 'express');
+  assert.equal(created.params.type, undefined);
   const st = await call('/api/payoutStatus', { token: await cloud.idToken({ sub: 'newbie' }), body: {} });
   assert.deepEqual(st.json, { hasAccount: true, ready: true });
   assert.equal((await get('artists/newbie')).payoutsReady, true);

@@ -1,4 +1,6 @@
 // Everything that touches money or that clients aren't allowed to write directly.
+// Payments are direct charges on the seller's own Stripe account (Express account where Stripe
+// covers losses, "Managed Risk"), with the platform fee taken as an application fee.
 // index.js wires these to Firebase; tests call them with an in-memory database and a fake Stripe.
 import * as L from '../logic.js';
 
@@ -24,7 +26,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     let p = await get(`payouts/${user.uid}`);
     if (!p?.stripeAccountId) {
       const acct = await stripe.accounts.create({
-        type: 'express',
+        // Express dashboard; Stripe collects its fees from the seller and covers unrecoverable losses.
+        controller: { fees: { payer: 'account' }, losses: { payments: 'stripe' }, stripe_dashboard: { type: 'express' }, requirement_collection: 'stripe' },
         email: user.email || undefined,
         metadata: { uid: user.uid },
         capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
@@ -49,7 +52,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   async function syncAccount(acct) {
     const uid = acct.metadata?.uid;
     if (!uid) return;
-    const ready = !!(acct.details_submitted && (acct.capabilities?.transfers === 'active' || acct.charges_enabled));
+    const ready = !!(acct.details_submitted && (acct.charges_enabled || acct.capabilities?.card_payments === 'active'));
     await db.doc(`payouts/${uid}`).set({ stripeAccountId: acct.id, ready, uid, updatedAt: ts() }, { merge: true });
     for (const col of ['artists', 'studios']) {
       const s = await db.doc(`${col}/${uid}`).get();
@@ -115,7 +118,6 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         }],
         payment_intent_data: {
           application_fee_amount: L.feeFor(q.deposit, L.FEES.bookingPct),
-          transfer_data: { destination: acct },
           metadata: { kind: 'booking', bookingId: bookingRef.id },
         },
         customer_email: user.email || undefined,
@@ -123,8 +125,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         expires_at: Math.floor(now() / 1000) + (L.HOLD_MINUTES + 1) * 60,
         success_url: `${appUrl}/#/paid?kind=booking&id=${bookingRef.id}`,
         cancel_url: `${appUrl}/#/studio/${studio.id}?released=${bookingRef.id}`,
-      });
-      await bookingRef.update({ sessionId: session.id });
+      }, { stripeAccount: acct });
+      await bookingRef.update({ sessionId: session.id, stripeAccount: acct });
       return { url: session.url, bookingId: bookingRef.id };
     } catch (e) {
       await releaseSlot(bookingRef.id, room.id, date, 'expired');
@@ -155,19 +157,18 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${show.artistName}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
       payment_intent_data: {
         application_fee_amount: L.feeFor(q.total, L.FEES.ticketPct),
-        transfer_data: { destination: acct },
         metadata: { kind: 'ticket', showId },
       },
       customer_email: user.email || undefined,
       metadata: { kind: 'ticket', showId, qty: String(qty), uid: user.uid, name: (user.name || '').slice(0, 80) },
       success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
-    });
+    }, { stripeAccount: acct });
     return { url: session.url };
   }
 
   // Creates ticket docs inside a transaction so a show can't oversell. Returns codes, or null if sold out.
-  async function issueTickets({ showId, qty, unit, user, paymentIntent, sessionId }) {
+  async function issueTickets({ showId, qty, unit, user, paymentIntent, sessionId, stripeAccount }) {
     const showRef = db.doc(`shows/${showId}`);
     const codes = [];
     const ok = await db.runTransaction(async tx => {
@@ -187,7 +188,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         tx.create(db.doc(`tickets/${code}`), {
           code, showId, artistId: show.artistId, fanId: user.uid, fanName: user.name || '',
           showTitle: show.title, artistName: show.artistName, venue: show.venue, startsAt: show.startsAt,
-          price: unit, status: 'valid', paymentIntent: paymentIntent || null, sessionId: sessionId || null, createdAt: ts(),
+          price: unit, status: 'valid', paymentIntent: paymentIntent || null, sessionId: sessionId || null, stripeAccount: stripeAccount || null, createdAt: ts(),
         });
       }
       tx.update(showRef, { sold: inc(qty), gross: inc(unit * qty) });
@@ -212,13 +213,13 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         mode: 'payment',
         line_items: q.lines.map(l => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.unit, product_data: { name: l.size ? `${l.name} (${l.size})` : l.name } } })),
         shipping_address_collection: { allowed_countries: ['US', 'CA'] },
-        payment_intent_data: { application_fee_amount: L.feeFor(q.total, L.FEES.merchPct), transfer_data: { destination: acct }, metadata: { kind: 'merch', orderId: orderRef.id } },
+        payment_intent_data: { application_fee_amount: L.feeFor(q.total, L.FEES.merchPct), metadata: { kind: 'merch', orderId: orderRef.id } },
         customer_email: user.email || undefined,
         metadata: { kind: 'merch', orderId: orderRef.id, uid: user.uid },
         success_url: `${appUrl}/#/paid?kind=merch&id=${orderRef.id}`,
         cancel_url: `${appUrl}/#/artist/${q.artistId}`,
-      });
-      await orderRef.update({ sessionId: session.id });
+      }, { stripeAccount: acct });
+      await orderRef.update({ sessionId: session.id, stripeAccount: acct });
       return { url: session.url, orderId: orderRef.id };
     } catch (e) {
       await orderRef.update({ status: 'failed' });
@@ -242,17 +243,18 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       });
       if (!first) return;
       const kind = o.metadata?.kind;
-      if (kind === 'booking') return bookingPaid(o);
-      if (kind === 'ticket') return ticketsPaid(o);
-      if (kind === 'merch') return merchPaid(o);
+      if (kind === 'booking') return bookingPaid(o, event.account);
+      if (kind === 'ticket') return ticketsPaid(o, event.account);
+      if (kind === 'merch') return merchPaid(o, event.account);
     }
   }
 
-  async function refund(paymentIntent, amount) {
-    return stripe.refunds.create({ payment_intent: paymentIntent, ...(amount ? { amount } : {}), reverse_transfer: true, refund_application_fee: true });
+  // Refunds come out of the seller's account; the platform fee is returned too.
+  async function refund(paymentIntent, stripeAccount, amount) {
+    return stripe.refunds.create({ payment_intent: paymentIntent, ...(amount ? { amount } : {}), refund_application_fee: true }, stripeAccount ? { stripeAccount } : undefined);
   }
 
-  async function bookingPaid(o) {
+  async function bookingPaid(o, account) {
     const id = o.metadata.bookingId;
     const bRef = db.doc(`bookings/${id}`);
     const result = await db.runTransaction(async tx => {
@@ -272,25 +274,25 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         slots = slots.map(s => s.bookingId === id ? { bookingId: id, start: s.start, hours: s.hours, status: 'confirmed' } : s);
       }
       tx.set(busyRef, { roomId: b.roomId, studioId: b.studioId, date: b.date, slots });
-      tx.update(bRef, { status: 'confirmed', paidAt: ts(), paymentIntent: o.payment_intent, holdUntil: null });
+      tx.update(bRef, { status: 'confirmed', paidAt: ts(), paymentIntent: o.payment_intent, holdUntil: null, ...(account ? { stripeAccount: account } : {}) });
       return 'ok';
     });
     if (result === 'conflict') {
-      await refund(o.payment_intent);
+      await refund(o.payment_intent, account);
       await bRef.update({ refunded: 'full' });
     }
     return result;
   }
 
-  async function ticketsPaid(o) {
+  async function ticketsPaid(o, account) {
     const qty = Number(o.metadata.qty);
     const unit = Math.round(o.amount_total / qty);
-    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id });
-    if (!codes) { await refund(o.payment_intent); return 'refunded'; }
+    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account });
+    if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     return codes;
   }
 
-  async function merchPaid(o) {
+  async function merchPaid(o, account) {
     const ref = db.doc(`orders/${o.metadata.orderId}`);
     const ship = o.collected_information?.shipping_details || o.shipping_details || null;
     await db.runTransaction(async tx => {
@@ -305,7 +307,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         else if (m.exists) tx.update(merchRefs[i], { sold: inc(order.lines[i].qty) });
       });
       tx.update(ref, {
-        status: 'paid', paidAt: ts(), paymentIntent: o.payment_intent, email: o.customer_details?.email || '',
+        status: 'paid', paidAt: ts(), paymentIntent: o.payment_intent, email: o.customer_details?.email || '', ...(account ? { stripeAccount: account } : {}),
         shipping: ship ? { name: ship.name || '', address: ship.address || {} } : null,
       });
     });
@@ -332,7 +334,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     if (b.status === 'held') { await releaseSlot(b.id, b.roomId, b.date, 'expired'); return { refunded: 'none' }; }
     if (b.status !== 'confirmed') fail('failed-precondition', 'This booking can’t be cancelled.');
     const r = L.bookingRefund(b, by, now());
-    if (r === 'full' && b.paymentIntent) await refund(b.paymentIntent);
+    if (r === 'full' && b.paymentIntent) await refund(b.paymentIntent, b.stripeAccount || (await get(`payouts/${b.studioId}`))?.stripeAccountId);
     await releaseSlot(b.id, b.roomId, b.date, null);
     await db.doc(`bookings/${b.id}`).update({ status: 'cancelled', cancelledBy: by, refunded: r, cancelledAt: ts() });
     return { refunded: r };
@@ -363,10 +365,11 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     await db.doc(`shows/${showId}`).update({ status: 'cancelled', cancelledAt: ts() });
     const tickets = await db.collection('tickets').where('showId', '==', showId).get();
     const refunded = new Set();
+    const fallbackAcct = (await get(`payouts/${show.artistId}`))?.stripeAccountId;
     for (const d of tickets.docs) {
       const t = d.data();
       if (t.status === 'refunded') continue;
-      if (t.paymentIntent && !refunded.has(t.paymentIntent)) { await refund(t.paymentIntent); refunded.add(t.paymentIntent); }
+      if (t.paymentIntent && !refunded.has(t.paymentIntent)) { await refund(t.paymentIntent, t.stripeAccount || fallbackAcct); refunded.add(t.paymentIntent); }
       await d.ref.update({ status: 'refunded' });
     }
     return { refundedPayments: refunded.size, tickets: tickets.size };

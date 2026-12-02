@@ -95,11 +95,11 @@ export async function makeFakeCloud({ projectId = 'demo-proj', now = () => Date.
       const p = url.slice('https://api.stripe.com'.length);
       const params = Object.fromEntries(new URLSearchParams(body));
       const id = n => `${n}_${log.stripe.length + 1}`;
-      log.stripe.push({ method, path: p, params });
+      log.stripe.push({ method, path: p, params, account: opts.headers?.['Stripe-Account'], version: opts.headers?.['Stripe-Version'] });
       if (opts.headers?.Authorization !== 'Bearer sk_test_fake') return res(401, { error: { message: 'Invalid API Key' } });
       if (p === '/v1/accounts' && method === 'POST') return res(200, { id: id('acct') });
       if (p.startsWith('/v1/accounts/') && p.endsWith('/login_links')) return res(200, { url: 'https://connect.stripe.test/login' });
-      if (p.startsWith('/v1/accounts/') && method === 'GET') return res(200, { id: p.split('/')[3], details_submitted: true, capabilities: { transfers: 'active' }, metadata: {} });
+      if (p.startsWith('/v1/accounts/') && method === 'GET') return res(200, { id: p.split('/')[3], details_submitted: true, charges_enabled: true, metadata: {} });
       if (p === '/v1/account_links') return res(200, { url: 'https://connect.stripe.test/onboard' });
       if (p === '/v1/checkout/sessions') return res(200, { id: id('cs'), url: 'https://checkout.stripe.test/' + log.stripe.length, metadata: {} });
       if (p === '/v1/refunds') return res(200, { id: id('re') });
