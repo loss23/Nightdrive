@@ -1,22 +1,22 @@
-// Artist desk: stats, shows, door check-in, merch + orders, studio sessions, profile.
+// Artist desk: shows (with guest lists and door check-in per show), stats, merch + orders, studio sessions, profile.
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
 
-const TABS = [['stats', 'Stats'], ['shows', 'Shows'], ['guests', 'Guest list'], ['checkin', 'Door check-in'], ['merch', 'Merch'], ['sessions', 'Studio sessions'], ['profile', 'Profile']];
+const TABS = [['shows', 'Shows'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
 
 export async function dash(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
-  const tab = params.tab || 'stats';
-  const view = { stats, shows, guests, checkin, merch, sessions, profile }[tab] || stats;
+  const tab = params.tab || 'shows';
+  const view = { stats, shows, guests, checkin, merch, sessions, profile }[tab] || shows;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
   const a = ctx.artist;
   ctx.main.innerHTML = String(html`<section class="page">
-    <div class="deskhead"><h1 class="poster tight">${a.name}</h1><a class="linkish" href="#/artist/${ctx.user.uid}">View public page</a></div>
-    ${!a.payoutsReady ? html`<p class="note">Set up payouts so fans can buy tickets and merch and you get paid. <a href="#/payouts">Set up payouts</a></p>` : ''}
-    ${tabs(TABS, tab, '#/dash')}
+    <div class="deskhead"><h1 class="poster tight">${a.name}</h1><a class="linkish" href="#/artist/${ctx.user.uid}">Public page</a></div>
+    ${!a.payoutsReady ? html`<p class="note">To sell tickets and merch, <a href="#/payouts">set up payouts</a>.</p>` : ''}
+    ${['guests', 'checkin'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=shows">Back to shows</a>` : tabs(TABS, tab, '#/dash')}
     <div id="tab">${body.html}</div>
   </section>`);
   body.wire?.(ctx.main);
@@ -68,7 +68,7 @@ async function shows(ctx, params) {
   if (params.edit && editing && /^https:\/\/\S+$/.test(params.photo || '')) editing = { ...editing, photoURL: params.photo.slice(0, 600), flyerFromLink: true };
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
     <td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
-    <td class="acts"><a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=guests&show=${s.id}">Guest list</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
+    <td class="acts"><a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=checkin&show=${s.id}">Check-in</a> <a href="#/dash?tab=guests&show=${s.id}">Guest list</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
   return {
     html: html`
       ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">Add a show</a></div>`}
@@ -181,7 +181,7 @@ async function guests(ctx, params) {
           ${field('Tickets per person', html`<select name="perGuest">${[1, 2, 3, 4].map(n => html`<option value="${n}">${n === 1 ? '1 ticket' : n === 2 ? '2 tickets (+1)' : `${n} tickets (+${n - 1})`}</option>`)}</select>`)}
           ${field('Only this email (optional)', html`<input name="email" type="email" maxlength="200" placeholder="name@example.com">`, 'Leave blank to let anyone with the link claim.')}
         </div>
-        ${left != null ? html`<p class="hint">${left} of ${cur.capacity} spots left at this show. Guest list tickets count toward capacity.</p>` : ''}
+        ${left != null ? html`<p class="hint">${left} of ${cur.capacity} spots left, guest list included.</p>` : ''}
         <div class="row end"><button class="btn">Create link</button></div>
       </form>
       <h2 class="h2">Links for this show</h2>
@@ -243,7 +243,7 @@ async function checkin(ctx, params) {
       <div class="scanbox">
         <button class="btn" type="button" id="scanBtn">Scan tickets with camera</button>
         <div id="scanner" hidden><div class="camwrap"><video id="cam" playsinline muted></video><span class="aim" aria-hidden="true"></span></div>
-          <p class="hint">Hold a ticket’s QR code inside the box. Each scan checks the person in.</p>
+          <p class="hint">Hold a ticket’s QR code in the box.</p>
           <button class="btn ghost sm" type="button" id="stopScan">Stop camera</button></div>
       </div>
       <form id="door" class="door">

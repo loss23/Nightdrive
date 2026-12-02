@@ -21,8 +21,7 @@ export async function list(ctx, params) {
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Forum</h1>
       ${canPost(ctx) ? html`<a class="btn" href="#/forum/new">New post</a>` : ''}</div>
-    <p class="lede">Find beats, features, engineers and studio time, offer your own services, and talk shop with other artists.</p>
-    ${canPost(ctx) ? '' : html`<p class="note">Reading is open to everyone signed in. To post or reply, <a href="#/welcome?add=artist">add an artist or studio profile</a>.</p>`}
+    <p class="lede">Ask for beats, features and mixes, or offer your own.</p>
     <div class="filters">
       <div class="seg" role="radiogroup" aria-label="Kind of post">
         ${[['', 'All'], ...TYPES].map(([k, l]) => html`<button role="radio" aria-checked="${st.type === k}" data-type="${k}">${l}</button>`)}
@@ -30,14 +29,13 @@ export async function list(ctx, params) {
       <select id="cat" aria-label="Category"><option value="">All categories</option>${CATEGORIES.map(([k, l]) => html`<option value="${k}" ${st.cat === k ? 'selected' : ''}>${l}</option>`)}</select>
       ${ctx.groups.length ? html`<select id="grp" aria-label="Group"><option value="">Everyone</option>${ctx.groups.map(g => html`<option value="${g.id}" ${st.group === g.id ? 'selected' : ''}>${g.name} only</option>`)}</select>` : ''}
       <input class="search" id="q" type="search" placeholder="Search posts" aria-label="Search posts">
-      <label class="check"><input type="checkbox" id="open" ${st.open ? 'checked' : ''}> Open only</label>
     </div>
     <ul class="posts" id="posts"></ul>
   </section>`);
   const draw = () => {
     const q = st.q.toLowerCase();
     const hits = posts.filter(p => (!st.type || p.type === st.type) && (!st.cat || p.category === st.cat) && (!st.group || p.groupId === st.group)
-      && (!st.open || p.status !== 'closed') && (!q || [p.title, p.body, p.authorName, p.budget].join(' ').toLowerCase().includes(q)))
+       && (!q || [p.title, p.body, p.authorName, p.budget].join(' ').toLowerCase().includes(q)))
       .sort((a, b) => (b.pinned === true) - (a.pinned === true));
     $('#posts').innerHTML = hits.length ? String(html`${hits.map(p => html`<li><a class="postcard ${p.status === 'closed' ? 'closed' : ''} ${p.pinned ? 'pinned' : ''} t-${p.type}" href="#/post/${p.id}">
         <span class="pc-top"><span class="ptype t-${p.type}">${typeLabel(p.type)}</span><span class="pcat">${catLabel(p.category)}</span>
@@ -46,13 +44,12 @@ export async function list(ctx, params) {
         <span class="pc-body">${String(p.body || '').slice(0, 180)}${String(p.body || '').length > 180 ? '…' : ''}</span>
         <span class="pc-meta"><span>${p.authorName || 'Someone'}</span><span>${timeAgo(p.createdAt)}</span>${p.budget ? html`<span class="budget">${p.budget}</span>` : ''}<span>${p.replyCount || 0} repl${(p.replyCount || 0) === 1 ? 'y' : 'ies'}</span></span>
       </a></li>`)}`)
-      : String(empty(posts.length ? 'No posts match. Try another category or clear the search.' : 'No posts yet. Be the first to ask for a beat, a feature or a mix.', canPost(ctx) ? html`<a class="btn" href="#/forum/new">New post</a>` : ''));
+      : String(empty(posts.length ? 'No posts match.' : 'No posts yet.', canPost(ctx) ? html`<a class="btn" href="#/forum/new">New post</a>` : ''));
   };
   $$('[data-type]').forEach(b => b.onclick = () => { st.type = b.dataset.type; $$('[data-type]').forEach(x => x.setAttribute('aria-checked', String(x === b))); draw(); });
   $('#cat').onchange = e => { st.cat = e.target.value; draw(); };
   $('#grp')?.addEventListener('change', e => { st.group = e.target.value; draw(); });
   $('#q').oninput = e => { st.q = e.target.value.trim(); draw(); };
-  $('#open').onchange = e => { st.open = e.target.checked; draw(); };
   draw();
 }
 
@@ -67,16 +64,16 @@ export async function compose(ctx, params) {
     <h1 class="poster tight">${p.id ? 'Edit post' : 'New post'}</h1>
     <form class="card form" id="postForm">
       <fieldset class="field"><legend class="lbl">What kind of post?</legend>
-        <div class="typepick">${TYPES.map(([k, l]) => html`<label class="tp t-${k}"><input type="radio" name="type" value="${k}" ${p.type === k ? 'checked' : ''}><b>${l}</b><span>${k === 'request' ? 'You need something: a beat, a verse, a mix…' : k === 'offer' ? 'You’re offering a service or have something to sell.' : 'A question or conversation.'}</span></label>`)}</div>
+        <div class="typepick">${TYPES.map(([k, l]) => html`<label class="tp t-${k}"><input type="radio" name="type" value="${k}" ${p.type === k ? 'checked' : ''}><b>${l}</b></label>`)}</div>
       </fieldset>
       ${field('Category', html`<select name="category">${CATEGORIES.map(([k, l]) => html`<option value="${k}" ${p.category === k ? 'selected' : ''}>${l}</option>`)}</select>`)}
       ${field('Title', html`<input name="title" required maxlength="120" value="${p.title || ''}" placeholder="Looking for a hook singer for a summer single">`)}
-      ${field('Details', html`<textarea name="body" required rows="7" maxlength="5000" placeholder="Genre, tempo, deadline, what you’ll send, what you need back…">${p.body || ''}</textarea>`)}
+      ${field('Details', html`<textarea name="body" required rows="7" maxlength="5000" placeholder="Genre, tempo, deadline">${p.body || ''}</textarea>`)}
       <div class="grid2">
         ${field('Budget or price (optional)', html`<input name="budget" maxlength="60" value="${p.budget || ''}" placeholder="$100, trade, or open to offers">`)}
         ${field('Link (optional)', html`<input name="link" type="url" maxlength="300" value="${p.link || ''}" placeholder="Reference track, portfolio, beat pack">`)}
       </div>
-      ${myGroups.length ? field('Who should see it?', html`<select name="groupId"><option value="">Everyone on Nightdrive</option>${myGroups.map(g => html`<option value="${g}" ${p.groupId === g ? 'selected' : ''}>Tag it for ${ctx.groupMap[g].name}</option>`)}</select>`, 'Tagged posts still show to everyone, and members can filter for them.') : ''}
+      ${myGroups.length ? field('Who should see it?', html`<select name="groupId"><option value="">Everyone on Nightdrive</option>${myGroups.map(g => html`<option value="${g}" ${p.groupId === g ? 'selected' : ''}>Tag it for ${ctx.groupMap[g].name}</option>`)}</select>`) : ''}
       <div class="row end"><a class="btn ghost" href="${p.id ? `#/post/${p.id}` : '#/forum'}">Cancel</a><button class="btn">${p.id ? 'Save post' : 'Post it'}</button></div>
     </form>
   </section>`);
@@ -119,9 +116,9 @@ export async function post(ctx, params, id) {
         ${r.authorId === ctx.user.uid || admin ? html`<button class="linkish" data-delr="${r.id}">Delete</button>` : ''}</p>
       <p class="prose">${r.body}</p></li>`)}</ul>
     ${canPost(ctx) ? html`<form class="card form" id="replyForm">
-        ${field(p.type === 'request' && !mine ? 'Reply to offer your help' : 'Write a reply', html`<textarea name="body" required rows="4" maxlength="3000" placeholder="${p.type === 'request' && !mine ? 'Share what you can do, your price, and a link to your work.' : ''}"></textarea>`)}
+        ${field('Reply', html`<textarea name="body" required rows="4" maxlength="3000"></textarea>`)}
         <div class="row end"><button class="btn">Reply</button></div></form>`
-      : html`<p class="note">To reply, <a href="#/welcome?add=artist">add an artist or studio profile</a>.</p>`}
+      : html`<p class="note"><a href="#/welcome?add=artist">Add an artist profile</a> to reply.</p>`}
   </section>`);
   const reload = () => ctx.go(`#/post/${id}?keep=1`);
   $('#replyForm')?.addEventListener('submit', e => {

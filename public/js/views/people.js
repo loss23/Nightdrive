@@ -122,7 +122,7 @@ export async function cart(ctx) {
         <td class="num">${money(merch[l.merchId].price * l.qty)}</td><td><button class="linkish" data-rm="${i}">Remove</button></td></tr>`)}
       </tbody><tfoot><tr><th colspan="2">Total before shipping</th><th class="num">${money(total)}</th><th></th></tr></tfoot></table>
       <div class="row end"><button class="btn" id="pay">Check out</button></div>
-      <p class="hint">You’ll enter your shipping address on Stripe’s secure checkout page. ${a?.name || 'The artist'} ships your order.</p>`
+      <p class="hint">You’ll add your shipping address at checkout.</p>`
     : empty('Your cart is empty.', html`<a class="btn" href="#/artists">Browse artists</a>`)}
   </section>`);
   $$('[data-rm]').forEach(b => b.onclick = () => { c.items.splice(+b.dataset.rm, 1); setCart(c); cart(ctx); });

@@ -3,7 +3,7 @@ import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, dollarsToCen
 import { hourLabel, FEES } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
 
-const TABS = [['bookings', 'Bookings'], ['rooms', 'Rooms'], ['stats', 'Stats'], ['profile', 'Studio profile']];
+const TABS = [['bookings', 'Bookings'], ['rooms', 'Rooms'], ['stats', 'Stats'], ['profile', 'Profile']];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export async function dash(ctx, params) {
@@ -14,8 +14,8 @@ export async function dash(ctx, params) {
   if (ctx.stale()) return;
   const s = ctx.studio;
   ctx.main.innerHTML = String(html`<section class="page">
-    <div class="deskhead"><h1 class="poster tight">${s.name}</h1><a class="linkish" href="#/studio/${ctx.user.uid}">View booking page</a></div>
-    ${!s.payoutsReady ? html`<p class="note">Artists can’t book you until payouts are set up, because deposits go straight to your bank. <a href="#/payouts">Set up payouts</a></p>` : ''}
+    <div class="deskhead"><h1 class="poster tight">${s.name}</h1><a class="linkish" href="#/studio/${ctx.user.uid}">Public page</a></div>
+    ${!s.payoutsReady ? html`<p class="note">To take bookings, <a href="#/payouts">set up payouts</a>.</p>` : ''}
     ${tabs(TABS, tab, '#/studio-dash')}
     <div id="tab">${body.html}</div>
   </section>`);

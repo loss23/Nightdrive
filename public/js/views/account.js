@@ -11,7 +11,7 @@ export async function signin(ctx) {
   const done = () => ctx.go(after() || '#/me');
   ctx.main.innerHTML = String(html`<section class="page narrow">
     <h1 class="poster">Sign in</h1>
-    ${ctx.api.demo ? html`<p class="lede">Pick someone to try the demo as. Everything is sample data, and payments are pretend.</p>
+    ${ctx.api.demo ? html`<p class="lede">Pick someone to try it as. Payments are pretend.</p>
       <ul class="personas">${ctx.api.demoPeople().map(p => html`<li><button class="persona" data-uid="${p.uid}" aria-pressed="${ctx.user?.uid === p.uid}"><b>${p.label}</b><span>${p.note}</span></button></li>`)}</ul>
       <h2 class="h2">Or start fresh</h2>
       <form class="card form" id="fresh">${field('Your name', html`<input name="name" required maxlength="80">`)}${field('Email', html`<input name="email" type="email" required>`)}<button class="btn">Create demo account</button></form>`
@@ -60,7 +60,7 @@ export async function welcome(ctx, params) {
   if (!have.size) have.add('fan');
   ctx.main.innerHTML = String(html`<section class="page narrow">
     <h1 class="poster">${ctx.roles.length ? 'Your roles' : 'Welcome'}</h1>
-    <p class="lede">How will you use Nightdrive? Pick all that apply. You can change this later.</p>
+    <p class="lede">How will you use Nightdrive? Pick any.</p>
     <form id="roles">
       <div class="rolepick">${ROLES.map(([k, l, d]) => html`<label class="role"><input type="checkbox" name="r" value="${k}" ${have.has(k) ? 'checked' : ''}><b>${l}</b><span>${d}</span></label>`)}</div>
       <button class="btn">Continue</button>
@@ -133,8 +133,8 @@ export async function payouts(ctx, params) {
     ${info.error ? html`<p class="alert">${info.error}</p>` : ''}
     ${info.ready ? html`<p class="lede">Payouts are on. Money from ${ctx.studio ? 'booking deposits' : ''}${ctx.studio && ctx.artist ? ' and ' : ''}${ctx.artist ? 'tickets and merch' : ''} goes to your bank through Stripe.</p>
         <button class="btn" id="go">Open Stripe dashboard</button>`
-      : html`<p class="lede">Nightdrive uses Stripe to pay you. Stripe asks for your name, a bank account and tax details, which takes about five minutes.</p>
-        ${params.done && !info.ready ? html`<p class="note">Stripe is still checking your details. This page updates once they finish. If they asked for more information, continue setup.</p>` : ''}
+      : html`<p class="lede">Stripe pays you. Setup takes about five minutes.</p>
+        ${params.done && !info.ready ? html`<p class="note">Stripe is still checking your details. If they asked for more, continue setup.</p>` : ''}
         <button class="btn" id="go">${info.hasAccount ? 'Continue setup on Stripe' : 'Set up payouts with Stripe'}</button>`}
     <p class="hint">This one payout account covers your ${who} earnings.</p>
   </section>`);
@@ -161,7 +161,7 @@ export async function demoPay(ctx, params, id) {
 
 export async function demoOnboard(ctx, params, acct) {
   ctx.main.innerHTML = String(html`<section class="page narrow fakepay">
-    <p class="note">Demo stand-in for Stripe’s payout setup, where you’d enter bank and tax details.</p>
+    <p class="note">Demo stand-in for Stripe payout setup.</p>
     <h1 class="h1">Set up payouts</h1>
     <button class="btn" id="fin">Finish setup</button>
   </section>`);

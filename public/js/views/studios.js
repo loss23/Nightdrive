@@ -15,8 +15,7 @@ export async function list(ctx) {
   const rows = studios.map(s => ({ s, d: distanceMiles(loc, s), r: rooms[s.id].filter(r => r.active !== false) })).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
   ctx.main.innerHTML = String(html`<section class="page">
     <h1 class="poster">Studios</h1>
-    <p class="lede">Book a room by the hour. You pay a deposit to lock the time and the rest at the studio.</p>
-    ${ctx.user && !ctx.artist ? html`<p class="note">Booking is for registered artists. <a href="#/welcome">Add an artist profile</a> to book.</p>` : ''}
+    <p class="lede">Book a room by the hour.</p>
     <ul class="studios">${rows.map(({ s, d, r }) => html`<li><a href="#/studio/${s.id}">
       ${avatar(s.name, s.photoURL, 'sq')}
       <span class="sinfo"><b>${s.name}</b><span class="muted">${s.address || s.city}${d != null ? `, ${fmt.miles(d)}` : ''}</span>
@@ -96,8 +95,8 @@ export async function studio(ctx, params, id) {
       ${err ? html`<p class="alert">${err}</p>`
         : !ctx.user ? html`<a class="btn" href="#/signin" id="signfirst">Sign in to book</a>`
         : own ? html`<p class="muted">This is your studio.</p>`
-        : !ctx.artist ? html`<p class="note">Only registered artists can book sessions. <a href="#/welcome">Add an artist profile</a>, then come back.</p>`
-        : !s.payoutsReady ? html`<p class="note">This studio hasn’t set up payments yet, so it can’t take bookings online.</p>`
+        : !ctx.artist ? html`<p class="note"><a href="#/welcome">Add an artist profile</a> to book.</p>`
+        : !s.payoutsReady ? html`<p class="note">This studio isn’t taking online bookings yet.</p>`
         : html`<button class="btn" id="pay">Pay ${money(q.deposit)} deposit</button>`}
       ${canBook && !err ? html`<p class="hint">Your time is held for 30 minutes while you pay. Cancel 48 hours or more before the session for a full deposit refund.</p>` : ''}
     </div>`);

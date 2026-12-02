@@ -1,4 +1,4 @@
-// "My stuff": shows from artists you follow, your tickets, who you follow, merch orders. Plus the after-payment page.
+// "My stuff": your tickets, who you follow, merch orders, and links to your desks. Plus the after-payment page.
 import { html, $, $$, fmt, money, avatar, toast, modal, raw } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
@@ -6,7 +6,7 @@ import { stubList, tabs, empty, statusChip } from './parts.js';
 
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
-  const tab = params.tab || 'shows';
+  const tab = ['tickets', 'following', 'merch'].includes(params.tab) ? params.tab : 'tickets';
   const [follows, tickets, orders, upcoming] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows()]);
   if (ctx.stale()) return;
   const fset = new Set(follows.map(f => f.artistId));
@@ -14,8 +14,6 @@ export async function me(ctx, params) {
   const liveT = tickets.filter(t => toMs(t.startsAt) > Date.now() - 6 * 3600e3 && t.status !== 'refunded');
 
   let body;
-  if (tab === 'shows') body = fromFollowed.length ? stubList(fromFollowed)
-    : empty(follows.length ? 'The artists you follow have no upcoming shows yet.' : 'Follow artists to see their shows here.', html`<a class="btn" href="#/artists">Find artists</a>`);
   if (tab === 'tickets') {
     const byShow = {};
     for (const t of tickets.sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))) (byShow[t.showId] ||= []).push(t);
@@ -26,7 +24,7 @@ export async function me(ctx, params) {
       <div class="sbody"><span class="sartist">${g[0].artistName}</span><a class="stitle" href="#/show/${g[0].showId}">${g[0].showTitle}</a>
         <span class="smeta">${fmt.time(g[0].startsAt)} at ${g[0].venue}</span>
         <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.type === 'vip' ? html`<span class="chip vip">VIP</span>` : ''}</span></li>`)}</ul>
-        <span class="hint">At the door, tap a code to show it full size. Each code lets one person in.</span></div></article>`;
+        <span class="hint">Tap a code at the door.</span></div></article>`;
     body = tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
       : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`);
@@ -40,17 +38,19 @@ export async function me(ctx, params) {
     : empty('No merch orders yet.');
 
   ctx.main.innerHTML = String(html`<section class="page">
-    <h1 class="poster">My stuff</h1>
-    ${tabs([['shows', `Shows from artists I follow (${fromFollowed.length})`], ['tickets', `Tickets (${liveT.length})`], ['following', `Following (${follows.length})`], ['merch', `Merch orders (${orders.length})`]], tab, '#/me')}
+    <div class="deskhead"><h1 class="poster tight">My stuff</h1>
+      <div class="row">${ctx.studio && ctx.artist ? html`<a class="btn ghost sm" href="#/studio-dash">Studio desk</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost sm" href="#/admin">Admin</a>` : ''}<button class="btn ghost sm" id="signout">Sign out</button></div></div>
+    ${tabs([['tickets', `Tickets (${liveT.length})`], ['following', `Following (${follows.length})`], ['merch', `Orders (${orders.length})`]], tab, '#/me')}
     ${body}
   </section>`);
+  $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
   $$('.qrbtn').forEach(b => b.onclick = () => {
     const t = tickets.find(x => x.code === b.dataset.code);
     modal(html`<div class="qrbig">
       <p class="muted">${t.artistName}: ${t.showTitle}<br>${fmt.date(t.startsAt)}, ${fmt.time(t.startsAt)}</p>
       ${raw(qrSvg(ticketPayload(t.code)))}
       <p><code class="bigcode">${t.code}</code> ${statusChip(t.status)}${t.type === 'vip' ? html` <span class="chip vip">VIP guest list</span>` : ''}</p>
-      <p class="hint">Turn your screen brightness up so the door scanner can read it.</p>
+      <p class="hint">Turn your brightness up for the scanner.</p>
       <button class="btn ghost" data-close>Done</button></div>`);
   });
 }

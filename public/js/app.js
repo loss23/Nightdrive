@@ -64,16 +64,13 @@ const routes = [
 ];
 
 function renderNav() {
-  const r = ctx.roles, links = [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/studios', 'Studios']];
-  if (ctx.user) links.push(['#/forum', 'Forum'], ['#/me', 'My stuff']);
-  if (ctx.artist) links.push(['#/dash', 'Artist desk']);
-  if (ctx.studio) links.push(['#/studio-dash', 'Studio desk']);
-  if (ctx.isAdmin) links.push(['#/admin', 'Admin']);
+  const links = [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/studios', 'Studios']];
+  if (ctx.user) links.push(['#/forum', 'Forum']);
+  if (ctx.artist) links.push(['#/dash', 'Desk']);
+  else if (ctx.studio) links.push(['#/studio-dash', 'Desk']);
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
   $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}</a>`)}
-    <a class="rmp-link" href="${RMP.site}" target="_blank" rel="noopener" title="Remunerative Media Productions">RMP</a>
-    ${ctx.user ? html`<button class="linkish" id="signout">Sign out</button>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;
-  $('#signout')?.addEventListener('click', async () => { await api.signOut(); ctx.go('#/'); });
+    ${ctx.user ? html`<a class="btn sm ghost" href="#/me" ${cur === '#/me' ? html`aria-current="page"` : ''}>My stuff</a>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;
   renderTabbar(cur);
   if (api.demo) {
     const bar = $('#demo-bar');

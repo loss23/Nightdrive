@@ -11,7 +11,6 @@ export function groupsModal(ctx, a, done) {
     <form id="gm" class="form">
       <fieldset class="field"><legend class="lbl">Groups</legend>
         <div class="checks">${ctx.groups.map(g => html`<label class="check"><input type="checkbox" name="g" value="${g.id}" ${inGroup(a, g.id) ? 'checked' : ''}> ${g.name}${g.fullName ? html` <span class="muted">${g.fullName}</span>` : ''}</label>`)}</div>
-        <span class="hint">Their shows get tagged too, so they appear on the group page and, for RMP, on the RMP site.</span>
       </fieldset>
       <label class="check"><input type="checkbox" name="verified" ${a.verified ? 'checked' : ''}> Verified artist (shows a check mark by their name)</label>
       <div class="row end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save</button></div>
@@ -44,8 +43,7 @@ export async function page(ctx, params) {
 function claim(ctx) {
   ctx.main.innerHTML = String(html`<section class="page narrow">
     <h1 class="poster tight">Admin</h1>
-    <div class="card"><p>Admins create groups like RMP, choose which artists are in them, verify artists and keep the forum tidy.</p>
-      <p class="muted">If your email is on the site owner’s admin list, you can turn on admin for this account. Otherwise, ask an admin to add you.</p>
+    <div class="card"><p class="muted">Only for emails on the admin list.</p>
       <div class="row"><button class="btn" id="claim">Turn on admin</button></div></div>
   </section>`);
   $('#claim').onclick = e => busy(e.target, async () => {
@@ -110,7 +108,6 @@ async function artistsTab(ctx, pane, params) {
       <input class="search" id="aq" type="search" placeholder="Find an artist" aria-label="Find an artist">
       <select id="ag" aria-label="Group"><option value="">All artists</option>${ctx.groups.map(g => html`<option value="${g.id}" ${pick === g.id ? 'selected' : ''}>In ${g.name}</option>`)}</select>
     </div>
-    ${pick && ctx.groupMap[pick] ? html`<p class="note">Tick or untick ${ctx.groupMap[pick].name} to add or remove artists straight from this list.</p>` : ''}
     <div class="tblwrap"><table class="tbl"><thead><tr><th>Artist</th><th>Groups</th><th>Verified</th><th></th></tr></thead><tbody id="arows"></tbody></table></div>`);
   const draw = () => {
     const hits = artists.filter(a => (!q || [a.name, a.genre, a.city].join(' ').toLowerCase().includes(q)));
@@ -143,7 +140,6 @@ async function adminsTab(ctx, pane) {
       <span>${avatar(a.name || a.email)}<b>${a.name || a.email || a.id}</b>${a.email ? html` <span class="muted">${a.email}</span>` : ''}${a.id === ctx.user.uid ? html` <span class="chip">You</span>` : ''}</span>
       ${a.id !== ctx.user.uid ? html`<button class="btn ghost sm" data-rm="${a.id}">Remove admin</button>` : ''}</li>`)}</ul>
     <form class="card form" id="addAdm"><h2 class="h2">Add an admin</h2>
-      <p class="muted">Pick someone with an artist profile. Admins can change groups, verify artists, add pictures to any show and moderate the forum.</p>
       ${field('Artist', html`<select name="who" required><option value="">Choose an artist</option>${artists.filter(a => !ids.has(a.id)).sort((a, b) => a.name.localeCompare(b.name)).map(a => html`<option value="${a.id}">${a.name}</option>`)}</select>`)}
       <div class="row end"><button class="btn">Make admin</button></div></form>`);
   $('#addAdm').onsubmit = e => {

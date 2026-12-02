@@ -725,3 +725,7 @@ h1 .verified { font-size: .5em; }
   .rb-cta .btn { min-height: 42px; padding: 0 16px; font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) { .rmpban:hover { transform: none; } }
+
+/* simplified footer: logo, name, one button */
+.foot-brand > .btn { margin-left: auto; align-self: center; }
+@media (max-width: 720px) { .foot-brand { flex-wrap: wrap; } .foot-brand > .btn { margin-left: 0; width: 100%; justify-content: center; } }

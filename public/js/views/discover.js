@@ -2,7 +2,6 @@
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges } from './parts.js';
-import { orbitMap, wireOrbit } from './orbit.js';
 import { parallax } from '../cosmos.js';
 import { isRmp } from '../brand.js';
 
@@ -47,8 +46,7 @@ export async function home(ctx, params) {
   if (ctx.stale()) return;
   const followed = new Set(follows.map(f => f.artistId));
   const genres = [...new Set(shows.map(s => s.genre).filter(Boolean))].sort();
-  let savedView = 'list'; try { savedView = localStorage.getItem('bl_view') || 'list'; } catch {}
-  const st = { when: params.when || 'all', genre: params.genre || '', following: params.following === '1', view: params.view || savedView };
+  const st = { when: params.when || 'all', genre: params.genre || '', following: params.following === '1' };
   let loc = getLoc(ctx);
 
   ctx.main.innerHTML = String(html`<section class="page">
@@ -78,9 +76,6 @@ export async function home(ctx, params) {
       </select>
       <select id="genre" aria-label="Genre"><option value="">All genres</option>${genres.map(g => html`<option ${g === st.genre ? 'selected' : ''}>${g}</option>`)}</select>
       ${ctx.user ? html`<label class="check"><input type="checkbox" id="fol" ${st.following ? 'checked' : ''}> Only artists I follow</label>` : ''}
-      <div class="seg viewseg" role="radiogroup" aria-label="View">
-        ${[['list', 'List'], ['orbit', 'Orbit map']].map(([k, l]) => html`<button role="radio" aria-checked="${st.view === k}" data-view="${k}">${l}</button>`)}
-      </div>
     </div>
     <div id="list"></div>
   </section>`);
@@ -104,20 +99,9 @@ export async function home(ctx, params) {
     sub.textContent = list.length
       ? `${list.length} upcoming show${list.length === 1 ? '' : 's'}${loc && radius ? ` within ${radius} miles` : ''}${st.when === 'week' ? ' in the next 7 days' : st.when === 'weekend' ? ' this weekend' : ''}.`
       : '';
-    if (st.view === 'orbit' && list.length) {
-      if (!loc) {
-        $('#list').innerHTML = String(empty('The orbit map needs a starting point. Search a city or use your location above.', html`<button class="btn" id="needLoc">Set location</button>`));
-        $('#needLoc').onclick = () => { $('#locForm').hidden = false; $('#locForm input').focus(); };
-        return;
-      }
-      const o = orbitMap(list, loc, { radius, followed });
-      $('#list').innerHTML = String(o.html);
-      wireOrbit($('#list'), o.placed);
-      return;
-    }
     $('#list').innerHTML = list.length
       ? String(stubList(list, { dist: s => loc ? distanceMiles(loc, s) : null, mine: s => s.artistId === ctx.user?.uid }))
-      : String(empty(st.following ? 'None of the artists you follow have shows that match. Try a wider distance or any date.' : 'No shows match. Try a wider distance or a different date.',
+      : String(empty(st.following ? 'No shows from artists you follow match.' : 'No shows match.',
         html`<button class="btn ghost" id="widen">Show everything</button>`));
     $('#widen')?.addEventListener('click', () => { st.when = 'all'; st.genre = ''; st.following = false; if (loc) { loc.radius = 0; setLoc(loc); } home(ctx, {}); });
   };
@@ -138,12 +122,6 @@ export async function home(ctx, params) {
   $('#radius').onchange = e => { loc.radius = Number(e.target.value); setLoc(loc); draw(); };
   $('#genre').onchange = e => { st.genre = e.target.value; draw(); };
   $('#fol')?.addEventListener('change', e => { st.following = e.target.checked; draw(); });
-  $$('[data-view]').forEach(b => b.onclick = () => {
-    st.view = b.dataset.view;
-    try { localStorage.setItem('bl_view', st.view); } catch {}
-    $$('[data-view]').forEach(x => x.setAttribute('aria-checked', String(x === b)));
-    draw();
-  });
   parallax($('.hero'));
   draw();
 }
@@ -186,7 +164,7 @@ export async function show(ctx, params, id) {
           <button class="btn ghost" id="ics">Add to calendar</button>
           <span id="follow"></span>
           ${canPics ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
-          ${own ? html`<a class="btn ghost" href="#/dash?tab=guests&show=${id}">Guest list</a><a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit show</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check people in</a>` : ''}
+          ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
         </div>
         ${(() => { const sp = spotifyInfo(artist?.spotify); return sp ? html`<h2 class="h2">Hear ${s.artistName} before the show</h2>${spotifyPlayer(sp, `${s.artistName} on Spotify`) || html`<a class="btn ghost" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a>`}` : ''; })()}
         ${others.length ? html`<h2 class="h2">More from ${s.artistName}</h2><ul class="plain">${others.map(o => html`<li><a href="#/show/${o.id}">${fmt.date(o.startsAt)}: ${o.title}</a> <span class="muted">at ${o.venue}</span></li>`)}</ul>` : ''}
@@ -198,7 +176,6 @@ export async function show(ctx, params, id) {
               <select name="qty">${Array.from({ length: maxQty }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>
             <p class="total" id="total">${s.price ? money(s.price) : 'Free'}</p>
             <button class="btn wide">${s.price ? 'Buy tickets' : 'Get free tickets'}</button>
-            ${s.price ? html`<p class="hint">You’ll pay on Stripe’s secure checkout page.</p>` : ''}
           </form>`
         : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : 'Sold out.'}</p>`}
       </aside>
