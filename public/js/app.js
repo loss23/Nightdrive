@@ -1,6 +1,6 @@
 // Router, navigation and signed-in state.
 import { api, LIVE } from './api.js';
-import { $, html, toast } from './ui.js';
+import { $, html, raw, toast } from './ui.js';
 import { RMP } from './brand.js';
 import * as discover from './views/discover.js';
 import * as people from './views/people.js';
@@ -74,15 +74,49 @@ function renderNav() {
     <a class="rmp-link" href="${RMP.site}" target="_blank" rel="noopener" title="Remunerative Media Productions">RMP</a>
     ${ctx.user ? html`<button class="linkish" id="signout">Sign out</button>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;
   $('#signout')?.addEventListener('click', async () => { await api.signOut(); ctx.go('#/'); });
+  renderTabbar(cur);
   if (api.demo) {
     const bar = $('#demo-bar');
     bar.hidden = false;
-    bar.innerHTML = html`<span>Demo mode: sample data, pretend payments. ${ctx.user ? html`Signed in as <b>${ctx.user.name}</b>.` : ''}</span>
+    bar.innerHTML = html`<span><span class="db-long">Demo mode: sample data, pretend payments. </span><span class="db-short">Demo</span>${ctx.user ? html`<span class="db-long"> Signed in as</span><span class="db-short"> as</span> <b>${ctx.user.name}</b><span class="db-long">.</span>` : ''}</span>
       <button class="linkish" id="switch">Switch person</button> <button class="linkish" id="reset">Reset demo</button>`;
     $('#switch').onclick = () => ctx.go('#/signin');
     $('#reset').onclick = () => api.resetDemo();
   }
 }
+
+// The bottom bar on phones: the four or five places people go most.
+const ICONS = {
+  shows: '<path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 5v12" stroke-dasharray="2 2"/>',
+  artists: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>',
+  studios: '<rect x="6" y="3" width="5" height="12" rx="2.5"/><path d="M3.5 11a5 5 0 0 0 10 0M8.5 16v4M5.5 20h6"/><path d="M15 8h5M15 12h5M15 16h5"/>',
+  forum: '<path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
+  me: '<path d="M12 21s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.6-7 10-7 10z"/>',
+  signin: '<path d="M10 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-8"/><path d="M4 12h11M11 8l4 4-4 4"/>',
+};
+function renderTabbar(cur) {
+  const items = [['#/', 'Shows', 'shows'], ['#/artists', 'Artists', 'artists'], ['#/studios', 'Studios', 'studios']];
+  if (ctx.user) items.push(['#/forum', 'Forum', 'forum'], ['#/me', 'My stuff', 'me']);
+  else items.push(['#/signin', 'Sign in', 'signin']);
+  const on = h => h === '#/' ? cur === '#/' || cur.startsWith('#/show/') : cur === h || cur.startsWith(h + '/') || (h === '#/forum' && cur.startsWith('#/post/')) || (h === '#/artists' && cur.startsWith('#/artist/')) || (h === '#/studios' && cur.startsWith('#/studio/'));
+  $('#tabbar').innerHTML = html`${items.map(([h, l, i]) => html`<a href="${h}" ${on(h) ? html`aria-current="page"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${raw(ICONS[i])}</svg><span>${l}</span></a>`)}`;
+}
+
+// On phones, tables become stacked cards; each cell needs its column name as a label.
+function labelTables(root) {
+  for (const t of root.querySelectorAll('table.tbl')) {
+    const heads = [...t.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    for (const tr of t.querySelectorAll('tbody tr')) [...tr.children].forEach((td, i) => { if (!td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i] || ''); });
+  }
+}
+// Keep the selected section tab in view when the tab strip scrolls sideways on phones.
+function revealTab(root) {
+  const a = root.querySelector('.tabs [aria-current]'), strip = a?.parentElement;
+  if (!a || strip.dataset.revealed === a.getAttribute('href')) return;
+  strip.dataset.revealed = a.getAttribute('href');
+  if (strip.scrollWidth > strip.clientWidth) strip.scrollLeft = a.offsetLeft - strip.offsetLeft - (strip.clientWidth - a.offsetWidth) / 2;
+}
+new MutationObserver(() => { const m = document.getElementById('main'); labelTables(m); revealTab(m); }).observe(document.getElementById('main'), { childList: true, subtree: true });
 
 let seq = 0;
 async function route() {
