@@ -1,7 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
-import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge } from './parts.js';
+import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref } from './parts.js';
 import { parallax } from '../cosmos.js';
 import { isRmp } from '../brand.js';
 
@@ -17,7 +17,7 @@ const setLoc = l => localStorage.setItem(LOC, JSON.stringify(l));
 // The soonest upcoming RMP show (tagged with the RMP group, or by an RMP roster name).
 export function nextRmpShow(shows) {
   const now = Date.now() - 3 * 3600e3;
-  return shows.filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > now && ((s.groups || []).includes('rmp') || isRmp(s.artistName)))
+  return shows.filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > now && ((s.groups || []).includes('rmp') || s.hostGroup === 'rmp' || isRmp(s.artistName)))
     .sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))[0] || null;
 }
 function countdown(t) {
@@ -34,7 +34,7 @@ function rmpBanner(shows) {
     <span class="rb-body">
       <span class="rb-kick"><img src="images/rmp-logo.jpg" alt="" width="22" height="22">Next RMP show<span class="rb-when">${countdown(s.startsAt)}</span></span>
       <span class="rb-title">${s.title}</span>
-      <span class="rb-meta">${s.artistName}, ${fmt.date(s.startsAt)} at ${fmt.time(s.startsAt)}</span>
+      <span class="rb-meta">${hostName(s)}, ${fmt.date(s.startsAt)} at ${fmt.time(s.startsAt)}</span>
       <span class="rb-meta">${s.venue}${s.city ? `, ${s.city}` : ''}${agesBadge(s.ages, 'sm')}</span>
       <span class="rb-cta"><span class="btn">${left === 0 ? 'See the show' : s.price ? `Get tickets, ${money(s.price)}` : 'Get free tickets'}</span>${left != null && left > 0 && left <= 25 ? html`<span class="rb-left">Only ${left} left</span>` : ''}</span>
     </span>
@@ -145,7 +145,8 @@ export async function show(ctx, params, id) {
     <div class="bigstub"><span class="sheen" aria-hidden="true"></span>
       <div class="tear big" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></div>
       <div class="bigbody">
-        <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName, true)}
+        ${s.hostGroup ? html`<a class="sartist" href="${hostHref(s)}">${hostName(s)}</a>${s.artistName !== s.hostName ? html`<span class="postedby">with <a href="#/artist/${s.artistId}">${s.artistName}</a></span>` : ''}`
+          : html`<a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName, true)}`}
         <h1 class="poster tight">${s.title}</h1>
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
         <dl class="facts">

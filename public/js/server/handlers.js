@@ -187,7 +187,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         codes.push(code);
         tx.create(db.doc(`tickets/${code}`), {
           code, showId, artistId: show.artistId, fanId: user.uid, fanName: user.name || '',
-          showTitle: show.title, artistName: show.artistName, venue: show.venue, startsAt: show.startsAt, ages: show.ages || "",
+          showTitle: show.title, artistName: show.hostName || show.artistName, venue: show.venue, startsAt: show.startsAt, ages: show.ages || "",
           price: unit, status: 'valid', paymentIntent: paymentIntent || null, sessionId: sessionId || null, stripeAccount: stripeAccount || null, createdAt: ts(),
         });
       }
@@ -412,7 +412,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         codes.push(code);
         tx.create(db.doc(`tickets/${code}`), {
           code, showId: v.showId, artistId: show.artistId, fanId: user.uid, fanName: user.name || '',
-          showTitle: show.title, artistName: show.artistName, venue: show.venue, startsAt: show.startsAt, ages: show.ages || "",
+          showTitle: show.title, artistName: show.hostName || show.artistName, venue: show.venue, startsAt: show.startsAt, ages: show.ages || "",
           price: 0, status: 'valid', type: 'vip', inviteId, inviteLabel: v.label || '', paymentIntent: null, createdAt: ts(),
         });
       }

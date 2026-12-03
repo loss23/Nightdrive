@@ -17,6 +17,11 @@ service cloud.firestore {
     function artistGroups(uid) { return get(/databases/$(database)/documents/artists/$(uid)).data.get('groups', []); }
     // a show may carry its artist's group list (for group pages and the RMP site), but only the real one
     function showGroupsOk() { return !('groups' in incoming()) || incoming().groups == artistGroups(request.auth.uid); }
+    // a show can be hosted by a group the artist belongs to (shown under the group's name)
+    function hostOk() {
+      return !('hostGroup' in incoming()) || incoming().hostGroup == ''
+        || (incoming().hostGroup in artistGroups(request.auth.uid) && isText(incoming().get('hostName', ''), 80));
+    }
     function untouched(keys) { return !incoming().diff(resource.data).affectedKeys().hasAny(keys); }
     function lacks(keys) { return !incoming().keys().hasAny(keys); }
     function isText(v, max) { return v is string && v.size() <= max; }
@@ -121,8 +126,8 @@ service cloud.firestore {
 
     match /shows/{showId} {
       allow read: if true;
-      allow create: if isArtist() && validShow() && showGroupsOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn']);
-      allow update: if (signedIn() && resource.data.artistId == request.auth.uid && validShow() && showGroupsOk()
+      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn']);
+      allow update: if (signedIn() && resource.data.artistId == request.auth.uid && validShow() && showGroupsOk() && hostOk()
           && untouched(['sold', 'gross', 'checkedIn', 'status'])
           && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0)))
         // admins keep a show's group list in step when they change an artist's groups

@@ -27,6 +27,10 @@ export const rmpBadge = name => isRmp(name) && !RMP_SELF.has(String(name || '').
 // Age badge for 18+ and 21+ shows (nothing for all ages).
 export const agesBadge = (ages, cls = '') => ['18+', '21+'].includes(ages) ? html`<span class="ages ${cls}" title="${ages === '21+' ? '21 and over' : '18 and over'}. Bring ID.">${ages}</span>` : '';
 
+// Who a show is billed as: the group hosting it, or the artist.
+export const hostName = s => s.hostName || s.artistName;
+export const hostHref = s => s.hostGroup ? `#/group/${s.hostGroup}` : `#/artist/${s.artistId}`;
+
 export function stub(s, { dist = null, mine = false, hideArtist = false } = {}) {
   const left = s.capacity ? s.capacity - (s.sold || 0) : null;
   const status = s.status === 'cancelled' ? 'Cancelled' : left === 0 ? 'Sold out' : left != null && left <= Math.max(10, s.capacity * 0.1) ? `${left} left` : null;
@@ -34,7 +38,7 @@ export function stub(s, { dist = null, mine = false, hideArtist = false } = {}) 
   return html`<a class="stub ${status === 'Sold out' || s.status === 'cancelled' || past ? 'dim' : ''}" href="#/show/${s.id}"><span class="sheen" aria-hidden="true"></span>
     <span class="tear" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></span>
     <span class="sbody">
-      ${hideArtist ? '' : html`<span class="sartist">${s.artistName}${rmpBadge(s.artistName)}</span>`}
+      ${hideArtist && !s.hostGroup ? '' : html`<span class="sartist">${hideArtist ? `Hosted by ${hostName(s)}` : hostName(s)}${s.hostGroup ? '' : rmpBadge(s.artistName)}</span>`}
       <span class="stitle">${s.title}</span>
       <span class="smeta">${fmt.time(s.startsAt)} at ${s.venue}${dist != null ? html`<span class="dist">${fmt.miles(dist)}</span>` : ''}</span>
       <span class="sfoot"><span class="price">${s.price ? money(s.price) : 'Free'}</span>${agesBadge(s.ages)}${status ? html`<span class="flag">${status}</span>` : ''}${mine ? html`<span class="flag ink">Your show</span>` : ''}${past ? html`<span class="flag">Past</span>` : ''}</span>

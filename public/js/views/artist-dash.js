@@ -119,6 +119,9 @@ function showForm(s, ctx) {
     ${s.flyerFromLink ? html`<p class="note">A flyer was added from a link. Press Save changes to keep it.</p>` : ''}
     ${photoInput('photoURL', s.photoURL)}<p class="hint flyer-hint">Flyer (optional): shown on the show page.</p>
     ${field('Show title', html`<input name="title" required maxlength="80" value="${s.title || ''}" placeholder="Release night">`)}
+    ${(() => { const mine = (ctx.artist.groups || []).filter(g => ctx.groupMap[g]); return mine.length ? field('Hosted by', html`<select name="hostGroup">
+        <option value="">${ctx.artist.name} (you)</option>${mine.map(g => html`<option value="${g}" ${s.hostGroup === g ? 'selected' : ''}>${ctx.groupMap[g].name}${ctx.groupMap[g].fullName ? ` (${ctx.groupMap[g].fullName})` : ''}</option>`)}</select>`,
+        'Group shows appear under the group’s name. Ticket money still goes to your payout account.') : ''; })()}
     <div class="grid2">
       ${field('Date', html`<input name="date" type="date" required value="${d ? fmt.ymd(d) : ''}" min="${fmt.ymd(Date.now())}">`)}
       ${field('Start time', html`<input name="time" type="time" required value="${d ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '20:00'}">`)}
@@ -150,7 +153,7 @@ function wireShowForm(ctx, s, root) {
       if (price && price < 100) throw new Error('Paid tickets must be at least $1.');
       const startsAt = new Date(`${v.date}T${v.time}`).getTime();
       if (!(startsAt > Date.now())) throw new Error('Pick a date and time in the future.');
-      const data = { id: s.id, title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name };
+      const data = { id: s.id, title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
