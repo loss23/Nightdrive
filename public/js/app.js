@@ -15,6 +15,7 @@ import * as admin from './views/admin.js';
 import * as groups from './views/groups.js';
 import * as door from './views/door.js';
 import * as tonight from './views/tonight.js';
+import * as legal from './views/legal.js';
 import { setGroupMap } from './views/parts.js';
 import { startCosmos, enableTilt } from './cosmos.js';
 
@@ -68,6 +69,7 @@ const routes = [
   [/^\/post\/([A-Za-z0-9_-]+)$/, forum.post],
   [/^\/admin$/, admin.page],
   [/^\/tonight$/, tonight.page],
+  [/^\/terms$/, legal.terms],
   [/^\/scan$/, door.scan],
   [/^\/door\/([A-Za-z0-9]+)$/, door.join],
   [/^\/group\/([a-z0-9-]+)$/, groups.page],

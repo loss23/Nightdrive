@@ -24,6 +24,7 @@ export async function signin(ctx) {
         ${field('Password', html`<input name="pass" type="password" required minlength="6" autocomplete="current-password">`)}
         <button class="btn wide" id="go">Sign in</button>
       </form>`}
+    <p class="small muted center agree">By continuing, you agree to the <a href="#/terms">Terms of Use</a>.</p>
   </section>`);
 
   if (ctx.api.demo) {

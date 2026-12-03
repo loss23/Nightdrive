@@ -837,3 +837,15 @@ h1 .verified { font-size: .5em; }
 }
 .postedby { margin-left: 10px; color: var(--muted); font-size: 15px; }
 .postedby a { color: var(--text); }
+
+/* ---------- terms ---------- */
+.legal section { scroll-margin-top: 80px; }
+.legal p, .legal li { max-width: 68ch; line-height: 1.6; }
+.legal ul { padding-left: 1.2em; display: grid; gap: 8px; }
+.legal .h2 { margin-top: 34px; }
+.toc { margin: 20px 0 8px; padding: 16px 20px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }
+.legal .toc ul { display: block; list-style: none; padding: 0; margin: 0; columns: 2; column-gap: 28px; }
+.toc li { break-inside: avoid; padding: 4px 0; }
+@media (max-width: 720px) { .toc ul { columns: 1; } }
+.agree { margin: 10px 0 0; }
+.foot-meta { display: flex; gap: 18px; }

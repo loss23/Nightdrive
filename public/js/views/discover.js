@@ -179,6 +179,7 @@ export async function show(ctx, params, id) {
               <select name="qty">${Array.from({ length: maxQty }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>
             <p class="total" id="total">${s.price ? money(s.price) : 'Free'}</p>
             <button class="btn wide">${s.price ? 'Buy tickets' : 'Get free tickets'}</button>
+            <p class="small muted center agree">By ${s.price ? 'buying' : 'getting tickets'}, you agree to the <a href="#/terms">Terms of Use</a>.</p>
           </form>`
         : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : 'Sold out.'}</p>`}
       </aside>
