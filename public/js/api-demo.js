@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode } from './logic.js';
 
-const KEY = 'nightdrive_demo_v6', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v7', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -89,6 +89,7 @@ export const api = {
   countViews: async id => all('views', v => v.showId === id).length,
 
   listMerch: async artistId => all('merch', m => m.artistId === artistId),
+  groupMerch: async gid => all('merch', m => m.groupId === gid),
   getMerch: async id => one(`merch/${id}`),
   saveMerch: s(async m => { const id = m.id || rid(); db.store.set(`merch/${id}`, { ...(db.read(`merch/${id}`) || {}), ...strip(m), artistId: need() }); return id; }),
   deleteMerch: s(async id => { db.store.delete(`merch/${id}`); }),
@@ -271,6 +272,8 @@ function seed() {
     ['m5', 'a-paper', 'Paper Saints hoodie', 4500, ['M', 'L', 'XL'], 20, 6],
   ];
   for (const [id, aid, name, price, sizes, stock, sold] of merch) put(`merch/${id}`, { artistId: aid, name, price, sizes, stock, sold, desc: '' });
+  put('merch/m-rmp1', { artistId: 'demo-artist', groupId: 'rmp', groupName: 'RMP', name: 'RMP logo hoodie', price: 5500, sizes: ['S', 'M', 'L', 'XL'], stock: 40, sold: 0, desc: 'Heavyweight, embroidered RMP mark.' });
+  put('merch/m-rmp2', { artistId: 'demo-artist', groupId: 'rmp', groupName: 'RMP', name: 'RMP sticker pack', price: 600, sizes: [], stock: null, sold: 0, desc: '' });
   put('orders/o1', { fanId: 'demo-fan', fanName: 'Jay Park', artistId: 'demo-artist', artistName: 'Nova Reyes', lines: [{ merchId: 'm1', name: 'Static Bloom tee', size: 'L', qty: 1, unit: 2800 }], total: 2800, status: 'paid', createdAt: Date.now() - 86400e3, shipping: { name: 'Jay Park', address: { line1: '1500 W Demo St', city: 'Chicago', state: 'IL', postal_code: '60622' } } });
   put('orders/o2', { fanId: 'f3', fanName: 'Ari L.', artistId: 'demo-artist', artistName: 'Nova Reyes', lines: [{ merchId: 'm2', name: 'Static Bloom vinyl', size: null, qty: 2, unit: 3000 }], total: 6000, status: 'shipped', tracking: 'USPS 9400 1000 0000', createdAt: Date.now() - 5 * 86400e3, shipping: { name: 'Ari L.', address: { line1: '22 Elm', city: 'Evanston', state: 'IL', postal_code: '60201' } } });
 

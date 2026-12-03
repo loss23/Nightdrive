@@ -32,8 +32,7 @@ service cloud.firestore {
     function validArtist() {
       return nonEmpty(incoming().name) && optText('bio', 1500) && optText('genre', 60) && optText('city', 80)
         && optText('hood', 80) && optText('photoURL', 300000) && optText('links', 600) && optText('spotify', 200)
-        && (!('shopify' in incoming()) || (incoming().shopify is map && incoming().shopify.keys().hasOnly(['domain', 'token', 'collection'])
-            && isText(incoming().shopify.get('domain', ''), 100) && incoming().shopify.get('domain', '').matches('^([a-z0-9][a-z0-9-]*[.]myshopify[.]com)?$') && isText(incoming().shopify.get('token', ''), 100) && isText(incoming().shopify.get('collection', ''), 100)));
+        && (!('shopify' in incoming()) || validShopify(incoming().shopify));
     }
     function validStudio(uid) {
       return nonEmpty(incoming().name) && incoming().ownerId == uid && optText('bio', 1500) && optText('address', 200)
@@ -62,12 +61,20 @@ service cloud.firestore {
         && optText('photoURL', 300000)
         && incoming().price is int && incoming().price >= 50 && incoming().price <= 100000
         && (!('stock' in incoming()) || incoming().stock == null || (incoming().stock is int && incoming().stock >= 0))
-        && (!('sizes' in incoming()) || (incoming().sizes is list && incoming().sizes.size() <= 10));
+        && (!('sizes' in incoming()) || (incoming().sizes is list && incoming().sizes.size() <= 10))
+        // merch can be listed for a group the artist belongs to (shown on the group's page)
+        && (!('groupId' in incoming()) || incoming().groupId == '' || (incoming().groupId in artistGroups(request.auth.uid) && optText('groupName', 80)));
+    }
+    function validShopify(m) {
+      return m is map && m.keys().hasOnly(['domain', 'token', 'collection'])
+        && isText(m.get('domain', ''), 100) && m.get('domain', '').matches('^([a-z0-9][a-z0-9-]*[.]myshopify[.]com)?$')
+        && isText(m.get('token', ''), 100) && !m.get('token', '').matches('^shp(at|ss|ca|pa)_.*') && isText(m.get('collection', ''), 100);
     }
 
     function validGroup(gid) {
       return gid.matches('^[a-z0-9-]{2,32}$') && nonEmpty(incoming().name) && optText('fullName', 120) && optText('description', 1500)
-        && optText('site', 300) && optText('logoURL', 300000) && optText('color', 20);
+        && optText('site', 300) && optText('logoURL', 300000) && optText('color', 20)
+        && (!('shopify' in incoming()) || validShopify(incoming().shopify));
     }
     function validPost() {
       return incoming().authorId == request.auth.uid && isText(incoming().title, 120) && incoming().title.size() > 0

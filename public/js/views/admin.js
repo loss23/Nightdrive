@@ -70,6 +70,14 @@ async function groupsTab(ctx, pane, params) {
           ${field('Badge color', html`<input name="color" type="color" value="${editing.color || '#a875ff'}">`)}
         </div>
         ${field('Logo (optional)', html`<input name="logo" type="file" accept="image/*">`, editing.logoURL ? 'Leave empty to keep the current logo.' : '')}
+        <details class="shopconnect" ${editing.shopify?.domain || params.shop ? 'open' : ''}><summary>Shopify store (optional)</summary>
+          <p class="muted">Show the group’s Shopify products on its page (and the RMP site, for RMP). Checkout, shipping and returns happen on Shopify.</p>
+          <div class="grid2">
+            ${field('Store address', html`<input name="sdomain" value="${editing.shopify?.domain || ''}" placeholder="your-store.myshopify.com" autocapitalize="off" spellcheck="false">`)}
+            ${field('Public Storefront access token', html`<input name="stoken" value="${editing.shopify?.token || ''}" autocomplete="off" spellcheck="false">`, 'From Shopify’s Headless channel. Never an Admin token (shpat_…).')}
+          </div>
+          ${field('Collection (optional)', html`<input name="scollection" value="${editing.shopify?.collection || ''}" placeholder="merch" autocapitalize="off" spellcheck="false">`)}
+        </details>
         <div class="row end"><a class="btn ghost" href="#/admin?tab=groups">Cancel</a><button class="btn">${editing.id ? 'Save group' : 'Create group'}</button></div>
       </form>`
     : html`<div class="row"><a class="btn" href="#/admin?tab=groups&new=1">New group</a></div>`}
@@ -87,6 +95,15 @@ async function groupsTab(ctx, pane, params) {
       if (!editing.id && groups.some(g => g.id === id)) throw new Error('A group with that name already exists.');
       if (v.site && !/^https?:\/\//.test(v.site)) throw new Error('The website needs to start with https://');
       const g = { name: v.name.trim(), fullName: v.fullName.trim(), description: v.description.trim(), site: v.site.trim(), color: v.color };
+      const { cleanDomain, checkSettings, testStore } = await import('../shopify.js');
+      const shopify = { domain: cleanDomain(v.sdomain), token: v.stoken.trim(), collection: v.scollection.trim().toLowerCase() };
+      if (shopify.domain || shopify.token) {
+        const bad = checkSettings(shopify);
+        if (bad) throw new Error(bad);
+        const t = await testStore(shopify).catch(err => { throw new Error(`Couldn’t reach the Shopify store: ${err.message}`); });
+        toast(`Connected to ${t.name}.`, 'good');
+      }
+      g.shopify = shopify.domain ? shopify : { domain: '', token: '', collection: '' };
       if (f.logo.files[0]) g.logoURL = await shrinkImage(f.logo.files[0], 400, 0.85);
       await ctx.api.saveGroup(id, g); await ctx.refresh();
       toast(editing.id ? 'Group saved.' : `Created ${g.name}. Now add artists to it.`, 'good');

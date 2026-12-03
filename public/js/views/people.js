@@ -38,7 +38,7 @@ const LINK_NAMES = { 'instagram.com': 'Instagram', 'youtube.com': 'YouTube', 'yo
 const linkName = u => { const h = u.hostname.replace(/^www\./, ''); return LINK_NAMES[h] || LINK_NAMES[h.split('.').slice(-2).join('.')] || h; };
 
 // Products from the artist's Shopify store. Cart and checkout happen on Shopify.
-async function shopifyMerch(cfg, a) {
+async function shopifyMerch(cfg, a /* { name } */) {
   const { loadProducts, storeCart, shopMoney, checkSettings } = await import('../shopify.js');
   const box = $('#shopMerch'), panel = $('#shopCart');
   if (!box) return;
@@ -113,10 +113,29 @@ export async function artist(ctx, params, id) {
     ${upcoming.length ? stubList(upcoming, { hideArtist: true })
       : empty(own ? 'You have no upcoming shows.' : 'No shows on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}
 
-    ${forSale.length || own || shop ? html`<h2 class="h2">Merch</h2>` : ''}
+    ${merchSection({ items: forSale, shop, own, ownHint: html`<a class="btn" href="#/dash?tab=merch">Add merch</a>` })}
+  </section>`);
+
+  wireMerch(ctx, { items: forSale, shop, name: a.name });
+  $('#shareArtist').onclick = async () => {
+    const url = location.href.split('?')[0];
+    if (navigator.share) { try { await navigator.share({ title: a.name, text: `${a.name} on Nightdrive`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { prompt('Copy this link:', url); }
+  };
+  followButton(ctx, a, $('#follow'));
+  $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/artist/${id}?r=${Date.now()}`)));
+  $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });
+}
+
+// ---------- merch, shared by artist pages and group pages ----------
+// items: Nightdrive merch; shop: { domain, token, collection } for a Shopify store (its products replace the
+// Nightdrive items when connected). Each Nightdrive item is sold by its own artistId.
+export function merchSection({ items = [], shop = null, own = false, ownHint = '', title = 'Merch' }) {
+  if (!items.length && !shop && !own) return '';
+  return html`<h2 class="h2">${title}</h2>
     ${shop ? html`<div class="shopmerch" id="shopMerch"><p class="muted">Loading the store…</p></div>
       <aside class="shopcart card" id="shopCart" hidden aria-label="Shopify cart"></aside>` : ''}
-    ${forSale.length && !shop ? html`<div class="merch">${forSale.map(m => {
+    ${items.length && !shop ? html`<div class="merch">${items.map(m => {
       const out = m.stock != null && m.stock !== '' && Number(m.stock) <= 0;
       return html`<form class="item" data-id="${m.id}">
         <div class="pic ${m.photoURL ? '' : 'noimg'}">${m.photoURL ? html`<img src="${m.photoURL}" alt="" loading="lazy">` : html`<span aria-hidden="true">${m.name.slice(0, 1)}</span>`}</div>
@@ -126,27 +145,19 @@ export async function artist(ctx, params, id) {
           ${m.sizes?.length ? html`<select name="size" aria-label="Size" required><option value="">Size</option>${m.sizes.map(z => html`<option>${z}</option>`)}</select>` : ''}
           <button class="btn sm">Add to cart</button></div>`}
       </form>`;
-    })}</div>` : own && !shop ? empty('Add merch from your Artist desk.', html`<a class="btn" href="#/dash?tab=merch">Add merch</a>`) : ''}
-  </section>`);
-
-  if (shop) shopifyMerch(shop, a);
-  $('#shareArtist').onclick = async () => {
-    const url = location.href.split('?')[0];
-    if (navigator.share) { try { await navigator.share({ title: a.name, text: `${a.name} on Nightdrive`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-    try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { prompt('Copy this link:', url); }
-  };
-  followButton(ctx, a, $('#follow'));
-  $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/artist/${id}?r=${Date.now()}`)));
-  $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });
-  $$('.item').forEach(f => f.onsubmit = async e => {
+    })}</div>` : own && !shop ? empty('Nothing for sale yet.', ownHint) : ''}`;
+}
+export function wireMerch(ctx, { items = [], shop = null, name = '' }) {
+  if (shop) shopifyMerch(shop, { name });
+  $$('.item[data-id]').forEach(f => f.onsubmit = async e => {
     e.preventDefault();
-    const m = forSale.find(x => x.id === f.dataset.id), size = f.size?.value || null;
+    const m = items.find(x => x.id === f.dataset.id), size = f.size?.value || null, seller = m.artistId;
     let cart = getCart();
-    if (cart.artistId && cart.artistId !== id && cart.items.length) {
-      if (!await confirmBox(`Your cart has merch from another artist. Checkout is one artist at a time. Start a new cart with ${a.name}?`, 'Start new cart')) return;
-      cart = { artistId: id, items: [] };
+    if (cart.artistId && cart.artistId !== seller && cart.items.length) {
+      if (!await confirmBox('Your cart has merch from another seller. Checkout is one seller at a time. Start a new cart?', 'Start new cart')) return;
+      cart = { artistId: seller, items: [] };
     }
-    cart.artistId = id;
+    cart.artistId = seller;
     const line = cart.items.find(l => l.merchId === m.id && l.size === size);
     if (line) line.qty++; else cart.items.push({ merchId: m.id, size, qty: 1 });
     setCart(cart);
@@ -166,7 +177,7 @@ function drawCartLink() {
   if (!el) { el = document.createElement('a'); el.id = 'cartlink'; el.href = '#/cart'; el.className = 'cartlink'; document.body.append(el); }
   el.textContent = `Cart (${n})`;
 }
-window.addEventListener('hashchange', () => { if (!location.hash.startsWith('#/artist/') && !location.hash.startsWith('#/cart')) $('#cartlink')?.remove(); });
+window.addEventListener('hashchange', () => { if (!/^#\/(artist|group|cart)/.test(location.hash)) $('#cartlink')?.remove(); });
 
 export async function cart(ctx) {
   $('#cartlink')?.remove();

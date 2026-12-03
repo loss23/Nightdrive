@@ -280,7 +280,7 @@ async function merch(ctx, params) {
           <td>${o.lines.map(l => `${l.qty}× ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td><td class="num">${money(o.total)}</td>
           <td><button class="btn sm" data-ship="${o.id}">Mark shipped</button></td></tr>`)}</tbody></table></div>` : empty('Nothing to ship right now.')}
       <h2 class="h2">Items</h2>
-      ${editing ? merchForm(editing) : html`<div class="row"><a class="btn" href="#/dash?tab=merch&new=1">Add an item</a></div>`}
+      ${editing ? merchForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=merch&new=1">Add an item</a></div>`}
       ${items.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Item</th><th class="num">Price</th><th class="num">In stock</th><th class="num">Sold</th><th></th></tr></thead><tbody>
         ${items.map(m => html`<tr><td>${m.name}${m.sizes?.length ? html`<br><span class="small muted">Sizes: ${m.sizes.join(', ')}</span>` : ''}${m.active === false ? html` <span class="chip">Hidden</span>` : ''}</td><td class="num">${money(m.price)}</td>
           <td class="num">${m.stock ?? 'No limit'}</td><td class="num">${m.sold || 0}</td><td class="acts"><a href="#/dash?tab=merch&edit=${m.id}">Edit</a> <button class="linkish" data-del="${m.id}">Delete</button></td></tr>`)}</tbody></table></div>` : ''}
@@ -323,7 +323,8 @@ async function merch(ctx, params) {
           const price = dollarsToCents(v.price);
           if (price < 50) throw new Error('Price must be at least $0.50.');
           await ctx.api.saveMerch({ id: editing.id, name: v.name.trim(), price, desc: v.desc.trim(), photoURL: v.photoURL || '',
-            sizes: v.sizes.split(',').map(x => x.trim()).filter(Boolean).slice(0, 10), stock: v.stock === '' ? null : Math.max(0, parseInt(v.stock) || 0), active: f.active.checked });
+            sizes: v.sizes.split(',').map(x => x.trim()).filter(Boolean).slice(0, 10), stock: v.stock === '' ? null : Math.max(0, parseInt(v.stock) || 0), active: f.active.checked,
+            groupId: (ctx.artist.groups || []).includes(v.groupId) && ctx.groupMap[v.groupId] ? v.groupId : '', groupName: (ctx.artist.groups || []).includes(v.groupId) && ctx.groupMap[v.groupId] ? ctx.groupMap[v.groupId].name.slice(0, 80) : '' });
           toast(editing.id ? 'Item saved.' : 'Item added to your page.', 'good');
           ctx.go('#/dash?tab=merch');
         });
@@ -339,18 +340,21 @@ async function merch(ctx, params) {
     },
   };
 }
-function merchForm(m) {
+function merchForm(m, ctx) {
+  const mine = (ctx.artist.groups || []).filter(g => ctx.groupMap[g]);
   return html`<form class="card form" id="merchForm">
     <h3 class="h3">${m.id ? 'Edit item' : 'New item'}</h3>
     ${photoInput('photoURL', m.photoURL)}
     ${field('Name', html`<input name="name" required maxlength="80" value="${m.name || ''}">`)}
+    ${mine.length ? field('Listed for', html`<select name="groupId"><option value="">${ctx.artist.name} (you)</option>${mine.map(g => html`<option value="${g}" ${m.groupId === g ? 'selected' : ''}>${ctx.groupMap[g].name}</option>`)}</select>`,
+      'Group merch shows on the group’s page (and the RMP site for RMP). Sales still go to your payout account.') : ''}
     <div class="grid2">
       ${field('Price ($)', html`<input name="price" required inputmode="decimal" value="${centsToDollars(m.price)}">`)}
       ${field('In stock', html`<input name="stock" type="number" min="0" value="${m.stock ?? ''}" placeholder="Blank = no limit">`)}
     </div>
     ${field('Sizes', html`<input name="sizes" value="${(m.sizes || []).join(', ')}" placeholder="S, M, L, XL">`, 'Separate with commas. Leave blank if there are no sizes.')}
     ${field('Description', html`<input name="desc" maxlength="1000" value="${m.desc || ''}">`)}
-    <label class="check"><input type="checkbox" name="active" ${m.active === false ? '' : 'checked'}> Show on my page</label>
+    <label class="check"><input type="checkbox" name="active" ${m.active === false ? '' : 'checked'}> Show it for sale</label>
     <div class="row end"><a class="btn ghost" href="#/dash?tab=merch">Close</a><button class="btn">${m.id ? 'Save item' : 'Add item'}</button></div>
   </form>`;
 }

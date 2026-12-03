@@ -87,6 +87,7 @@ export const api = {
   countViews: async id => { try { return (await getCountFromServer(collection(db, 'shows', id, 'views'))).data().count; } catch { return null; } },
 
   listMerch: id => many(query(collection(db, 'merch'), where('artistId', '==', id))),
+  groupMerch: gid => many(query(collection(db, 'merch'), where('groupId', '==', gid))),
   getMerch: id => one(`merch/${id}`),
   saveMerch: guard(async m => {
     const data = { ...strip(m), artistId: need() };
