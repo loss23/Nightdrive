@@ -55,7 +55,7 @@ export async function artist(ctx, params, id) {
       ${avatar(a.name, a.photoURL, 'xl')}
       <div>
         <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
-        <p class="ameta">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name)}${isRmp(a.name) ? html`<a class="rmpbadge" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP</a>` : ''}</p>
+        <p class="ameta">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}${isRmp(a.name) ? html`<a class="rmpbadge" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP</a>` : ''}</p>
         <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming show', 'upcoming shows')}${played ? stat(played, 'show played', 'shows played') : ''}</ul>
         <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>` : ''}</div>
       </div>

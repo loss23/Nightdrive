@@ -145,7 +145,7 @@ export async function show(ctx, params, id) {
     <div class="bigstub"><span class="sheen" aria-hidden="true"></span>
       <div class="tear big" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></div>
       <div class="bigbody">
-        <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName)}
+        <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName, true)}
         <h1 class="poster tight">${s.title}</h1>
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
         <dl class="facts">

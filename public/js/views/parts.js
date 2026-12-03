@@ -6,12 +6,22 @@ import { isRmp } from '../brand.js';
 // Groups (RMP and any an admin creates). app.js keeps this map current.
 let GROUPS = {};
 export const setGroupMap = m => { GROUPS = m || {}; };
-export const groupBadges = (ids, _ctx, name = '') => html`${(ids || []).filter(g => GROUPS[g] && !(g === 'rmp' && isRmp(name)))
-  .map(g => html`<a class="grpbadge" href="#/group/${g}" style="--gc:${/^#[0-9a-f]{3,8}$/i.test(GROUPS[g].color || '') ? GROUPS[g].color : '#a875ff'}" title="${GROUPS[g].fullName || GROUPS[g].name}">${GROUPS[g].name}</a>`)}`;
+// Badges are plain labels by default, since they often sit inside a card that is already a link
+// (a link inside a link breaks the card apart on phones). Pass link = true where they stand alone.
+export const groupBadges = (ids, _ctx, name = '', link = false) => html`${(ids || []).filter(g => GROUPS[g] && !(g === 'rmp' && isRmp(name)))
+  .map(g => {
+    const color = /^#[0-9a-f]{3,8}$/i.test(GROUPS[g].color || '') ? GROUPS[g].color : '#a875ff', title = GROUPS[g].fullName || GROUPS[g].name;
+    return link ? html`<a class="grpbadge" href="#/group/${g}" style="--gc:${color}" title="${title}">${GROUPS[g].name}</a>`
+      : html`<span class="grpbadge" style="--gc:${color}" title="${title}">${GROUPS[g].name}</span>`;
+  })}`;
 export const verifiedMark = a => a?.verified ? html`<span class="verified" title="Verified by Nightdrive" aria-label="Verified">✓</span>` : '';
 export const inGroup = (a, g) => (a?.groups || []).includes(g);
 
-export const rmpBadge = name => isRmp(name) ? html`<span class="rmpbadge" title="Remunerative Media Productions artist">RMP</span>` : '';
+// Name-based RMP badge (for artists not yet put in the RMP group). Same look as group badges;
+// skipped for the RMP account itself, where it would just repeat the name.
+const RMP_SELF = new Set(['rmp', 'remunerativemediaproductions']);
+export const rmpBadge = name => isRmp(name) && !RMP_SELF.has(String(name || '').toLowerCase().replace(/[^a-z]/g, ''))
+  ? html`<span class="grpbadge" style="--gc:#ff4fa3" title="Remunerative Media Productions artist">RMP</span>` : '';
 
 // The ticket-stub card used for every show listing.
 // Age badge for 18+ and 21+ shows (nothing for all ages).
