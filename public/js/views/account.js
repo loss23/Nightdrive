@@ -1,6 +1,6 @@
 // Sign in, choosing roles, payouts setup, and demo-mode stand-ins for Stripe pages.
 import { html, $, $$, money, toast, busy, geocode, cityAutocomplete, placeFrom } from '../ui.js';
-import { field } from './parts.js';
+import { field, feeTable } from './parts.js';
 import { artistForm, wireArtistForm } from './artist-dash.js';
 import { studioForm, wireStudioForm } from './studio-dash.js';
 
@@ -139,6 +139,8 @@ export async function payouts(ctx, params) {
         ${params.done && !info.ready ? html`<p class="note">Stripe is still checking your details. If they asked for more, continue setup.</p>` : ''}
         <button class="btn" id="go">${info.hasAccount ? 'Continue setup on Stripe' : 'Set up payouts with Stripe'}</button>`}
     <p class="hint">This one payout account covers your ${who} earnings.</p>
+    <h2 class="h2">Fees</h2>
+    ${feeTable([...(ctx.artist ? ['ticket', 'merch'] : []), ...(ctx.studio ? ['booking'] : [])], ctx.feeBreak)}
   </section>`);
   $('#go').onclick = e => busy(e.currentTarget, async () => { const r = await ctx.api.startPayouts(); location.href = r.url; });
 }

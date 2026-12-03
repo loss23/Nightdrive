@@ -182,6 +182,9 @@ export const api = {
   banUser: s(async opts => server.banUser(user(), opts)),
   unbanUser: s(async key => server.unbanUser(user(), { key })),
   listMembers: s(async () => server.listMembers(user())),
+  feeBreak: async key => one(`fees/${key}`),
+  listFeeBreaks: async () => all('fees'),
+  setFees: s(async data => server.setFees(user(), data)),
   listBans: async () => all('bans').sort((a, b) => toMs(b.at) - toMs(a.at)),
   myBan: async id => one(`bans/${id}`),
 
@@ -234,7 +237,7 @@ export const api = {
       collected_information: ses.shipping_address_collection ? { shipping_details: { name: user()?.name, address: { line1: '1500 W Demo St', city: 'Chicago', state: 'IL', postal_code: '60622', country: 'US' } } } : null,
     } } });
     db.store.delete(`demo_sessions/${id}`);
-    return ses.success_url.slice(ses.success_url.indexOf('#'));
+    return ses.success_url.slice(ses.success_url.indexOf('#')).replace('{CHECKOUT_SESSION_ID}', ses.id);
   }),
   demoAbandon: s(async id => {
     const ses = db.read(`demo_sessions/${id}`);

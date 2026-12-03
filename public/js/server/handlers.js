@@ -6,7 +6,7 @@ import * as L from '../logic.js';
 
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
 
-export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', listAuthUsers = null }) {
+export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', listAuthUsers = null, meta = null }) {
   const inc = n => FieldValue.increment(n);
   const ts = () => FieldValue.serverTimestamp();
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
@@ -24,6 +24,11 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     if (!gid) return null;
     const p = await get(`payouts/group_${gid}`);
     return p?.stripeAccountId && p.ready ? p.stripeAccountId : null;
+  }
+  // the fee this seller pays on this kind of sale, after any price break an admin gave them
+  async function feeFor(kind, key, amount) {
+    const o = key ? await get(`fees/${key}`).catch(() => null) : null;
+    return L.feeFor(amount, L.feePct(kind, o, now()));
   }
   async function requireAdmin(user) {
     if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only admins can set up payouts for a group.');
@@ -123,14 +128,50 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   }
 
   // ---------- checkout ----------
+  // ---------- Meta Conversions API ----------
+  // Server-side copies of the Pixel's checkout and purchase events (same event IDs, so Meta counts each once).
+  // Off unless META_PIXEL_ID and META_CAPI_TOKEN are set. Never blocks or breaks a payment.
+  const sha = async v => {
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(v).trim().toLowerCase()));
+    return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
+  };
+  async function metaEvent(name, { eventId, email, uid, ip, ua, fbp, fbc, url, value, contentIds = [], numItems, contentType = 'product' }) {
+    if (!meta?.pixelId || !meta?.token || !meta.send) return;
+    try {
+      const user_data = {};
+      if (email) user_data.em = [await sha(email)];
+      if (uid) user_data.external_id = [await sha(uid)];
+      if (ip) user_data.client_ip_address = ip;
+      if (ua) user_data.client_user_agent = ua;
+      if (fbp) user_data.fbp = fbp;
+      if (fbc) user_data.fbc = fbc;
+      const ev = { event_name: name, event_time: Math.floor(now() / 1000), event_id: eventId, action_source: 'website',
+        event_source_url: url || appUrl || undefined, user_data,
+        custom_data: { currency: 'usd', value: Math.round(value || 0) / 100, content_type: contentType, content_ids: contentIds.map(String), ...(numItems ? { num_items: numItems } : {}) } };
+      await meta.send({ data: [ev], ...(meta.testCode ? { test_event_code: meta.testCode } : {}) });
+    } catch (e) { console.warn('Meta Conversions API:', e.message); }
+  }
+  // what the browser told us at checkout, kept on the Stripe session for the purchase event later
+  const clip = (v, n) => String(v || '').slice(0, n);
+  function metaCtx(user, data) {
+    const m = data.meta || {};
+    return { eventId: clip(m.eventId, 80), fbp: clip(m.fbp, 200), fbc: clip(m.fbc, 300), url: clip(m.url, 300), ip: clip(user.ip, 60), ua: clip(user.ua, 400) };
+  }
+  const metaMeta = c => (meta?.pixelId ? { m_fbp: c.fbp, m_fbc: c.fbc, m_url: c.url, m_ip: c.ip, m_ua: c.ua } : {});
+  const SID = '&sid={CHECKOUT_SESSION_ID}';
+
   async function checkout(user, data) {
-    if (data.kind === 'booking') return bookingCheckout(user, data);
-    if (data.kind === 'ticket') return ticketCheckout(user, data);
-    if (data.kind === 'merch') return merchCheckout(user, data);
-    fail('invalid-argument', 'Unknown checkout type.');
+    const r = data.kind === 'booking' ? await bookingCheckout(user, data) : data.kind === 'ticket' ? await ticketCheckout(user, data)
+      : data.kind === 'merch' ? await merchCheckout(user, data) : fail('invalid-argument', 'Unknown checkout type.');
+    if (r?.url && r.value) {
+      const c = metaCtx(user, data);
+      await metaEvent('InitiateCheckout', { ...c, eventId: c.eventId || undefined, email: user.email, uid: user.uid, value: r.value, contentIds: r.contentIds || [], numItems: r.numItems });
+    }
+    return r;
   }
 
-  async function bookingCheckout(user, { roomId, date, start, hours }) {
+  async function bookingCheckout(user, data = {}) {
+    let { roomId, date, start, hours } = data;
     const artist = await get(`artists/${user.uid}`);
     if (!artist) fail('permission-denied', 'Only registered artists can book studio sessions. Add an artist profile first.');
     const room = roomId && await get(`rooms/${roomId}`);
@@ -171,17 +212,17 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
           },
         }],
         payment_intent_data: {
-          application_fee_amount: L.feeFor(q.deposit, L.FEES.bookingPct),
+          application_fee_amount: await feeFor('booking', studio.id, q.deposit),
           metadata: { kind: 'booking', bookingId: bookingRef.id },
         },
         customer_email: user.email || undefined,
-        metadata: { kind: 'booking', bookingId: bookingRef.id, uid: user.uid },
+        metadata: { kind: 'booking', bookingId: bookingRef.id, uid: user.uid, m_ids: room.id, m_n: '1', ...metaMeta(metaCtx(user, data)) },
         expires_at: Math.floor(now() / 1000) + (L.HOLD_MINUTES + 1) * 60,
-        success_url: `${appUrl}/#/paid?kind=booking&id=${bookingRef.id}`,
+        success_url: `${appUrl}/#/paid?kind=booking&id=${bookingRef.id}${SID}`,
         cancel_url: `${appUrl}/#/studio/${studio.id}?released=${bookingRef.id}`,
       }, { stripeAccount: acct });
       await bookingRef.update({ sessionId: session.id, stripeAccount: acct });
-      return { url: session.url, bookingId: bookingRef.id };
+      return { url: session.url, bookingId: bookingRef.id, value: q.deposit, contentIds: [room.id], numItems: 1 };
     } catch (e) {
       await releaseSlot(bookingRef.id, room.id, date, 'expired');
       throw e;
@@ -198,27 +239,29 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     });
   }
 
-  async function ticketCheckout(user, { showId, qty }) {
+  async function ticketCheckout(user, data = {}) {
+    let { showId, qty } = data;
     qty = Number(qty);
     const show = showId && await get(`shows/${showId}`);
     if (!show) fail('not-found', 'That show doesn’t exist.');
     const q = L.ticketQuote(show, qty, now());
     if (q.error) fail('failed-precondition', q.error);
     if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null }) };
-    const acct = (show.hostGroup && await groupAccount(show.hostGroup)) || await sellerAccount(show.artistId);
+    const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
+    const acct = gAcct || await sellerAccount(show.artistId);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${show.hostName || show.artistName}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
       payment_intent_data: {
-        application_fee_amount: L.feeFor(q.total, L.FEES.ticketPct),
+        application_fee_amount: await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, q.total),
         metadata: { kind: 'ticket', showId },
       },
       customer_email: user.email || undefined,
-      metadata: { kind: 'ticket', showId, qty: String(qty), uid: user.uid, name: (user.name || '').slice(0, 80) },
-      success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}`,
+      metadata: { kind: 'ticket', showId, qty: String(qty), uid: user.uid, name: (user.name || '').slice(0, 80), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
+      success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
     }, { stripeAccount: acct });
-    return { url: session.url };
+    return { url: session.url, value: q.total, contentIds: [showId], numItems: qty };
   }
 
   // Creates ticket docs inside a transaction so a show can't oversell. Returns codes, or null if sold out.
@@ -252,7 +295,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return codes;
   }
 
-  async function merchCheckout(user, { items }) {
+  async function merchCheckout(user, data = {}) {
+    let { items } = data;
     const ids = [...new Set((items || []).map(i => i.merchId).filter(Boolean))].slice(0, 20);
     const merch = {};
     for (const id of ids) { const m = await get(`merch/${id}`); if (m) merch[id] = m; }
@@ -270,14 +314,14 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         mode: 'payment',
         line_items: q.lines.map(l => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.unit, product_data: { name: l.size ? `${l.name} (${l.size})` : l.name } } })),
         shipping_address_collection: { allowed_countries: ['US', 'CA'] },
-        payment_intent_data: { application_fee_amount: L.feeFor(q.total, L.FEES.merchPct), metadata: { kind: 'merch', orderId: orderRef.id } },
+        payment_intent_data: { application_fee_amount: await feeFor('merch', gAcct ? `group_${q.groupId}` : q.artistId, q.total), metadata: { kind: 'merch', orderId: orderRef.id } },
         customer_email: user.email || undefined,
-        metadata: { kind: 'merch', orderId: orderRef.id, uid: user.uid },
-        success_url: `${appUrl}/#/paid?kind=merch&id=${orderRef.id}`,
+        metadata: { kind: 'merch', orderId: orderRef.id, uid: user.uid, m_ids: clip(q.lines.map(l => l.merchId).join(','), 450), m_n: String(q.lines.reduce((n, l) => n + l.qty, 0)), ...metaMeta(metaCtx(user, data)) },
+        success_url: `${appUrl}/#/paid?kind=merch&id=${orderRef.id}${SID}`,
         cancel_url: q.groupId ? `${appUrl}/#/group/${q.groupId}` : `${appUrl}/#/artist/${q.artistId}`,
       }, { stripeAccount: acct });
       await orderRef.update({ sessionId: session.id, stripeAccount: acct });
-      return { url: session.url, orderId: orderRef.id };
+      return { url: session.url, orderId: orderRef.id, value: q.total, contentIds: q.lines.map(l => l.merchId), numItems: q.lines.reduce((n, l) => n + l.qty, 0) };
     } catch (e) {
       await orderRef.update({ status: 'failed' });
       throw e;
@@ -298,6 +342,11 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         tx.set(marker, { kind: o.metadata?.kind || '', uid: o.metadata?.uid || '', amount: o.amount_total, paymentIntent: o.payment_intent, at: ts() });
         return true;
       });
+      if (first) {
+        const m = o.metadata || {};
+        await metaEvent('Purchase', { eventId: `purchase_${o.id}`, email: o.customer_details?.email || o.customer_email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc,
+          url: m.m_url, value: o.amount_total, contentIds: String(m.m_ids || '').split(',').filter(Boolean), numItems: Number(m.m_n) || undefined, contentType: m.kind === 'booking' ? 'service' : 'product' });
+      }
       if (!first) return;
       const kind = o.metadata?.kind;
       if (kind === 'booking') return bookingPaid(o, event.account);
@@ -690,5 +739,31 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { admin: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers };
+  // ---------- price breaks (admins) ----------
+  // key: a seller's uid (artist or studio) or group_{gid}. Empty values mean the standard fee.
+  async function setFees(user, { key, ticketPct, merchPct, bookingPct, until, note } = {}) {
+    if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only admins can change fees.');
+    key = String(key || '');
+    if (!/^(group_)?[\w-]{1,128}$/.test(key)) fail('invalid-argument', 'Pick a seller.');
+    const gid = key.startsWith('group_') ? key.slice(6) : null;
+    const who = gid ? await get(`groups/${gid}`) : (await get(`artists/${key}`)) || (await get(`studios/${key}`));
+    if (!who) fail('not-found', 'That seller doesn’t exist.');
+    const vals = { ticketPct, merchPct, bookingPct }, out = {};
+    for (const [k, v] of Object.entries(vals)) {
+      if (v == null || v === '') continue;
+      const n = Number(v), base = L.FEES[k];
+      if (!Number.isFinite(n) || n < 0 || n > base) fail('invalid-argument', `Fees can only be lowered: enter 0 to ${base}%.`);
+      out[k] = Math.round(n * 100) / 100;
+    }
+    const ref = db.collection('fees').doc(key);
+    if (!Object.keys(out).length) { await ref.delete(); return { cleared: true }; }
+    const untilMs = until ? L.toMs(/^\d{4}-\d{2}-\d{2}$/.test(until) ? `${until}T23:59:59Z` : until) : null;
+    if (until && (!untilMs || untilMs < now())) fail('invalid-argument', 'The end date has to be in the future.');
+    await ref.set({ ...out, until: untilMs ? new Date(untilMs).toISOString() : null,
+      note: String(note || '').slice(0, 200), sellerName: who.name || '', kind: gid ? 'group' : (await get(`studios/${key}`)) && !(await get(`artists/${key}`)) ? 'studio' : 'artist',
+      ...(gid ? { gid, groupAdmins: who.admins || [] } : {}), setBy: user.uid, updatedAt: ts() });
+    return { ok: true };
+  }
+
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees };
 }

@@ -337,6 +337,15 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // price breaks on fees (fees/{uid} or fees/group_{gid}): the seller and admins can see them;
+    // only the server sets them (setFees, admins only)
+    match /fees/{key} {
+      allow get: if isMe(key) || isAdmin()
+        || (resource != null && resource.data.get('gid', null) != null && isGroupAdmin(resource.data.gid));
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
     match /payments/{id} {
       allow read, write: if false;
     }

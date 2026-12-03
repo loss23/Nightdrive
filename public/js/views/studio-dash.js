@@ -1,7 +1,7 @@
 // Studio desk: bookings, rooms, stats, studio profile.
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, dollarsToCents, centsToDollars } from '../ui.js';
 import { hourLabel, FEES } from '../logic.js';
-import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
+import { tabs, empty, field, statusChip, photoInput, wirePhotos, sellerPct, stripeText } from './parts.js';
 
 const TABS = [['bookings', 'Bookings'], ['rooms', 'Rooms'], ['stats', 'Stats'], ['profile', 'Profile']];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -60,6 +60,7 @@ async function rooms(ctx, params) {
           ${field('Deposit (%)', html`<input name="depositPct" type="number" min="10" max="100" required value="${r.depositPct ?? 50}">`, 'Paid online to lock the time.')}
           ${field('Minimum hours', html`<input name="minHours" type="number" min="1" max="12" required value="${r.minHours ?? 2}">`)}
         </div>
+        <p class="hint">Nightdrive keeps ${sellerPct('booking', ctx.feeBreak)}% of the deposit paid online, and Stripe takes about ${stripeText} per payment. The balance paid at the studio has no Nightdrive fee.</p>
         ${field('Gear and notes', html`<textarea name="gear" rows="3" maxlength="1500">${r.gear || ''}</textarea>`)}
         <label class="check"><input type="checkbox" name="active" ${r.active === false ? '' : 'checked'}> Taking bookings</label>
         <div class="row end">${list.length ? html`<a class="btn ghost" href="#/studio-dash?tab=rooms">Close</a>` : ''}<button class="btn">${r.id ? 'Save room' : 'Add room'}</button></div>
@@ -107,7 +108,7 @@ async function stats(ctx) {
       <div><dt>Deposits collected</dt><dd>${money(deposits)}</dd></div>
       <div><dt>Total booked value</dt><dd>${money(bookedValue)}</dd></div>
     </dl>
-    <p class="hint">Deposits are before fees: Nightdrive keeps ${FEES.bookingPct}% of each deposit and Stripe charges its card fee. Balances you collect at the studio aren’t charged.</p>
+    <p class="hint">Deposits are before fees: Nightdrive keeps ${sellerPct('booking', ctx.feeBreak)}% of each deposit and Stripe charges its card fee (<a href="#/payouts">fee details</a>). Balances you collect at the studio aren’t charged.</p>
     <h2 class="h2">Rooms, next 30 days</h2>
     ${perRoom.length ? html`<div class="tblwrap"><table class="tbl stats"><tbody>${perRoom.map(({ r, h }) => {
       const cap = openDays / 7 * 30 * ((s.closeHour ?? 24) - (s.openHour ?? 10));

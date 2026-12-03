@@ -1,9 +1,9 @@
 // Terms of Use. Plain-language terms that match how Nightdrive actually works (see server/logic.js for fees
 // and refund rules). Update EFFECTIVE when the text changes.
 import { html } from '../ui.js';
-import { FEES, ARTIST_FREE_CANCEL_HOURS, HOLD_MINUTES, MAX_TICKETS_PER_ORDER } from '../logic.js';
+import { FEES, STRIPE_PCT, STRIPE_FIXED, ARTIST_FREE_CANCEL_HOURS, HOLD_MINUTES, MAX_TICKETS_PER_ORDER } from '../logic.js';
 
-export const EFFECTIVE = 'December 2, 2026';
+export const EFFECTIVE = 'December 3, 2026';
 const CONTACT = 'Remunerativerecords@gmail.com';
 
 export function terms(ctx) {
@@ -34,10 +34,11 @@ export function terms(ctx) {
     </ul>`],
     ['sellers', 'For artists and studios: selling and fees', html`<ul>
       <li>Payments are processed by Stripe. To sell, you set up a payout account with Stripe and agree to Stripe’s terms. Money from your sales goes to your Stripe account, and Stripe pays it out to your bank.</li>
-      <li>Nightdrive keeps a fee from each sale: ${FEES.ticketPct}% of ticket sales, ${FEES.merchPct}% of merch sales and ${FEES.bookingPct}% of studio deposits. Stripe’s processing fees are also taken from your share. Free tickets and guest list tickets have no fee.</li>
+      <li>Nightdrive keeps a fee from each sale: ${FEES.ticketPct}% of ticket sales, ${FEES.merchPct}% of merch sales and ${FEES.bookingPct}% of studio deposits. Stripe’s processing fees (usually ${STRIPE_PCT}% + ${STRIPE_FIXED}¢ per payment in the US, set by Stripe) are also taken from your share. Free tickets and guest list tickets have no fee. Your Payouts page shows your rates and what you get on an example sale.</li>
+      <li>We may give a seller a lower fee (a price break), for example during a promotion, sometimes until a set date. A price break never raises a fee, and when it ends the standard rates above apply again. We’ll show any price break you have on your Payouts page.</li>
       <li>When you cancel a show, ticket buyers are refunded in full and our fee on those sales is returned too.</li>
       <li>You’re responsible for your shows, products and sessions: describing them accurately, delivering them, honoring age limits and venue rules, and any taxes on your sales.</li>
-      <li>Shows hosted under a group’s name (like RMP) are still sold through the account of the member who posts them.</li>
+      <li>Shows and merch under a group’s name (like RMP) are paid into the group’s own payout account when it has one, and otherwise to the member who posted them. The fee rates are the same.</li>
       <li>If you connect a Shopify store, those sales happen on Shopify under your store’s terms, and Nightdrive takes no fee on them. Only connect a public Storefront access token, never a private or Admin token.</li>
     </ul>`],
     ['door', 'Door staff', html`<p>Artists can invite people to check tickets in using a door link. Door staff can only check tickets in for the shows they’re invited to. Only share door links with people you trust, and turn off links you no longer need. Artists are responsible for the people they add to their door team.</p>`],
@@ -52,6 +53,7 @@ export function terms(ctx) {
       <li>Scrape, overload or interfere with Nightdrive.</li>
       <li>Use Nightdrive to scam, spam or harass anyone.</li>
     </ul>`],
+    ['tracking', 'Cookies and ad measurement', html`<p>Nightdrive uses cookies to keep you signed in. We may also use Meta’s pixel and Conversions API to measure our ads on Facebook and Instagram. When that’s on, Meta receives the pages you view and the checkouts and purchases you make, along with your browser details and, for purchases, a scrambled (hashed) copy of your email address, never the address itself or your card details. You can limit this with your browser’s privacy settings or an ad blocker, and in your Facebook or Instagram ad settings.</p>`],
     ['moderation', 'Moderation and ending accounts', html`<p>Admins can remove content, take down shows with no sales, and limit or close accounts that break these terms or put others at risk. You can stop using Nightdrive at any time; email us to close your account. If a seller account is closed, refunds owed to buyers still have to be honored.</p>`],
     ['disclaimers', 'Disclaimers', html`<p>Nightdrive is provided “as is”. We work to keep it running and secure, but we can’t promise it will always be available or error-free. Artists, studios and venues are independent; we don’t control their shows, products, rooms or conduct, and we’re not responsible for them.</p>`],
     ['liability', 'Limits on our liability', html`<p>To the extent the law allows, RMP isn’t liable for indirect or consequential losses, and our total liability to you for any claim is limited to the fees Nightdrive kept from your transactions in the 12 months before the claim, or $100 if that’s more. Nothing here limits rights you have under consumer protection law that can’t be waived.</p>`],

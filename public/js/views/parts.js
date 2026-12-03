@@ -1,6 +1,6 @@
 // Pieces shared across views.
 import { html, fmt, money, toast, busy, $ } from '../ui.js';
-import { toMs } from '../logic.js';
+import { toMs, FEES, FEE_KEYS, feePct, feeFor, stripeFeeEstimate, netEstimate, STRIPE_PCT, STRIPE_FIXED } from '../logic.js';
 import { isRmp } from '../brand.js';
 
 // Groups (RMP and any an admin creates). app.js keeps this map current.
@@ -105,5 +105,51 @@ export function wirePhotos(root, ctx) {
         hidden.value = url; img.src = url; img.hidden = false;
       } catch (e) { toast(e.message, 'bad'); }
     };
+  });
+}
+
+// ---------- seller fees ----------
+// What Nightdrive keeps on each kind of sale, any price break an admin gave this seller, and what the seller gets.
+const FEE_WHAT = { ticket: 'Tickets', merch: 'Merch', booking: 'Studio deposits' };
+const FEE_ONE = { ticket: 'ticket', merch: 'item', booking: 'deposit' };
+const FEE_SAMPLE = { ticket: 2000, merch: 3000, booking: 5000 };
+const pctText = p => `${Number(p.toFixed(2))}%`;
+export const stripeText = `${STRIPE_PCT}% + ${STRIPE_FIXED}¢`;
+const breakOn = brk => brk && (!brk.until || toMs(brk.until) > Date.now());
+const breakFor = (kind, brk) => breakOn(brk) && feePct(kind, brk) < FEES[FEE_KEYS[kind]];
+export const sellerPct = (kind, brk) => feePct(kind, brk);
+const untilText = brk => (brk.until ? ` until ${new Date(toMs(brk.until)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : '');
+
+// a full breakdown: for the payouts page and group payouts
+export function feeTable(kinds, brk) {
+  return html`<div class="tblwrap"><table class="tbl fees"><thead><tr><th>Sale</th><th class="num">Nightdrive fee</th><th class="num">Example</th><th class="num">You get about</th></tr></thead><tbody>
+    ${kinds.map(k => {
+      const pct = feePct(k, brk), amt = FEE_SAMPLE[k];
+      return html`<tr><td>${FEE_WHAT[k]}</td>
+        <td class="num">${breakFor(k, brk) ? html`<s class="muted">${pctText(FEES[FEE_KEYS[k]])}</s> ` : ''}${pctText(pct)}</td>
+        <td class="num">${money(amt)} ${FEE_ONE[k]}</td><td class="num">${money(netEstimate(amt, pct))}</td></tr>`;
+    })}</tbody></table></div>
+    <p class="hint">Stripe also takes its card fee from your share, usually ${stripeText} per payment in the US (<a href="https://stripe.com/pricing" target="_blank" rel="noopener">Stripe’s pricing</a>). The example assumes one item per payment. Free and guest list tickets have no fees, and Nightdrive’s fee is returned on refunds when a show is cancelled. Full details are in the <a href="#/terms#t-sellers">Terms</a>.</p>
+    ${breakNote(kinds, brk)}`;
+}
+export function breakNote(kinds, brk) {
+  const on = kinds.filter(k => breakFor(k, brk));
+  if (!on.length) return '';
+  return html`<p class="note good">Price break: ${on.map(k => `${FEE_WHAT[k].toLowerCase()} ${pctText(feePct(k, brk))}`).join(', ')} instead of the standard rate${untilText(brk)}.${brk.note ? ` ${brk.note.replace(/[.!?]?$/, ".")}` : ''}</p>`;
+}
+// a live line under a price field: <p data-net="ticket" data-pct="6" data-for="price">
+export function feeHint(kind, brk, forName = 'price') {
+  return html`<p class="hint feehint" data-net="${kind}" data-pct="${feePct(kind, brk)}" data-for="${forName}"></p>`;
+}
+export function wireFeeHints(root) {
+  root.querySelectorAll('[data-net]').forEach(p => {
+    const input = root.querySelector(`[name="${p.dataset.for}"]`), pct = Number(p.dataset.pct), kind = p.dataset.net;
+    const draw = () => {
+      const amt = Math.round((parseFloat(String(input?.value || '').replace(/[^0-9.]/g, '')) || 0) * 100);
+      p.textContent = !amt ? (kind === 'ticket' ? `Free tickets have no fees. Paid tickets: Nightdrive keeps ${pctText(pct)}, Stripe about ${stripeText} per payment.` : `Nightdrive keeps ${pctText(pct)} of each sale; Stripe takes about ${stripeText} per payment.`)
+        : `Nightdrive keeps ${pctText(pct)} (${money(feeFor(amt, pct))}) and Stripe about ${money(stripeFeeEstimate(amt))}, so you get about ${money(netEstimate(amt, pct))} when one ${FEE_ONE[kind]} is bought on its own.`;
+    };
+    input?.addEventListener('input', draw);
+    draw();
   });
 }

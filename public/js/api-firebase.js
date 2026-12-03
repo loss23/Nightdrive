@@ -196,6 +196,10 @@ export const api = {
   banUser: opts => call('banUser')(opts),
   unbanUser: key => call('unbanUser')({ key }),
   listMembers: () => call('listMembers', { fresh: true })(),
+  // price breaks: key is a seller uid or group_{gid}
+  feeBreak: async key => { try { return await one(`fees/${key}`); } catch { return null; } },
+  listFeeBreaks: async () => many(collection(db, 'fees')),
+  setFees: data => call('setFees')(data),
   listBans: async () => (await many(collection(db, 'bans'))).sort((a, b) => toMs(b.at) - toMs(a.at)),
   myBan: async uid => { try { return await one(`bans/${uid}`); } catch { return null; } },
 

@@ -148,6 +148,15 @@ Fees are set in `server/logic.js` (`FEES`). After editing that file, run `./sync
 
 Stripe charges its card fee to the seller's account directly, and refunds come out of the seller's account with your fee returned.
 
+**Price breaks:** an admin can lower one seller's fees in **Admin → Fees** (or from the Fees link on a member in Admin → Members). A break can only lower a rate, can end on a date, and applies to checkouts started after it's saved. It's stored in `fees/{uid}` or `fees/group_{gid}`; the seller sees it on their Payouts page. Sellers see their rates on the Payouts page, under price fields (with what they'd get), on their desk stats, and in the Terms.
+
+## Meta Pixel and Conversions API (optional)
+
+Off until you add the IDs. Both sides send the same event IDs, so Meta counts each checkout and sale once.
+
+1. **Pixel (browser):** put your Pixel ID in `public/firebase-config.js` as `metaPixelId`. Tracks PageView, ViewContent (show pages), AddToCart (merch), InitiateCheckout, CompleteRegistration and Purchase.
+2. **Conversions API (server):** in Cloudflare → the `nightdrive` Worker → Settings → Variables and Secrets, add **secrets** `META_PIXEL_ID` (same ID) and `META_CAPI_TOKEN` (Events Manager → your dataset → Settings → Conversions API → Generate access token). Optional `META_TEST_EVENT_CODE` while you check Events Manager → Test events; remove it after. The Worker sends InitiateCheckout when a checkout starts and Purchase from the Stripe webhook, with a hashed email, the browser's `_fbp`/`_fbc` cookies, IP and user agent. A Meta error never blocks a payment.
+
 ## Local development
 
 ```sh

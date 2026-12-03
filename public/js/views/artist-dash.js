@@ -1,7 +1,7 @@
 // Artist desk: shows (with guest lists and door check-in per show), stats, merch + orders, studio sessions, profile.
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer, cityAutocomplete } from '../ui.js';
 import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
-import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
+import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFeeHints, sellerPct, breakNote } from './parts.js';
 import { scanPanel, doorTab } from './door.js';
 
 const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
@@ -45,7 +45,7 @@ async function stats(ctx) {
       <div><dt>Merch sales</dt><dd>${money(merchGross)}</dd></div>
       <div><dt>Showed up</dt><dd>${fmt.pct(pastIn, pastSold)}</dd><span class="hint">of ticket holders at past shows</span></div>
     </dl>
-    <p class="hint">Sales are before fees: Nightdrive keeps ${FEES.ticketPct}% of tickets and ${FEES.merchPct}% of merch, and Stripe charges its card fee. ${toShip ? html`<a href="#/dash?tab=merch">${toShip} merch order${toShip > 1 ? 's' : ''} to ship.</a>` : ''}</p>
+    <p class="hint">Sales are before fees: Nightdrive keeps ${sellerPct('ticket', ctx.feeBreak)}% of tickets and ${sellerPct('merch', ctx.feeBreak)}% of merch, and Stripe charges its card fee (<a href="#/payouts">fee details</a>). ${toShip ? html`<a href="#/dash?tab=merch">${toShip} merch order${toShip > 1 ? 's' : ''} to ship.</a>` : ''}</p>
     <h2 class="h2">By show</h2>
     ${rows.length ? html`<div class="tblwrap"><table class="tbl stats"><thead><tr><th>Date</th><th>Show</th><th class="num">Page views</th><th>Tickets sold</th><th class="num">Checked in</th><th class="num">Sales</th></tr></thead><tbody>
       ${rows.map(s => {
@@ -143,6 +143,7 @@ function showForm(s, ctx) {
       ${field('Ticket price ($)', html`<input name="price" inputmode="decimal" value="${centsToDollars(s.price)}" placeholder="0 for free">`, 'Leave at 0 for a free RSVP show.')}
       ${field('Capacity', html`<input name="capacity" type="number" min="0" value="${s.capacity ?? ''}" placeholder="0 = no limit">`)}
     </div>
+    ${feeHint('ticket', ctx.feeBreak)}
     <div class="grid2">
       ${field('Genre', html`<input name="genre" maxlength="60" value="${s.genre ?? ctx.artist.genre ?? ''}">`)}
       ${field('Age requirement', html`<select name="ages">${[['', 'All ages'], ['18+', '18 and over'], ['21+', '21 and over']].map(([k, l]) => html`<option value="${k}" ${(s.ages || '') === k ? 'selected' : ''}>${l}</option>`)}</select>`, 'Fans see this before they buy.')}
@@ -156,6 +157,7 @@ function wireShowForm(ctx, s, root) {
   if (!f) return;
   f.scrollIntoView({ block: 'start' });
   wirePhotos(root, ctx);
+  wireFeeHints(f);
   f.onsubmit = e => {
     e.preventDefault();
     busy(e.submitter, async () => {
@@ -327,6 +329,7 @@ async function merch(ctx, params) {
         busy(e.target, async () => { await ctx.api.saveArtist({ shopify: { domain: '', token: '', collection: '' } }); await ctx.refresh(); ctx.go('#/dash?tab=merch&r=' + Date.now()); });
       });
       const f = $('#merchForm', root);
+      if (f) wireFeeHints(f);
       if (f) f.onsubmit = e => {
         e.preventDefault();
         busy(e.submitter, async () => {
@@ -358,11 +361,12 @@ function merchForm(m, ctx) {
     ${photoInput('photoURL', m.photoURL)}
     ${field('Name', html`<input name="name" required maxlength="80" value="${m.name || ''}">`)}
     ${mine.length ? field('Listed for', html`<select name="groupId"><option value="">${ctx.artist.name} (you)</option>${mine.map(g => html`<option value="${g}" ${m.groupId === g ? 'selected' : ''}>${ctx.groupMap[g].name}</option>`)}</select>`,
-      'Group merch shows on the group’s page (and the RMP site for RMP). Sales still go to your payout account.') : ''}
+      'Group merch shows on the group’s page (and the RMP site for RMP). Sales go to the group’s payout account if it has one, otherwise to yours.') : ''}
     <div class="grid2">
       ${field('Price ($)', html`<input name="price" required inputmode="decimal" value="${centsToDollars(m.price)}">`)}
       ${field('In stock', html`<input name="stock" type="number" min="0" value="${m.stock ?? ''}" placeholder="Blank = no limit">`)}
     </div>
+    ${feeHint('merch', ctx.feeBreak)}
     ${field('Sizes', html`<input name="sizes" value="${(m.sizes || []).join(', ')}" placeholder="S, M, L, XL">`, 'Separate with commas. Leave blank if there are no sizes.')}
     ${field('Description', html`<input name="desc" maxlength="1000" value="${m.desc || ''}">`)}
     <label class="check"><input type="checkbox" name="active" ${m.active === false ? '' : 'checked'}> Show it for sale</label>

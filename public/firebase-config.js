@@ -14,3 +14,7 @@ export const firebaseConfig = {
 // Address of the Cloudflare Worker that handles payments (and also serves a copy of the site).
 // Browsing, profiles and follows work without it; checkout, payouts and check-in need it.
 export const apiUrl = 'https://nightdrive.creynolds1126-2006.workers.dev';
+
+// Meta (Facebook/Instagram) Pixel ID for ad tracking. Leave empty to keep it off.
+// For server-side events too, add META_PIXEL_ID and the META_CAPI_TOKEN secret to the Worker.
+export const metaPixelId = '';

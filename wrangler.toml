@@ -24,3 +24,6 @@ ALLOWED_ORIGINS = "https://nightdrive.creynolds1126-2006.workers.dev"
 #   FIREBASE_SERVICE_ACCOUNT  whole JSON key from Firebase → Project settings → Service accounts
 #   STRIPE_SECRET_KEY         sk_test_… (later sk_live_…)
 #   STRIPE_WEBHOOK_SECRET     whsec_aaa,whsec_bbb (both webhook signing secrets, comma separated)
+#   META_PIXEL_ID             Meta Pixel (dataset) ID, optional: turns on server-side ad events with META_CAPI_TOKEN
+#   META_CAPI_TOKEN           Conversions API access token from Meta Events Manager (optional)
+#   META_TEST_EVENT_CODE      optional, from Events Manager → Test events, while testing

@@ -4,6 +4,7 @@ import { toMs } from '../logic.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, verifiedMark, inGroup } from './parts.js';
 import { groupsModal, banModal } from './admin.js';
 import { isRmp, RMP } from '../brand.js';
+import { addToCart } from '../meta.js';
 
 export async function list(ctx, params) {
   const artists = await ctx.api.listArtists();
@@ -168,6 +169,7 @@ export function wireMerch(ctx, { items = [], shop = null, name = '' }) {
     const line = cart.items.find(l => l.merchId === m.id && l.size === size);
     if (line) line.qty++; else cart.items.push({ merchId: m.id, size, qty: 1 });
     setCart(cart);
+    addToCart({ id: m.id, name: m.name, value: m.price });
     toast(`Added ${m.name}${size ? ` (${size})` : ''}.`, 'good');
     drawCartLink();
   });

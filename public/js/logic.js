@@ -17,6 +17,22 @@ export const cents = n => Math.round(Number(n) || 0);
 export const money = c => '$' + (cents(c) / 100).toLocaleString('en-US', { minimumFractionDigits: cents(c) % 100 ? 2 : 0, maximumFractionDigits: 2 });
 export const feeFor = (amount, pct) => Math.round(cents(amount) * pct / 100);
 
+// Price breaks: an admin can lower a seller's fees (fees/{uid} or fees/group_{gid}), optionally until a date.
+// A break can only lower a fee, never raise it.
+export const FEE_KEYS = { ticket: 'ticketPct', merch: 'merchPct', booking: 'bookingPct' };
+export function feePct(kind, override, nowMs = Date.now()) {
+  const k = FEE_KEYS[kind], base = FEES[k];
+  if (!override || (override.until && toMs(override.until) < nowMs)) return base;
+  const raw = override[k];
+  const v = Number(raw);
+  if (raw == null || raw === '' || !Number.isFinite(v)) return base;
+  return Math.max(0, Math.min(base, Math.round(v * 100) / 100));
+}
+// Stripe's standard US card pricing, for estimates shown to sellers (the real fee is set by Stripe)
+export const STRIPE_PCT = 2.9, STRIPE_FIXED = 30;
+export const stripeFeeEstimate = amount => (cents(amount) ? Math.round(cents(amount) * STRIPE_PCT / 100) + STRIPE_FIXED : 0);
+export const netEstimate = (amount, pct) => Math.max(0, cents(amount) - feeFor(amount, pct) - stripeFeeEstimate(amount));
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export function parseDay(date) {
   if (!DATE_RE.test(String(date))) return null;

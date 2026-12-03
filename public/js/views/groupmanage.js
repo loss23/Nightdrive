@@ -3,7 +3,7 @@
 // Site admins can manage every group.
 import { html, $, $$, fmt, toast, busy, avatar, confirmBox, modal, shrinkImage, timeAgo } from '../ui.js';
 import { toMs } from '../logic.js';
-import { field, tabs, empty } from './parts.js';
+import { field, tabs, empty, feeTable } from './parts.js';
 
 export const isGroupAdmin = (ctx, g) => !!ctx.user && (ctx.isAdmin || (g?.admins || []).includes(ctx.user.uid));
 const joinLink = (gid, token) => `${location.origin}${location.pathname}#/join/${gid}/${token}`;
@@ -79,6 +79,7 @@ export async function manage(ctx, params, id) {
   if (!g) throw new Error('This group doesn’t exist.');
   if (!isGroupAdmin(ctx, g)) throw new Error(`Only ${g.name}’s admins can manage it.`);
   const tab = ['profile', 'members', 'orders'].includes(params.tab) ? params.tab : 'profile';
+  const brk = tab === 'profile' ? await ctx.api.feeBreak(`group_${id}`).catch(() => null) : null;
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">${g.name}</h1><a class="linkish" href="#/group/${id}">Group page</a></div>
     ${tabs([['profile', 'Profile'], ['members', 'Members'], ['orders', 'Orders']], tab, `#/group/${id}/manage`)}
@@ -107,6 +108,7 @@ async function profileTab(ctx, pane, g, params) {
       <div class="paybox" id="gpay"><b>Payouts</b>
         <p class="muted" id="gpayText">${g.payoutsReady ? `Tickets for ${g.name} shows and ${g.name} merch are paid into the group’s own account.` : `Not set up. ${g.name} shows and merch are paid to the member who posts them.`}</p>
         <div class="row"><button type="button" class="btn ${g.payoutsReady ? 'ghost' : ''} sm" id="gpayGo">${g.payoutsReady ? 'Open Stripe dashboard' : 'Set up payouts'}</button>${params.payouts ? html`<button type="button" class="btn ghost sm" id="gpayCheck">Check status</button>` : ''}</div>
+        <details class="feebox"><summary>Fees on group sales</summary>${feeTable(['ticket', 'merch'], brk)}</details>
       </div>
       <details class="shopconnect" ${g.shopify?.domain || params.shop ? 'open' : ''}><summary>Shopify store (optional)</summary>
         <p class="muted">Show the group’s Shopify products on its page${g.id === 'rmp' ? ' and the RMP site' : ''}. Checkout, shipping and returns happen on Shopify.</p>

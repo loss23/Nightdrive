@@ -1,6 +1,7 @@
 // Admin desk: groups (like RMP), who's in them, verified artists, other admins, and forum moderation.
 import { html, $, $$, fmt, toast, busy, avatar, confirmBox, modal, shrinkImage, timeAgo } from '../ui.js';
-import { field, tabs, empty, groupBadges, verifiedMark, inGroup } from './parts.js';
+import { field, tabs, empty, groupBadges, verifiedMark, inGroup, stripeText } from './parts.js';
+import { FEES, FEE_KEYS, feePct, toMs } from '../logic.js';
 
 const slug = s => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
 
@@ -50,11 +51,11 @@ export async function page(ctx, params) {
   const tab = params.tab || 'members';
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Admin</h1></div>
-    ${tabs([['members', 'Members'], ['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['bans', 'Bans']], tab, '#/admin')}
+    ${tabs([['members', 'Members'], ['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['fees', 'Fees'], ['bans', 'Bans']], tab, '#/admin')}
     <div id="pane"><p class="muted">Loading…</p></div>
   </section>`);
   const pane = $('#pane');
-  await ({ members: membersTab, groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, bans: bansTab }[tab] || membersTab)(ctx, pane, params);
+  await ({ members: membersTab, groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, fees: feesTab, bans: bansTab }[tab] || membersTab)(ctx, pane, params);
 }
 
 function claim(ctx) {
@@ -243,6 +244,62 @@ async function forumTab(ctx, pane) {
   });
 }
 
+// ---------- price breaks on seller fees ----------
+const FEE_LABEL = { ticketPct: 'Tickets', merchPct: 'Merch', bookingPct: 'Deposits' };
+async function feesTab(ctx, pane, params) {
+  const [breaks, artists, studios, groups] = await Promise.all([ctx.api.listFeeBreaks(), ctx.api.listArtists(), ctx.api.listStudios(), ctx.api.listGroups()]);
+  if (ctx.stale()) return;
+  const now = Date.now(), byKey = Object.fromEntries(breaks.map(b => [b.id, b]));
+  const ed = params.edit ? (byKey[params.edit] || { id: params.edit }) : null;
+  const sellers = [
+    ['Artists', artists.map(a => [a.id, a.name])],
+    ['Studios', studios.map(s => [s.id, s.name])],
+    ['Groups', groups.map(g => [`group_${g.id}`, g.name])],
+  ];
+  const nameOf = key => sellers.flatMap(([, l]) => l).find(([k]) => k === key)?.[1] || byKey[key]?.sellerName || key;
+  const rate = (b, k) => {
+    const std = FEES[k], v = b[k];
+    return v == null ? html`<span class="muted">${std}%</span>` : html`<s class="muted">${std}%</s> <b>${v}%</b>`;
+  };
+  const ended = b => b.until && toMs(b.until) < now;
+  pane.innerHTML = String(html`
+    <form class="card form" id="feeForm"><h2 class="h2 flush">${ed && byKey[ed.id] ? `Price break for ${nameOf(ed.id)}` : 'Give a price break'}</h2>
+      <p class="muted">Lower what Nightdrive keeps from one seller’s sales. Leave a box empty to keep the standard rate. Standard: tickets ${FEES.ticketPct}%, merch ${FEES.merchPct}%, studio deposits ${FEES.bookingPct}%. Stripe’s card fee (about ${stripeText}) isn’t ours to change. The new rate applies to checkouts that start after you save.</p>
+      ${field('Seller', html`<select name="key" required><option value="">Choose a seller…</option>${sellers.map(([label, list]) => list.length ? html`<optgroup label="${label}">${list.map(([k, n]) => html`<option value="${k}" ${ed?.id === k ? 'selected' : ''}>${n}</option>`)}</optgroup>` : '')}</select>`)}
+      <div class="grid3">
+        ${Object.entries(FEE_LABEL).map(([k, l]) => field(`${l} (%)`, html`<input name="${k}" type="number" min="0" max="${FEES[k]}" step="0.1" value="${ed?.[k] ?? ''}" placeholder="${FEES[k]}">`))}
+      </div>
+      <div class="grid2">
+        ${field('Ends (optional)', html`<input name="until" type="date" value="${ed?.until ? new Date(toMs(ed.until)).toISOString().slice(0, 10) : ''}">`, 'Back to standard rates after this day. Leave empty for no end date.')}
+        ${field('Note (the seller sees this)', html`<input name="note" maxlength="200" value="${ed?.note || ''}" placeholder="Launch promo, first 3 months">`)}
+      </div>
+      <div class="row end">${ed ? html`<a class="btn ghost" href="#/admin?tab=fees">Cancel</a>` : ''}<button class="btn">Save price break</button></div>
+    </form>
+    <h2 class="h2">Price breaks (${breaks.length})</h2>
+    ${breaks.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Seller</th><th class="num">Tickets</th><th class="num">Merch</th><th class="num">Deposits</th><th>Ends</th><th>Note</th><th></th></tr></thead><tbody>
+      ${breaks.sort((a, b) => nameOf(a.id).localeCompare(nameOf(b.id))).map(b => html`<tr class="${ended(b) ? 'muted' : ''}">
+        <td><b>${nameOf(b.id)}</b><br><span class="small muted">${b.kind === 'group' ? 'Group' : b.kind === 'studio' ? 'Studio' : 'Artist'}</span></td>
+        <td class="num">${rate(b, 'ticketPct')}</td><td class="num">${rate(b, 'merchPct')}</td><td class="num">${rate(b, 'bookingPct')}</td>
+        <td>${b.until ? html`${fmt.date(b.until)}${ended(b) ? html` <span class="chip">Ended</span>` : ''}` : html`<span class="muted">No end</span>`}</td>
+        <td class="small">${b.note || ''}</td>
+        <td class="acts"><a href="#/admin?tab=fees&edit=${b.id}">Edit</a> <button class="linkish" data-feeoff="${b.id}">Remove</button></td></tr>`)}
+    </tbody></table></div>` : empty('No price breaks. Every seller pays the standard rates.')}`);
+  $('#feeForm').onsubmit = e => {
+    e.preventDefault();
+    const f = e.target, data = { key: f.key.value, until: f.until.value || null, note: f.note.value.trim() };
+    for (const k of Object.keys(FEE_LABEL)) data[k] = f[k].value === '' ? null : Number(f[k].value);
+    busy(e.submitter, async () => {
+      const r = await ctx.api.setFees(data);
+      toast(r.cleared ? `${nameOf(data.key)} is back on standard rates.` : `Price break saved for ${nameOf(data.key)}.`, 'good');
+      ctx.go('#/admin?tab=fees&r=' + Date.now());
+    });
+  };
+  $$('[data-feeoff]').forEach(b => b.onclick = async () => {
+    if (!await confirmBox(`Put ${nameOf(b.dataset.feeoff)} back on standard rates?`, 'Remove price break', true)) return;
+    busy(b, async () => { await ctx.api.setFees({ key: b.dataset.feeoff }); toast('Price break removed.', 'good'); ctx.go('#/admin?tab=fees&r=' + Date.now()); });
+  });
+}
+
 async function bansTab(ctx, pane) {
   const bans = await ctx.api.listBans();
   if (ctx.stale()) return;
@@ -301,7 +358,7 @@ async function membersTab(ctx, pane, params) {
       <td>${tags(m)}${m.providers?.length ? html`<br><span class="small muted">${m.providers.join(', ')}</span>` : ''}</td>
       <td>${m.joinedAt ? fmt.date(m.joinedAt) : html`<span class="muted">Unknown</span>`}</td>
       <td>${m.lastSignIn ? timeAgo(m.lastSignIn) : html`<span class="muted">Unknown</span>`}</td>
-      <td class="acts">${m.artist ? html`<a href="#/artist/${m.uid}">Artist page</a> ` : ''}${m.studio ? html`<a href="#/studio/${m.uid}">Studio</a> ` : ''}
+      <td class="acts">${m.artist ? html`<a href="#/artist/${m.uid}">Artist page</a> ` : ''}${m.studio ? html`<a href="#/studio/${m.uid}">Studio</a> ` : ''}${m.artist || m.studio ? html`<a href="#/admin?tab=fees&edit=${m.uid}">Fees</a> ` : ''}
         ${m.uid === ctx.user.uid ? '' : m.banned ? html`<button class="linkish" data-unban="${m.banned}">Lift ban</button>` : html`<button class="linkish" data-mban="${m.uid}">Ban</button>`}</td></tr>`)}`)
       : String(html`<tr><td colspan="5" class="muted">No members match.</td></tr>`);
     $$('[data-mban]', pane).forEach(b => b.onclick = () => { const m = members.find(x => x.uid === b.dataset.mban); banModal(ctx, { uid: m.uid, name: m.name || m.email, isArtist: !!m.artist }, () => ctx.go(`#/admin?tab=members&kind=${kind}&r=${Date.now()}`)); });

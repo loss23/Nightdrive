@@ -3,6 +3,7 @@ import { html, $, $$, fmt, money, avatar, toast, modal, raw } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
 import { stubList, tabs, empty, statusChip } from './parts.js';
+import { purchase } from '../meta.js';
 
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
@@ -59,7 +60,8 @@ export async function me(ctx, params) {
 
 // Stripe sends people back here after paying.
 export async function paid(ctx, params) {
-  const { kind, id } = params;
+  const { kind, id, sid } = params;
+  purchase(sid);
   let msg = 'Payment received.', next = '#/me';
   if (kind === 'ticket') { msg = 'You’re going. Your tickets are in My stuff.'; next = '#/me?tab=tickets'; }
   if (kind === 'merch') { localStorage.removeItem('bl_cart'); msg = 'Order placed. The artist will ship it to the address you entered.'; next = '#/me?tab=merch'; }

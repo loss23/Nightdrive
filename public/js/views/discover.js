@@ -4,6 +4,7 @@ import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref } from './parts.js';
 import { parallax } from '../cosmos.js';
 import { isRmp } from '../brand.js';
+import { viewContent } from '../meta.js';
 
 const LOC = 'bl_loc';
 const getLoc = ctx => {
@@ -187,6 +188,7 @@ export async function show(ctx, params, id) {
   const [artist, more, mine] = await Promise.all([ctx.api.getArtist(s.artistId), ctx.api.showsByArtist(s.artistId), ctx.api.myTickets()]);
   if (ctx.stale()) return;
   ctx.api.recordView(id);
+  viewContent({ id, name: s.title, value: s.price || 0, type: 'product' });
   const left = s.capacity ? Math.max(0, s.capacity - (s.sold || 0)) : null;
   const past = toMs(s.startsAt) < Date.now() - 3 * 3600e3;
   const myT = mine.filter(t => t.showId === id && t.status !== 'refunded');

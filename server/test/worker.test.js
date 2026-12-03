@@ -123,7 +123,7 @@ test('API: studio booking end to end with signed webhook', async () => {
   assert.equal(sess['line_items[0][price_data][unit_amount]'], '9000');
   assert.equal(sess['payment_intent_data[application_fee_amount]'], '720');
   assert.equal(sess['payment_intent_data[transfer_data][destination]'], undefined);
-  assert.equal(sess.success_url, `https://loss23.github.io/Nightdrive/#/paid?kind=booking&id=${r.json.bookingId}`);
+  assert.equal(sess.success_url, `https://loss23.github.io/Nightdrive/#/paid?kind=booking&id=${r.json.bookingId}&sid={CHECKOUT_SESSION_ID}`);
   assert.equal((await get(`bookings/${r.json.bookingId}`)).status, 'held');
   // overlapping request is refused while held
   await db.doc('artists/art2').set({ name: 'Other' });

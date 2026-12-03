@@ -420,3 +420,68 @@ test('listMembers: admin-only; merges sign-in accounts with profiles, artists, s
   assert.equal(r2.accountsOk, false);
   assert.ok(r2.members.some(x => x.uid === 'f1'));
 });
+
+test('Meta Conversions API: InitiateCheckout at checkout and one Purchase per payment, with hashed email and the same event IDs', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [];
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://app.test', now: () => NOW, meta: { pixelId: '123', token: 'tok', send: async b => sent.push(b) } });
+  db.put('artists/art1', { name: 'Nova' });
+  db.put('payouts/art1', { stripeAccountId: 'acct_art', ready: true });
+  db.put('shows/s1', { artistId: 'art1', artistName: 'Nova', title: 'Release', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 2000, capacity: 100, sold: 0 });
+  const buyer = { uid: 'f1', name: 'Jay', email: 'Jay@Example.com', ip: '1.2.3.4', ua: 'Mozilla/5.0' };
+  const r = await h.checkout(buyer, { kind: 'ticket', showId: 's1', qty: 2, meta: { eventId: 'ic_abc', fbp: 'fb.1.1.1', fbc: 'fb.1.1.click', url: 'https://app.test/#/show/s1' } });
+  assert.equal(r.value, 4000);
+  const ic = sent[0].data[0];
+  assert.equal(ic.event_name, 'InitiateCheckout');
+  assert.equal(ic.event_id, 'ic_abc');
+  assert.equal(ic.custom_data.value, 40);
+  assert.deepEqual(ic.custom_data.content_ids, ['s1']);
+  assert.equal(ic.user_data.em[0].length, 64); // sha-256 of the lowercased email, never the email itself
+  assert.notEqual(ic.user_data.em[0], 'jay@example.com');
+  const sess = stripe.calls.sessions.at(-1);
+  assert.match(sess.success_url, /sid=\{CHECKOUT_SESSION_ID\}/);
+  assert.equal(sess.metadata.m_fbp, 'fb.1.1.1');
+  const ev = { type: 'checkout.session.completed', data: { object: { ...sess, id: sess.id || 'cs_1', payment_status: 'paid', amount_total: 4000, payment_intent: 'pi_1', customer_details: { email: 'jay@example.com' } } }, account: 'acct_art' };
+  await h.handleEvent(ev);
+  await h.handleEvent(ev); // Stripe retries: still one Purchase
+  const purchases = sent.flatMap(b => b.data).filter(e => e.event_name === 'Purchase');
+  assert.equal(purchases.length, 1);
+  assert.equal(purchases[0].event_id, `purchase_${ev.data.object.id}`);
+  assert.equal(purchases[0].custom_data.value, 40);
+  assert.equal(purchases[0].custom_data.num_items, 2);
+  assert.equal(purchases[0].user_data.fbc, 'fb.1.1.click');
+  assert.equal(purchases[0].user_data.client_ip_address, '1.2.3.4');
+  // a Meta outage never breaks checkout
+  const h2 = makeHandlers({ db, stripe, FieldValue, appUrl: '', now: () => NOW, meta: { pixelId: '1', token: 't', send: async () => { throw new Error('down'); } } });
+  assert.ok((await h2.checkout(buyer, { kind: 'ticket', showId: 's1', qty: 1 })).url);
+  // without Meta settings nothing is sent and no extra metadata is stored
+  const h3 = makeHandlers({ db, stripe, FieldValue, appUrl: '', now: () => NOW });
+  await h3.checkout(buyer, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(stripe.calls.sessions.at(-1).metadata.m_fbp, undefined);
+});
+
+test('price breaks: admins lower a seller’s fee (never raise it), checkout uses it, and it ends on its date', async () => {
+  const db = makeDb(), stripe = makeStripe();
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: '', now: () => NOW });
+  db.put('artists/art1', { name: 'Nova' });
+  db.put('payouts/art1', { stripeAccountId: 'acct_art', ready: true });
+  db.put('admins/boss', { email: 'b@x.com' });
+  db.put('shows/s1', { artistId: 'art1', artistName: 'Nova', title: 'Release', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 2000, capacity: 100, sold: 0 });
+  const fan = { uid: 'f1', email: 'f@x.com' };
+  const fee = () => stripe.calls.sessions.at(-1).payment_intent_data.application_fee_amount;
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(fee(), 120); // standard 6%
+  await assert.rejects(h.setFees({ uid: 'art1' }, { key: 'art1', ticketPct: 0 }), /Only admins/);
+  await assert.rejects(h.setFees({ uid: 'boss' }, { key: 'art1', ticketPct: 9 }), /only be lowered/);
+  await h.setFees({ uid: 'boss' }, { key: 'art1', ticketPct: 3, note: 'Launch deal', until: new Date(NOW + 10 * 86400e3).toISOString().slice(0, 10) });
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(fee(), 60);
+  assert.equal(db.read('fees/art1').sellerName, 'Nova');
+  // after the end date, back to standard
+  const later = makeHandlers({ db, stripe, FieldValue, appUrl: '', now: () => NOW + 20 * 86400e3 });
+  db.put('shows/s2', { artistId: 'art1', title: 'Later', venue: 'Hall', startsAt: NOW + 30 * 86400e3, price: 2000, capacity: 100, sold: 0 });
+  await later.checkout(fan, { kind: 'ticket', showId: 's2', qty: 1 });
+  assert.equal(fee(), 120);
+  // clearing every field removes the break
+  assert.deepEqual(await h.setFees({ uid: 'boss' }, { key: 'art1' }), { cleared: true });
+  assert.equal(db.read('fees/art1'), undefined);
+});

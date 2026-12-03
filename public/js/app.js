@@ -19,14 +19,16 @@ import * as tonight from './views/tonight.js';
 import * as legal from './views/legal.js';
 import * as gm from './views/groupmanage.js';
 import { setGroupMap } from './views/parts.js';
+import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
 
 const cosmos = startCosmos();
 enableTilt();
 
 // Shared state every view can read: who is signed in and which profiles they have.
+meta.instrument(api);
 export const ctx = {
-  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [], lineupInvites: 0, ban: null,
+  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [], lineupInvites: 0, ban: null, feeBreak: null,
   get roles() { return this.profile?.roles || []; },
   async refresh() {
     const u = api.user;
@@ -40,8 +42,9 @@ export const ctx = {
       ]);
       this.soonTickets = tonight.soonTickets(tix);
       this.doorTeams = teams;
+      this.feeBreak = this.artist || this.studio ? await api.feeBreak(u.uid).catch(() => null) : null;
       this.lineupInvites = this.artist ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
-    } else { this.profile = this.artist = this.studio = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; }
+    } else { this.profile = this.artist = this.studio = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; this.feeBreak = null; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
     this.groupMap = Object.fromEntries(this.groups.map(g => [g.id, g]));
     setGroupMap(this.groupMap);
@@ -178,6 +181,7 @@ async function route() {
         ${rules ? html`<p class="muted">Try again in a minute. If it keeps happening, the site’s database rules may need updating${ctx.isAdmin ? ': publish the latest firestore.rules in the Firebase console' : ''}.</p>` : ''}
         <a class="btn" href="#/">Go to shows</a></section>`;
     }
+    meta.pageView();
     main.focus({ preventScroll: true });
     if (!params.keep) window.scrollTo(0, 0);
     return;
