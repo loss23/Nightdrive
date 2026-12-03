@@ -17,14 +17,14 @@ export const rmpBadge = name => isRmp(name) ? html`<span class="rmpbadge" title=
 // Age badge for 18+ and 21+ shows (nothing for all ages).
 export const agesBadge = (ages, cls = '') => ['18+', '21+'].includes(ages) ? html`<span class="ages ${cls}" title="${ages === '21+' ? '21 and over' : '18 and over'}. Bring ID.">${ages}</span>` : '';
 
-export function stub(s, { dist = null, mine = false } = {}) {
+export function stub(s, { dist = null, mine = false, hideArtist = false } = {}) {
   const left = s.capacity ? s.capacity - (s.sold || 0) : null;
   const status = s.status === 'cancelled' ? 'Cancelled' : left === 0 ? 'Sold out' : left != null && left <= Math.max(10, s.capacity * 0.1) ? `${left} left` : null;
   const past = toMs(s.startsAt) < Date.now() - 6 * 3600e3;
   return html`<a class="stub ${status === 'Sold out' || s.status === 'cancelled' || past ? 'dim' : ''}" href="#/show/${s.id}"><span class="sheen" aria-hidden="true"></span>
     <span class="tear" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></span>
     <span class="sbody">
-      <span class="sartist">${s.artistName}${rmpBadge(s.artistName)}</span>
+      ${hideArtist ? '' : html`<span class="sartist">${s.artistName}${rmpBadge(s.artistName)}</span>`}
       <span class="stitle">${s.title}</span>
       <span class="smeta">${fmt.time(s.startsAt)} at ${s.venue}${dist != null ? html`<span class="dist">${fmt.miles(dist)}</span>` : ''}</span>
       <span class="sfoot"><span class="price">${s.price ? money(s.price) : 'Free'}</span>${agesBadge(s.ages)}${status ? html`<span class="flag">${status}</span>` : ''}${mine ? html`<span class="flag ink">Your show</span>` : ''}${past ? html`<span class="flag">Past</span>` : ''}</span>
@@ -41,7 +41,7 @@ export function stubList(shows, opts = {}) {
     if (groups.at(-1)?.key !== key) groups.push({ key, items: [] });
     groups.at(-1).items.push(s);
   }
-  return html`${groups.map(g => html`<section class="daygroup"><h2 class="dayhead">${g.key}</h2><div class="stubs">${g.items.map(s => stub(s, { dist: opts.dist?.(s), mine: opts.mine?.(s) }))}</div></section>`)}`;
+  return html`${groups.map(g => html`<section class="daygroup"><h2 class="dayhead">${g.key}</h2><div class="stubs">${g.items.map(s => stub(s, { dist: opts.dist?.(s), mine: opts.mine?.(s), hideArtist: opts.hideArtist }))}</div></section>`)}`;
 }
 
 export async function followButton(ctx, artist, el) {

@@ -33,6 +33,10 @@ export async function list(ctx, params) {
   draw();
 }
 
+const LINK_NAMES = { 'instagram.com': 'Instagram', 'youtube.com': 'YouTube', 'youtu.be': 'YouTube', 'tiktok.com': 'TikTok', 'soundcloud.com': 'SoundCloud',
+  'bandcamp.com': 'Bandcamp', 'music.apple.com': 'Apple Music', 'x.com': 'X', 'twitter.com': 'X', 'facebook.com': 'Facebook', 'open.spotify.com': 'Spotify', 'linktr.ee': 'Linktree' };
+const linkName = u => { const h = u.hostname.replace(/^www\./, ''); return LINK_NAMES[h] || LINK_NAMES[h.split('.').slice(-2).join('.')] || h; };
+
 export async function artist(ctx, params, id) {
   const a = await ctx.api.getArtist(id);
   if (!a) throw new Error('This artist doesn’t have a profile.');
@@ -43,35 +47,49 @@ export async function artist(ctx, params, id) {
   const forSale = merch.filter(m => m.active !== false);
   const own = ctx.user?.uid === id;
 
-  ctx.main.innerHTML = String(html`<section class="page">
+  const sp = spotifyInfo(a.spotify);
+  const links = String(a.links || '').split(/[\s,]+/).filter(l => /^https?:\/\//.test(l)).map(l => { try { return new URL(l); } catch { return null; } }).filter(Boolean);
+  const stat = (n, one, many) => html`<li><b>${n}</b> ${n === 1 ? one : many}</li>`;
+  ctx.main.innerHTML = String(html`<section class="page artistpage">
     <header class="profile">
       ${avatar(a.name, a.photoURL, 'xl')}
       <div>
         <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
-        <p class="muted">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name)}${isRmp(a.name) ? html` <a class="rmpbadge lg" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP artist</a>` : ''}</p>
-        <p class="counts"><span id="fc">${followers}</span> followers, ${upcoming.length} upcoming show${upcoming.length === 1 ? '' : 's'}, ${played} played</p>
-        <div class="row"><span id="follow"></span>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups and verified</button>` : ''}</div>
+        <p class="ameta">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name)}${isRmp(a.name) ? html`<a class="rmpbadge" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP</a>` : ''}</p>
+        <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming show', 'upcoming shows')}${played ? stat(played, 'show played', 'shows played') : ''}</ul>
+        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>` : ''}</div>
       </div>
     </header>
-    ${a.bio ? html`<p class="prose">${a.bio}</p>` : ''}
-    ${(() => { const sp = spotifyInfo(a.spotify); return sp ? html`<section class="listen" aria-label="Listen to ${a.name}">${spotifyPlayer(sp, `${a.name} on Spotify`)}<a class="btn ghost spotify-btn" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a></section>` : ''; })()}
-    ${a.links ? html`<p class="links">${a.links.split(/[\s,]+/).filter(l => /^https?:\/\//.test(l)).map(l => html`<a href="${l}" target="_blank" rel="noopener">${new URL(l).hostname.replace('www.', '')}</a>`)}</p>` : ''}
-    <h2 class="h2">Upcoming shows</h2>
-    ${upcoming.length ? stubList(upcoming) : empty(own ? 'You have no upcoming shows.' : `${a.name} has no shows on the calendar right now. Follow to see new ones in My stuff.`, own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}
-    <h2 class="h2">Merch</h2>
+
+    ${a.bio || links.length || sp ? html`<section class="about" aria-label="About ${a.name}">
+      ${a.bio ? html`<p class="prose">${a.bio}</p>` : ''}
+      ${links.length ? html`<p class="links">${links.map(u => html`<a class="pill" href="${u.href}" target="_blank" rel="noopener">${linkName(u)}</a>`)}</p>` : ''}
+      ${sp ? html`<div class="listen">${spotifyPlayer(sp, `${a.name} on Spotify`)}</div>` : ''}
+    </section>` : own ? html`<p class="note">Add a bio, links and your Spotify in <a href="#/dash?tab=profile">your profile</a>.</p>` : ''}
+
+    <h2 class="h2">Shows</h2>
+    ${upcoming.length ? stubList(upcoming, { hideArtist: true })
+      : empty(own ? 'You have no upcoming shows.' : 'No shows on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}
+
+    ${forSale.length || own ? html`<h2 class="h2">Merch</h2>` : ''}
     ${forSale.length ? html`<div class="merch">${forSale.map(m => {
       const out = m.stock != null && m.stock !== '' && Number(m.stock) <= 0;
       return html`<form class="item" data-id="${m.id}">
-        <div class="pic">${m.photoURL ? html`<img src="${m.photoURL}" alt="" loading="lazy">` : html`<span aria-hidden="true">${m.name.slice(0, 1)}</span>`}</div>
-        <b>${m.name}</b><span class="price">${money(m.price)}</span>
+        <div class="pic ${m.photoURL ? '' : 'noimg'}">${m.photoURL ? html`<img src="${m.photoURL}" alt="" loading="lazy">` : html`<span aria-hidden="true">${m.name.slice(0, 1)}</span>`}</div>
+        <span class="iname"><b>${m.name}</b><span class="price">${money(m.price)}</span></span>
         ${m.desc ? html`<span class="muted small">${m.desc}</span>` : ''}
         ${out ? html`<span class="flag">Sold out</span>` : html`<div class="row tight">
           ${m.sizes?.length ? html`<select name="size" aria-label="Size" required><option value="">Size</option>${m.sizes.map(z => html`<option>${z}</option>`)}</select>` : ''}
           <button class="btn sm">Add to cart</button></div>`}
       </form>`;
-    })}</div>` : empty(own ? 'Add merch from your Artist desk.' : 'No merch for sale yet.')}
+    })}</div>` : own ? empty('Add merch from your Artist desk.', html`<a class="btn" href="#/dash?tab=merch">Add merch</a>`) : ''}
   </section>`);
 
+  $('#shareArtist').onclick = async () => {
+    const url = location.href.split('?')[0];
+    if (navigator.share) { try { await navigator.share({ title: a.name, text: `${a.name} on Nightdrive`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { prompt('Copy this link:', url); }
+  };
   followButton(ctx, a, $('#follow'));
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/artist/${id}?r=${Date.now()}`)));
   $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });

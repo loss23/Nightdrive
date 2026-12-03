@@ -802,3 +802,32 @@ h1 .verified { font-size: .5em; }
 }
 
 .row.between { justify-content: space-between; align-items: center; }
+
+/* ---------- artist page ---------- */
+.artistpage { max-width: 980px; }
+.artistpage .profile { margin-bottom: 22px; }
+.ameta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; color: var(--muted); font-size: 17px; }
+.ameta .grpbadge, .ameta .rmpbadge { margin-left: 8px; }
+.astats { display: flex; flex-wrap: wrap; gap: 4px 22px; list-style: none; margin: 10px 0 14px; padding: 0; color: var(--muted); font-size: 15px; }
+.astats b { color: var(--text); font: 400 22px/1 var(--display); letter-spacing: .02em; margin-right: 2px; }
+.about { display: grid; gap: 14px; padding: 20px 22px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }
+.about .prose { margin: 0; font-size: 17px; max-width: 68ch; }
+.about .listen { margin: 0; }
+.pill { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--edge); color: var(--text); text-decoration: none; font-weight: 600; font-size: 14px; }
+.pill:hover { border-color: var(--magenta); color: var(--text); }
+.links { gap: 8px; margin: 0; }
+.artistpage .stubs { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.artistpage .merch { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
+.item .pic.noimg { aspect-ratio: auto; height: 88px; font-size: 38px; margin-bottom: 6px; }
+.iname { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.iname b { font-size: 16px; }
+@media (max-width: 720px) {
+  .ameta { font-size: 15px; }
+  .astats { gap: 4px 16px; margin: 8px 0 12px; }
+  .astats b { font-size: 19px; }
+  .about { padding: 16px; }
+  .about .prose { font-size: 16px; }
+  .item .pic.noimg { height: 64px; font-size: 30px; }
+  .artistpage .merch { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .iname { flex-direction: column; gap: 2px; }
+}
