@@ -1,5 +1,5 @@
 // Admin desk: groups (like RMP), who's in them, verified artists, other admins, and forum moderation.
-import { html, $, $$, toast, busy, avatar, confirmBox, modal, shrinkImage, timeAgo } from '../ui.js';
+import { html, $, $$, fmt, toast, busy, avatar, confirmBox, modal, shrinkImage, timeAgo } from '../ui.js';
 import { field, tabs, empty, groupBadges, verifiedMark, inGroup } from './parts.js';
 
 const slug = s => String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
@@ -57,6 +57,7 @@ async function groupsTab(ctx, pane, params) {
   if (ctx.stale()) return;
   const count = g => artists.filter(a => inGroup(a, g)).length;
   const editing = params.edit ? groups.find(g => g.id === params.edit) : params.new ? {} : null;
+  const orders = editing?.id ? await ctx.api.groupOrders(editing.id).catch(() => []) : [];
   pane.innerHTML = String(html`
     ${editing ? html`<form class="card form" id="gform">
         <h2 class="h2">${editing.id ? `Edit ${editing.name}` : 'New group'}</h2>
@@ -70,6 +71,10 @@ async function groupsTab(ctx, pane, params) {
           ${field('Badge color', html`<input name="color" type="color" value="${editing.color || '#a875ff'}">`)}
         </div>
         ${field('Logo (optional)', html`<input name="logo" type="file" accept="image/*">`, editing.logoURL ? 'Leave empty to keep the current logo.' : '')}
+        ${editing.id ? html`<div class="paybox" id="gpay"><b>Payouts for ${editing.name}</b>
+          <p class="muted" id="gpayText">${editing.payoutsReady ? `Tickets for ${editing.name} shows and ${editing.name} merch are paid into the group’s own account.` : `Not set up. ${editing.name} shows and merch are paid to the member who posts them.`}</p>
+          <div class="row"><button type="button" class="btn ${editing.payoutsReady ? 'ghost' : ''} sm" id="gpayGo">${editing.payoutsReady ? 'Open Stripe dashboard' : 'Set up payouts'}</button>${params.payouts ? html`<button type="button" class="btn ghost sm" id="gpayCheck">Check status</button>` : ''}</div>
+        </div>` : ''}
         <details class="shopconnect" ${editing.shopify?.domain || params.shop ? 'open' : ''}><summary>Shopify store (optional)</summary>
           <p class="muted">Show the group’s Shopify products on its page (and the RMP site, for RMP). Checkout, shipping and returns happen on Shopify.</p>
           <div class="grid2">
@@ -81,11 +86,33 @@ async function groupsTab(ctx, pane, params) {
         <div class="row end"><a class="btn ghost" href="#/admin?tab=groups">Cancel</a><button class="btn">${editing.id ? 'Save group' : 'Create group'}</button></div>
       </form>`
     : html`<div class="row"><a class="btn" href="#/admin?tab=groups&new=1">New group</a></div>`}
+    ${editing?.id ? html`<section class="card gorders"><h2 class="h2 flush">${editing.name} merch orders (${orders.length})</h2>
+      ${orders.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Order</th><th>Items</th><th>Ship to</th><th>Status</th><th></th></tr></thead><tbody>
+        ${orders.map(o => html`<tr><td>${fmt.date(o.createdAt)}<br><span class="small muted">${o.fanName || o.email || 'Fan'}</span></td>
+          <td>${o.lines.map(l => `${l.qty} × ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td>
+          <td>${o.shipping ? html`${o.shipping.name}<br><span class="small muted">${[o.shipping.address?.line1, o.shipping.address?.city, o.shipping.address?.state, o.shipping.address?.postal_code].filter(Boolean).join(', ')}</span>` : html`<span class="muted">Not given</span>`}</td>
+          <td>${o.status === 'shipped' ? html`Shipped${o.tracking ? html`<br><span class="small muted">${o.tracking}</span>` : ''}` : 'Paid, to ship'}</td>
+          <td class="acts">${o.status === 'paid' ? html`<button class="linkish" data-gship="${o.id}">Mark shipped</button>` : ''}</td></tr>`)}
+      </tbody></table></div>` : html`<p class="muted">No orders yet. Paid orders for ${editing.name} merch show here, with the shipping address.</p>`}</section>` : ''}
     ${groups.length ? html`<ul class="grouplist">${groups.map(g => html`<li class="card">
         ${g.logoURL ? html`<img class="glogo" src="${g.logoURL}" alt="">` : html`<span class="glogo dot" style="--gc:${g.color || '#a875ff'}"></span>`}
         <div><b>${g.name}</b>${g.fullName ? html` <span class="muted">${g.fullName}</span>` : ''}<br><span class="small muted">${count(g.id)} artist${count(g.id) === 1 ? '' : 's'}</span></div>
         <div class="acts"><a href="#/group/${g.id}">View</a> <a href="#/admin?tab=artists&group=${g.id}">Members</a> <a href="#/admin?tab=groups&edit=${g.id}">Edit</a> <button class="linkish" data-delg="${g.id}">Delete</button></div>
       </li>`)}</ul>` : empty('No groups yet. Create one, then add artists to it from the Artists tab.')}`);
+  const gpayCheck = async () => {
+    const st = await ctx.api.payoutInfo({ groupId: editing.id });
+    $('#gpayText').textContent = st.ready ? `Payouts are on. ${editing.name} shows and merch are paid into the group’s own account.`
+      : st.hasAccount ? 'Stripe is still checking the details, or more information is needed. Continue setup to finish.' : 'Not set up yet.';
+    if (st.ready) { $('#gpayGo').textContent = 'Open Stripe dashboard'; $('#gpayGo').classList.add('ghost'); }
+    return st;
+  };
+  $('#gpayGo')?.addEventListener('click', e => busy(e.currentTarget, async () => {
+    if (!editing.payoutsReady && !await confirmBox(`Set up a Stripe payout account for ${editing.name}? You’ll enter the group’s business and bank details on Stripe. Once it’s ready, all ${editing.name} ticket and merch sales are paid into it.`, 'Continue to Stripe')) return;
+    const r = await ctx.api.startPayouts({ groupId: editing.id });
+    location.href = r.url;
+  }));
+  $('#gpayCheck')?.addEventListener('click', e => busy(e.currentTarget, gpayCheck));
+  if (params.payouts && editing?.id) gpayCheck().catch(() => {});
   $('#gform')?.addEventListener('submit', e => {
     e.preventDefault();
     busy(e.submitter, async () => {
@@ -109,6 +136,11 @@ async function groupsTab(ctx, pane, params) {
       toast(editing.id ? 'Group saved.' : `Created ${g.name}. Now add artists to it.`, 'good');
       ctx.go(editing.id ? '#/admin?tab=groups' : `#/admin?tab=artists&group=${id}`);
     });
+  });
+  $$('[data-gship]', pane).forEach(b => b.onclick = () => {
+    const d = modal(html`<form method="dialog" id="gshipf"><h2 class="h2">Mark shipped</h2>${field('Tracking number (optional)', html`<input name="tracking" maxlength="200">`, 'The fan sees this in My stuff.')}
+      <div class="row end"><button class="btn ghost" type="button" data-close>Back</button><button class="btn">Mark shipped</button></div></form>`);
+    $('#gshipf', d).onsubmit = async e => { e.preventDefault(); await ctx.api.markShipped(b.dataset.gship, e.target.tracking.value.trim()); d.close(); toast('Marked shipped.', 'good'); ctx.go(`#/admin?tab=groups&edit=${editing.id}&r=${Date.now()}`); };
   });
   $$('[data-delg]', pane).forEach(b => b.onclick = async () => {
     const g = groups.find(x => x.id === b.dataset.delg);

@@ -166,5 +166,8 @@ export async function demoOnboard(ctx, params, acct) {
     <h1 class="h1">Set up payouts</h1>
     <button class="btn" id="fin">Finish setup</button>
   </section>`);
-  $('#fin').onclick = e => busy(e.currentTarget, async () => { await ctx.api.demoFinishOnboarding(acct); await ctx.refresh(); toast('Payouts are on.', 'good'); ctx.go('#/payouts?done=1'); });
+  $('#fin').onclick = e => busy(e.currentTarget, async () => {
+    const r = await ctx.api.demoFinishOnboarding(acct); await ctx.refresh(); toast('Payouts are on.', 'good');
+    ctx.go(r?.group ? `#/admin?tab=groups&edit=${r.group}&payouts=done` : '#/payouts?done=1');
+  });
 }

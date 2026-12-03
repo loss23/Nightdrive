@@ -107,6 +107,7 @@ export const api = {
   ordersForArtist: async () => (await many(query(collection(db, 'orders'), where('artistId', '==', need())))).filter(o => ['paid', 'shipped'].includes(o.status)),
   getOrder: id => one(`orders/${id}`),
   markShipped: guard((id, tracking) => updateDoc(doc(db, 'orders', id), { status: 'shipped', tracking: tracking || '', shippedAt: serverTimestamp() })),
+  groupOrders: async gid => (await many(query(collection(db, 'orders'), where('groupId', '==', gid), limit(200)))).filter(o => o.status !== 'pending' && o.status !== 'expired').sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
   bookingsAsArtist: async () => (await many(query(collection(db, 'bookings'), where('artistId', '==', need())))).filter(b => b.status !== 'expired'),
   bookingsAsStudio: async () => (await many(query(collection(db, 'bookings'), where('studioId', '==', need())))).filter(b => ['confirmed', 'cancelled', 'completed'].includes(b.status)),
   getBooking: id => one(`bookings/${id}`),

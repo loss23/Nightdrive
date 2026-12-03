@@ -863,3 +863,6 @@ h1 .verified { font-size: .5em; }
 .sc-lines li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .sc-lines .qty { display: inline-flex; align-items: center; gap: 8px; }
 .sc-lines .qty .btn { min-width: 36px; min-height: 36px; padding: 0; justify-content: center; }
+.paybox { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--edge); background: var(--well); display: grid; gap: 6px; }
+.paybox p { margin: 0; }
+.gorders { margin-top: 18px; display: grid; gap: 12px; }

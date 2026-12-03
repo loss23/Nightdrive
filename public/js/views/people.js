@@ -151,7 +151,8 @@ export function wireMerch(ctx, { items = [], shop = null, name = '' }) {
   if (shop) shopifyMerch(shop, { name });
   $$('.item[data-id]').forEach(f => f.onsubmit = async e => {
     e.preventDefault();
-    const m = items.find(x => x.id === f.dataset.id), size = f.size?.value || null, seller = m.artistId;
+    // one seller per cart: an artist, or a group (whose merch can come from several members)
+    const m = items.find(x => x.id === f.dataset.id), size = f.size?.value || null, seller = m.groupId ? `group:${m.groupId}` : m.artistId;
     let cart = getCart();
     if (cart.artistId && cart.artistId !== seller && cart.items.length) {
       if (!await confirmBox('Your cart has merch from another seller. Checkout is one seller at a time. Start a new cart?', 'Start new cart')) return;
@@ -183,13 +184,14 @@ export async function cart(ctx) {
   $('#cartlink')?.remove();
   const c = getCart();
   const merch = Object.fromEntries((await Promise.all(c.items.map(l => ctx.api.getMerch(l.merchId)))).filter(Boolean).map(m => [m.id, m]));
-  const a = c.artistId ? await ctx.api.getArtist(c.artistId) : null;
+  const gid = String(c.artistId || '').startsWith('group:') ? c.artistId.slice(6) : null;
+  const a = gid ? await ctx.api.getGroup(gid) : c.artistId ? await ctx.api.getArtist(c.artistId) : null;
   if (ctx.stale()) return;
   c.items = c.items.filter(l => merch[l.merchId]);
   const total = c.items.reduce((s, l) => s + merch[l.merchId].price * l.qty, 0);
   ctx.main.innerHTML = String(html`<section class="page narrow">
     <h1 class="poster">Cart</h1>
-    ${c.items.length ? html`<p class="muted">Merch from <a href="#/artist/${c.artistId}">${a?.name || 'this artist'}</a></p>
+    ${c.items.length ? html`<p class="muted">Merch from <a href="${gid ? `#/group/${gid}` : `#/artist/${c.artistId}`}">${a?.name || 'this seller'}</a></p>
       <table class="tbl"><thead><tr><th>Item</th><th>Qty</th><th class="num">Price</th><th></th></tr></thead><tbody>
       ${c.items.map((l, i) => html`<tr><td>${merch[l.merchId].name}${l.size ? html` <span class="muted">(${l.size})</span>` : ''}</td>
         <td><input class="qty" type="number" min="1" max="20" value="${l.qty}" data-i="${i}" aria-label="Quantity"></td>

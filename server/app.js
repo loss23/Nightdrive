@@ -11,8 +11,8 @@ import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
 
 const ACTIONS = {
   checkout: (h, u, d) => h.checkout(u, d),
-  connectOnboard: (h, u) => h.connectOnboard(u),
-  payoutStatus: (h, u) => h.payoutStatus(u),
+  connectOnboard: (h, u, d) => h.connectOnboard(u, d),
+  payoutStatus: (h, u, d) => h.payoutStatus(u, d),
   cancelBooking: (h, u, d) => h.cancelBooking(u, d),
   checkIn: (h, u, d) => h.checkIn(u, d),
   cancelShow: (h, u, d) => h.cancelShow(u, d),

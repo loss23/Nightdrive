@@ -78,22 +78,26 @@ export function ticketQuote(show, qty, now = Date.now()) {
 export function merchQuote(items, merch) {
   if (!Array.isArray(items) || !items.length) return { error: 'Your cart is empty.' };
   if (items.length > 20) return { error: 'Too many items in one order.' };
-  let artistId = null, total = 0;
+  let artistId = null, groupId, mixedArtists = false, total = 0;
   const lines = [];
   for (const it of items) {
     const m = merch[it.merchId];
     const qty = Number(it.qty);
     if (!m || m.active === false) return { error: 'An item in your cart is no longer for sale.' };
     if (!Number.isInteger(qty) || qty < 1 || qty > 20) return { error: 'Pick a valid quantity.' };
-    if (artistId && m.artistId !== artistId) return { error: 'Check out one artist at a time.' };
-    artistId = m.artistId;
+    // one seller per order: an artist, or a group (whose items may come from several members)
+    const g = m.groupId || '';
+    if (groupId !== undefined && g !== groupId) return { error: 'Check out one seller at a time.' };
+    groupId = g;
+    if (artistId && m.artistId !== artistId) { if (!g) return { error: 'Check out one artist at a time.' }; mixedArtists = true; }
+    artistId = artistId || m.artistId;
     if (m.sizes?.length && !m.sizes.includes(it.size)) return { error: `Pick a size for ${m.name}.` };
     if (m.stock != null && m.stock !== '' && qty > Number(m.stock)) return { error: `Only ${m.stock} of ${m.name} left.` };
     total += cents(m.price) * qty;
     lines.push({ merchId: it.merchId, name: m.name, size: m.sizes?.length ? it.size : null, qty, unit: cents(m.price) });
   }
   if (total < 50) return { error: 'Orders must be at least $0.50.' };
-  return { artistId, total, lines };
+  return { artistId, groupId: groupId || "", mixedArtists, total, lines };
 }
 
 // Who gets their deposit back when a booking is cancelled.

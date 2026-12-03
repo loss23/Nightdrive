@@ -38,7 +38,7 @@ export function stub(s, { dist = null, mine = false, hideArtist = false } = {}) 
   return html`<a class="stub ${status === 'Sold out' || s.status === 'cancelled' || past ? 'dim' : ''}" href="#/show/${s.id}"><span class="sheen" aria-hidden="true"></span>
     <span class="tear" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></span>
     <span class="sbody">
-      ${hideArtist && !s.hostGroup ? '' : html`<span class="sartist">${hideArtist ? `Hosted by ${hostName(s)}` : hostName(s)}${s.hostGroup ? '' : rmpBadge(s.artistName)}</span>`}
+      ${hideArtist && !s.hostGroup ? '' : html`<span class="sartist">${hideArtist ? `${hostName(s)} event` : hostName(s)}${s.hostGroup ? '' : rmpBadge(s.artistName)}</span>`}
       <span class="stitle">${s.title}</span>
       <span class="smeta">${fmt.time(s.startsAt)} at ${s.venue}${dist != null ? html`<span class="dist">${fmt.miles(dist)}</span>` : ''}</span>
       <span class="sfoot"><span class="price">${s.price ? money(s.price) : 'Free'}</span>${agesBadge(s.ages)}${status ? html`<span class="flag">${status}</span>` : ''}${mine ? html`<span class="flag ink">Your show</span>` : ''}${past ? html`<span class="flag">Past</span>` : ''}</span>

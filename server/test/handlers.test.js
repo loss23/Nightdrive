@@ -282,3 +282,48 @@ test('door team: link joins, scans only allowed shows, single-use, expiry, remov
   await assert.rejects(h.checkIn(door, { code: codes[0], showId: 's1' }), /not on the door team/);
   await assert.rejects(h.claimDoor(door, { token: 'short' }), /isn’t valid/);
 });
+
+test('group payouts: admin-only setup; group shows and merch pay into the group account once ready', async () => {
+  const { db, stripe, h } = setup();
+  db.put('groups/rmp', { name: 'RMP' });
+  db.put('artists/art2', { name: 'Kilo', groups: ['rmp'] });
+  db.put('payouts/art2', { stripeAccountId: 'acct_art2', ready: true });
+  db.put('shows/g1', { artistId: 'art1', artistName: 'Nova', hostGroup: 'rmp', hostName: 'RMP', title: 'Showcase', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 1000, capacity: 10, sold: 0 });
+  const admin = { uid: 'adm', email: 'a@x.dev' };
+  await assert.rejects(h.connectOnboard(fan, { groupId: 'rmp' }), /Only admins/);
+  // before the group has payouts, a group show is paid to the member who posted it
+  await h.checkout(fan, { kind: 'ticket', showId: 'g1', qty: 1 });
+  assert.equal(stripe.calls.sessions.at(-1)._account, 'acct_art');
+  db.put('admins/adm', { name: 'Admin' });
+  const r = await h.connectOnboard(admin, { groupId: 'rmp' });
+  assert.match(r.url, /onboard/);
+  assert.equal(stripe.calls.accounts.at(-1).metadata.group, 'rmp');
+  const acct = db.read('payouts/group_rmp').stripeAccountId;
+  // Stripe tells us onboarding finished
+  await h.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, charges_enabled: true, metadata: { group: 'rmp' } } } });
+  assert.equal(db.read('payouts/group_rmp').ready, true);
+  assert.equal(db.read('groups/rmp').payoutsReady, true);
+  assert.equal((await h.payoutStatus(admin, { groupId: 'rmp' })).ready, true);
+  await h.checkout(fan, { kind: 'ticket', showId: 'g1', qty: 1 });
+  const s = stripe.calls.sessions.at(-1);
+  assert.equal(s._account, acct);
+  assert.match(s.line_items[0].price_data.product_data.name, /RMP/);
+  // refunds follow the account that took the payment
+  await h.handleEvent(paid(s));
+  await h.cancelShow(artist, { showId: 'g1' });
+  assert.equal(stripe.calls.refunds.at(-1)._account, acct);
+  // group merch from two members checks out together into the group account
+  db.put('merch/x1', { artistId: 'art1', groupId: 'rmp', name: 'Hoodie', price: 5000 });
+  db.put('merch/x2', { artistId: 'art2', groupId: 'rmp', name: 'Sticker', price: 500 });
+  db.put('merch/x3', { artistId: 'art1', name: 'Nova tee', price: 2500 });
+  const m = await h.checkout(fan, { kind: 'merch', items: [{ merchId: 'x1', qty: 1 }, { merchId: 'x2', qty: 2 }] });
+  assert.equal(stripe.calls.sessions.at(-1)._account, acct);
+  assert.equal(db.read(`orders/${m.orderId}`).groupId, 'rmp');
+  assert.equal(db.read(`orders/${m.orderId}`).artistName, 'RMP');
+  await assert.rejects(h.checkout(fan, { kind: 'merch', items: [{ merchId: 'x1', qty: 1 }, { merchId: 'x3', qty: 1 }] }), /one seller at a time/);
+  // without group payouts, mixed-member group items can't share one order
+  db.put('payouts/group_rmp', { ...db.read('payouts/group_rmp'), ready: false });
+  await assert.rejects(h.checkout(fan, { kind: 'merch', items: [{ merchId: 'x1', qty: 1 }, { merchId: 'x2', qty: 1 }] }), /different members/);
+  await h.checkout(fan, { kind: 'merch', items: [{ merchId: 'x1', qty: 1 }] });
+  assert.equal(stripe.calls.sessions.at(-1)._account, 'acct_art');
+});

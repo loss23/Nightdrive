@@ -16,7 +16,7 @@ const user = () => uid ? { uid, name: db.read(`users/${uid}`)?.name || 'Guest', 
 const rid = () => Math.random().toString(36).slice(2, 12);
 const stripe = {
   accounts: {
-    create: async () => { const id = 'acct_' + rid(); db.put(`demo_accounts/${id}`, { ready: false }); return { id }; },
+    create: async o => { const id = 'acct_' + rid(); db.put(`demo_accounts/${id}`, { ready: false, metadata: o.metadata || {} }); return { id }; },
     retrieve: async id => ({ id, details_submitted: !!db.read(`demo_accounts/${id}`)?.ready, charges_enabled: !!db.read(`demo_accounts/${id}`)?.ready, metadata: {} }),
     createLoginLink: async () => ({ url: '#/payouts?dash=1' }),
   },
@@ -105,12 +105,13 @@ export const api = {
   ordersForArtist: async () => all('orders', o => o.artistId === uid && ['paid', 'shipped'].includes(o.status)),
   getOrder: async id => one(`orders/${id}`),
   markShipped: s(async (id, tracking) => { const o = db.read(`orders/${id}`); db.store.set(`orders/${id}`, { ...o, status: 'shipped', tracking, shippedAt: Date.now() }); }),
+  groupOrders: async gid => all('orders', o => o.groupId === gid && !['pending', 'expired'].includes(o.status)).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
   bookingsAsArtist: async () => all('bookings', b => b.artistId === uid && b.status !== 'expired'),
   bookingsAsStudio: async () => all('bookings', b => b.studioId === uid && ['confirmed', 'cancelled', 'completed'].includes(b.status)),
   getBooking: async id => one(`bookings/${id}`),
 
-  payoutInfo: async () => server.payoutStatus(user()),
-  startPayouts: s(async () => server.connectOnboard(user())),
+  payoutInfo: async (d) => server.payoutStatus(user(), d || {}),
+  startPayouts: s(async (d) => server.connectOnboard(user(), d || {})),
   checkout: s(async data => server.checkout(user(), data)),
   cancelBooking: s(async id => server.cancelBooking(user(), { bookingId: id })),
   checkIn: s(async (showId, code) => server.checkIn(user(), { showId, code })),
@@ -202,8 +203,10 @@ export const api = {
     return ses.cancel_url.slice(ses.cancel_url.indexOf('#'));
   }),
   demoFinishOnboarding: s(async acct => {
-    db.put(`demo_accounts/${acct}`, { ready: true });
-    await server.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, charges_enabled: true, metadata: { uid } } } });
+    const meta = db.read(`demo_accounts/${acct}`)?.metadata || { uid };
+    db.put(`demo_accounts/${acct}`, { ready: true, metadata: meta });
+    await server.handleEvent({ type: 'account.updated', data: { object: { id: acct, details_submitted: true, charges_enabled: true, metadata: meta.group ? meta : { uid } } } });
+    return meta.group ? { group: meta.group } : {};
   }),
 };
 

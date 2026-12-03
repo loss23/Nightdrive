@@ -145,7 +145,7 @@ export async function show(ctx, params, id) {
     <div class="bigstub"><span class="sheen" aria-hidden="true"></span>
       <div class="tear big" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></div>
       <div class="bigbody">
-        ${s.hostGroup ? html`<a class="sartist" href="${hostHref(s)}">${hostName(s)}</a>${s.artistName !== s.hostName ? html`<span class="postedby">with <a href="#/artist/${s.artistId}">${s.artistName}</a></span>` : ''}`
+        ${s.hostGroup ? html`<a class="sartist" href="${hostHref(s)}">${hostName(s)}</a><span class="postedby">Group event</span>`
           : html`<a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName, true)}`}
         <h1 class="poster tight">${s.title}</h1>
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
@@ -164,12 +164,12 @@ export async function show(ctx, params, id) {
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <div class="row">
           <button class="btn ghost" id="ics">Add to calendar</button>
-          <span id="follow"></span>
+          ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : html`<span id="follow"></span>`}
           ${canPics ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
           ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
         </div>
-        ${(() => { const sp = spotifyInfo(artist?.spotify); return sp ? html`<h2 class="h2">Hear ${s.artistName} before the show</h2>${spotifyPlayer(sp, `${s.artistName} on Spotify`) || html`<a class="btn ghost" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a>`}` : ''; })()}
-        ${others.length ? html`<h2 class="h2">More from ${s.artistName}</h2><ul class="plain">${others.map(o => html`<li><a href="#/show/${o.id}">${fmt.date(o.startsAt)}: ${o.title}</a> <span class="muted">at ${o.venue}</span></li>`)}</ul>` : ''}
+        ${s.hostGroup ? '' : (() => { const sp = spotifyInfo(artist?.spotify); return sp ? html`<h2 class="h2">Hear ${s.artistName} before the show</h2>${spotifyPlayer(sp, `${s.artistName} on Spotify`) || html`<a class="btn ghost" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a>`}` : ''; })()}
+        ${others.length && !s.hostGroup ? html`<h2 class="h2">More from ${s.artistName}</h2><ul class="plain">${others.map(o => html`<li><a href="#/show/${o.id}">${fmt.date(o.startsAt)}: ${o.title}</a> <span class="muted">at ${o.venue}</span></li>`)}</ul>` : ''}
       </div>
       <aside class="buybox" aria-label="Tickets">
         ${myT.length ? html`<div class="have"><p>You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}.</p>${!past ? html`<a class="btn" href="#/tonight?show=${id}">Show my ticket${myT.length > 1 ? 's' : ''}</a>` : ''}</div>` : ''}
@@ -192,7 +192,7 @@ export async function show(ctx, params, id) {
   });
   $('#picsBtn')?.addEventListener('click', () => { const i = $('#addPics'); if (i) i.click(); else $('#gallery')?.scrollIntoView({ behavior: 'smooth' }); });
   $('#flyerBtn')?.addEventListener('click', () => modal(html`<img class="flyerbig" src="${s.photoURL}" alt="Flyer for ${s.title}"><div class="row end"><button class="btn ghost" data-close>Close</button></div>`, { wide: true }));
-  if (artist) followButton(ctx, artist, $('#follow'));
+  if (artist && $('#follow')) followButton(ctx, artist, $('#follow'));
   const form = $('#buy');
   if (form) {
     form.qty.onchange = () => { $('#total').textContent = s.price ? money(s.price * form.qty.value) : 'Free'; };

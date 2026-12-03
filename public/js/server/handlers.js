@@ -18,8 +18,43 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return p.stripeAccountId;
   }
 
+  // A group (like RMP) can have its own payout account, set up by an admin. When it's ready, the group's
+  // shows and merch are paid into it; until then they're paid to the member who posted them.
+  async function groupAccount(gid) {
+    if (!gid) return null;
+    const p = await get(`payouts/group_${gid}`);
+    return p?.stripeAccountId && p.ready ? p.stripeAccountId : null;
+  }
+  async function requireAdmin(user) {
+    if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only admins can set up payouts for a group.');
+  }
+
+  async function groupOnboard(user, gid) {
+    await requireAdmin(user);
+    const group = await get(`groups/${gid}`);
+    if (!group) fail('not-found', 'That group doesn’t exist.');
+    const ref = db.doc(`payouts/group_${gid}`);
+    let p = await get(`payouts/group_${gid}`);
+    if (!p?.stripeAccountId) {
+      const acct = await stripe.accounts.create({
+        controller: { fees: { payer: 'account' }, losses: { payments: 'stripe' }, stripe_dashboard: { type: 'express' }, requirement_collection: 'stripe' },
+        email: user.email || undefined,
+        metadata: { group: gid },
+        capabilities: { card_payments: { requested: true }, transfers: { requested: true } },
+        business_profile: { name: group.fullName || group.name, product_description: 'Live shows and merch' },
+      });
+      p = { stripeAccountId: acct.id, ready: false };
+      await ref.set({ ...p, group: gid, createdBy: user.uid, createdAt: ts() }, { merge: true });
+    }
+    if (p.ready) return { url: (await stripe.accounts.createLoginLink(p.stripeAccountId)).url, dashboard: true };
+    const back = `${appUrl}/#/admin?tab=groups&edit=${gid}`;
+    const link = await stripe.accountLinks.create({ account: p.stripeAccountId, refresh_url: `${back}&payouts=refresh`, return_url: `${back}&payouts=done`, type: 'account_onboarding' });
+    return { url: link.url };
+  }
+
   // ---------- payouts (Stripe Connect Express) ----------
-  async function connectOnboard(user) {
+  async function connectOnboard(user, data = {}) {
+    if (data.groupId) return groupOnboard(user, String(data.groupId));
     const [artist, studio] = await Promise.all([get(`artists/${user.uid}`), get(`studios/${user.uid}`)]);
     if (!artist && !studio) fail('failed-precondition', 'Set up an artist or studio profile first.');
     const ref = db.doc(`payouts/${user.uid}`);
@@ -50,9 +85,15 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   }
 
   async function syncAccount(acct) {
+    const ready = !!(acct.details_submitted && (acct.charges_enabled || acct.capabilities?.card_payments === 'active'));
+    const gid = acct.metadata?.group;
+    if (gid) {
+      await db.doc(`payouts/group_${gid}`).set({ stripeAccountId: acct.id, ready, group: gid, updatedAt: ts() }, { merge: true });
+      if ((await db.doc(`groups/${gid}`).get()).exists) await db.doc(`groups/${gid}`).update({ payoutsReady: ready });
+      return ready;
+    }
     const uid = acct.metadata?.uid;
     if (!uid) return;
-    const ready = !!(acct.details_submitted && (acct.charges_enabled || acct.capabilities?.card_payments === 'active'));
     await db.doc(`payouts/${uid}`).set({ stripeAccountId: acct.id, ready, uid, updatedAt: ts() }, { merge: true });
     for (const col of ['artists', 'studios']) {
       const s = await db.doc(`${col}/${uid}`).get();
@@ -61,7 +102,14 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return ready;
   }
 
-  async function payoutStatus(user) {
+  async function payoutStatus(user, data = {}) {
+    if (data.groupId) {
+      await requireAdmin(user);
+      const gid = String(data.groupId), g = await get(`payouts/group_${gid}`);
+      if (!g?.stripeAccountId) return { hasAccount: false, ready: false };
+      const acct = await stripe.accounts.retrieve(g.stripeAccountId);
+      return { hasAccount: true, ready: await syncAccount({ ...acct, metadata: { ...acct.metadata, group: gid } }) };
+    }
     const p = await get(`payouts/${user.uid}`);
     if (!p?.stripeAccountId) return { hasAccount: false, ready: false };
     const acct = await stripe.accounts.retrieve(p.stripeAccountId);
@@ -151,10 +199,10 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     const q = L.ticketQuote(show, qty, now());
     if (q.error) fail('failed-precondition', q.error);
     if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null }) };
-    const acct = await sellerAccount(show.artistId);
+    const acct = (show.hostGroup && await groupAccount(show.hostGroup)) || await sellerAccount(show.artistId);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
-      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${show.artistName}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
+      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${show.hostName || show.artistName}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
       payment_intent_data: {
         application_fee_amount: L.feeFor(q.total, L.FEES.ticketPct),
         metadata: { kind: 'ticket', showId },
@@ -204,10 +252,13 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     for (const id of ids) { const m = await get(`merch/${id}`); if (m) merch[id] = m; }
     const q = L.merchQuote(items, merch);
     if (q.error) fail('failed-precondition', q.error);
-    const acct = await sellerAccount(q.artistId);
-    const artist = await get(`artists/${q.artistId}`);
+    const gAcct = q.groupId ? await groupAccount(q.groupId) : null;
+    // group merch from different members can only share a cart once the group has its own payout account
+    if (q.mixedArtists && !gAcct) fail('failed-precondition', 'These items are sold by different members. Check out one item’s seller at a time.');
+    const acct = gAcct || await sellerAccount(q.artistId);
+    const artist = await get(`artists/${q.artistId}`), group = q.groupId ? await get(`groups/${q.groupId}`) : null;
     const orderRef = db.collection('orders').doc();
-    await orderRef.set({ fanId: user.uid, fanName: user.name || '', artistId: q.artistId, artistName: artist?.name || '', lines: q.lines, total: q.total, status: 'pending', createdAt: ts() });
+    await orderRef.set({ fanId: user.uid, fanName: user.name || '', artistId: q.artistId, artistName: (gAcct && group?.name) || artist?.name || '', ...(q.groupId ? { groupId: q.groupId } : {}), lines: q.lines, total: q.total, status: 'pending', createdAt: ts() });
     try {
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
@@ -217,7 +268,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         customer_email: user.email || undefined,
         metadata: { kind: 'merch', orderId: orderRef.id, uid: user.uid },
         success_url: `${appUrl}/#/paid?kind=merch&id=${orderRef.id}`,
-        cancel_url: `${appUrl}/#/artist/${q.artistId}`,
+        cancel_url: q.groupId ? `${appUrl}/#/group/${q.groupId}` : `${appUrl}/#/artist/${q.artistId}`,
       }, { stripeAccount: acct });
       await orderRef.update({ sessionId: session.id, stripeAccount: acct });
       return { url: session.url, orderId: orderRef.id };

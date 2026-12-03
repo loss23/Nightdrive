@@ -172,9 +172,10 @@ service cloud.firestore {
     }
 
     match /orders/{id} {
-      allow read: if signedIn() && (resource.data.fanId == request.auth.uid || resource.data.artistId == request.auth.uid);
-      // the artist can mark a paid order shipped (and add a tracking note)
-      allow update: if signedIn() && resource.data.artistId == request.auth.uid
+      allow read: if signedIn() && (resource.data.fanId == request.auth.uid || resource.data.artistId == request.auth.uid
+        || isAdmin());
+      // the artist (or an admin, for group merch) can mark a paid order shipped (and add a tracking note)
+      allow update: if signedIn() && (resource.data.artistId == request.auth.uid || (isAdmin() && resource.data.get('groupId', '') != ''))
         && resource.data.status in ['paid', 'shipped'] && incoming().status in ['paid', 'shipped']
         && incoming().diff(resource.data).affectedKeys().hasOnly(['status', 'tracking', 'shippedAt'])
         && optText('tracking', 200);
