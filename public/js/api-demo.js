@@ -139,11 +139,31 @@ export const api = {
   deleteGroup: s(async id => { db.store.delete(`groups/${id}`); }),
   groupMembers: async gid => all('artists', a => (a.groups || []).includes(gid)).sort((a, b) => a.name.localeCompare(b.name)),
   setArtistGroups: s(async (artistId, groups) => {
-    if (!db.read(`admins/${need()}`)) throw new Error('Only admins can do that.');
+    const me = need(), prev = db.read(`artists/${artistId}`)?.groups || [];
+    const changed = [...groups.filter(g => !prev.includes(g)), ...prev.filter(g => !groups.includes(g))];
+    const okFor = g => (db.read(`groups/${g}`)?.admins || []).includes(me);
+    if (!db.read(`admins/${me}`) && !(changed.length === 1 && okFor(changed[0]))) throw new Error('Only the group’s admins can do that.');
     db.store.set(`artists/${artistId}`, { ...db.read(`artists/${artistId}`), groups });
     for (const sh of all('shows', x => x.artistId === artistId)) db.store.set(`shows/${sh.id}`, { ...db.read(`shows/${sh.id}`), groups });
   }),
   setArtistVerified: s(async (artistId, verified) => { db.store.set(`artists/${artistId}`, { ...db.read(`artists/${artistId}`), verified }); }),
+
+  // ---------- groups for everyone: create, join links, members, admins, fans ----------
+  createGroup: s(async g => server.createGroup(user(), g)),
+  createGroupInvite: s(async opts => server.createGroupInvite(user(), opts)),
+  joinGroup: s(async (groupId, token) => server.joinGroup(user(), { groupId, token })),
+  getGroupInvite: async (gid, token) => one(`groups/${gid}/invites/${token}`),
+  listGroupInvites: async gid => [...db.store.entries()].filter(([p]) => p.startsWith(`groups/${gid}/invites/`)).map(([p, d]) => ({ id: p.split('/').pop(), ...structuredClone(d) })).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  deleteGroupInvite: s(async (gid, token) => { db.store.delete(`groups/${gid}/invites/${token}`); }),
+  setGroupAdmins: s(async (gid, admins) => { db.store.set(`groups/${gid}`, { ...db.read(`groups/${gid}`), admins }); }),
+  leaveGroup: s(async gid => {
+    const me = need(), a = db.read(`artists/${me}`), groups = (a.groups || []).filter(g => g !== gid);
+    db.store.set(`artists/${me}`, { ...a, groups });
+    for (const sh of all('shows', x => x.artistId === me)) db.store.set(`shows/${sh.id}`, { ...db.read(`shows/${sh.id}`), groups });
+  }),
+  followGroup: s(async g => { db.put(`follows/${need()}_g_${g.id}`, { fanId: uid, groupId: g.id, groupName: g.name, at: Date.now() }); }),
+  unfollowGroup: s(async gid => { db.store.delete(`follows/${need()}_g_${gid}`); }),
+  groupFollowerCount: async gid => all('follows', f => f.groupId === gid).length,
 
   // ---------- forum ----------
   listPosts: async () => all('posts').sort((a, b) => b.createdAt - a.createdAt),

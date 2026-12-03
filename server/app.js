@@ -20,6 +20,9 @@ const ACTIONS = {
   claimAdmin: (h, u) => h.claimAdmin(u),
   createDoorInvite: (h, u, d) => h.createDoorInvite(u, d),
   claimDoor: (h, u, d) => h.claimDoor(u, d),
+  createGroup: (h, u, d) => h.createGroup(u, d),
+  createGroupInvite: (h, u, d) => h.createGroupInvite(u, d),
+  joinGroup: (h, u, d) => h.joinGroup(u, d),
 };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
 

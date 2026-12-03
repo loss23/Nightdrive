@@ -53,6 +53,8 @@ function claim(ctx) {
 }
 
 async function groupsTab(ctx, pane, params) {
+  // editing a group happens on its own Manage page (shared with the group's admins)
+  if (params.edit) { ctx.go(`#/group/${params.edit}/manage${params.payouts ? `?tab=profile&payouts=${params.payouts}` : ''}`); return; }
   const [groups, artists] = await Promise.all([ctx.api.listGroups(), ctx.api.listArtists()]);
   if (ctx.stale()) return;
   const count = g => artists.filter(a => inGroup(a, g)).length;
@@ -97,7 +99,7 @@ async function groupsTab(ctx, pane, params) {
     ${groups.length ? html`<ul class="grouplist">${groups.map(g => html`<li class="card">
         ${g.logoURL ? html`<img class="glogo" src="${g.logoURL}" alt="">` : html`<span class="glogo dot" style="--gc:${g.color || '#a875ff'}"></span>`}
         <div><b>${g.name}</b>${g.fullName ? html` <span class="muted">${g.fullName}</span>` : ''}<br><span class="small muted">${count(g.id)} artist${count(g.id) === 1 ? '' : 's'}</span></div>
-        <div class="acts"><a href="#/group/${g.id}">View</a> <a href="#/admin?tab=artists&group=${g.id}">Members</a> <a href="#/admin?tab=groups&edit=${g.id}">Edit</a> <button class="linkish" data-delg="${g.id}">Delete</button></div>
+        <div class="acts"><a href="#/group/${g.id}">View</a> <a href="#/admin?tab=artists&group=${g.id}">Members</a> <a href="#/group/${g.id}/manage">Manage</a> <button class="linkish" data-delg="${g.id}">Delete</button></div>
       </li>`)}</ul>` : empty('No groups yet. Create one, then add artists to it from the Artists tab.')}`);
   const gpayCheck = async () => {
     const st = await ctx.api.payoutInfo({ groupId: editing.id });

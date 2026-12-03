@@ -905,3 +905,7 @@ h1 .verified { font-size: .5em; }
   .filters > .check { grid-column: 1 / -1; font-size: 15px; }
 }
 @media (min-width: 900px) { .hero .poster { max-width: 60%; font-size: clamp(46px, 5.2vw, 76px); } .hero { padding-top: 34px; padding-bottom: 104px; } }
+.mygroups { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 14px; }
+.gkpis { margin-bottom: 16px; }
+.small-dd { font-size: 28px !important; }
+.doorlist .who { display: flex; gap: 10px; align-items: center; }

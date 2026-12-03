@@ -28,11 +28,16 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   async function requireAdmin(user) {
     if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only admins can set up payouts for a group.');
   }
+  // a group's own admins, or a site admin
+  async function requireGroupAdmin(user, gid) {
+    const g = await get(`groups/${gid}`);
+    if (!g) fail('not-found', 'That group doesn’t exist.');
+    if (!(g.admins || []).includes(user.uid) && !(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only the group’s admins can do that.');
+    return g;
+  }
 
   async function groupOnboard(user, gid) {
-    await requireAdmin(user);
-    const group = await get(`groups/${gid}`);
-    if (!group) fail('not-found', 'That group doesn’t exist.');
+    const group = await requireGroupAdmin(user, gid);
     const ref = db.doc(`payouts/group_${gid}`);
     let p = await get(`payouts/group_${gid}`);
     if (!p?.stripeAccountId) {
@@ -47,7 +52,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       await ref.set({ ...p, group: gid, createdBy: user.uid, createdAt: ts() }, { merge: true });
     }
     if (p.ready) return { url: (await stripe.accounts.createLoginLink(p.stripeAccountId)).url, dashboard: true };
-    const back = `${appUrl}/#/admin?tab=groups&edit=${gid}`;
+    const back = `${appUrl}/#/group/${gid}/manage?tab=profile`;
     const link = await stripe.accountLinks.create({ account: p.stripeAccountId, refresh_url: `${back}&payouts=refresh`, return_url: `${back}&payouts=done`, type: 'account_onboarding' });
     return { url: link.url };
   }
@@ -104,8 +109,9 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
 
   async function payoutStatus(user, data = {}) {
     if (data.groupId) {
-      await requireAdmin(user);
-      const gid = String(data.groupId), g = await get(`payouts/group_${gid}`);
+      const gid = String(data.groupId);
+      await requireGroupAdmin(user, gid);
+      const g = await get(`payouts/group_${gid}`);
       if (!g?.stripeAccountId) return { hasAccount: false, ready: false };
       const acct = await stripe.accounts.retrieve(g.stripeAccountId);
       return { hasAccount: true, ready: await syncAccount({ ...acct, metadata: { ...acct.metadata, group: gid } }) };
@@ -258,7 +264,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     const acct = gAcct || await sellerAccount(q.artistId);
     const artist = await get(`artists/${q.artistId}`), group = q.groupId ? await get(`groups/${q.groupId}`) : null;
     const orderRef = db.collection('orders').doc();
-    await orderRef.set({ fanId: user.uid, fanName: user.name || '', artistId: q.artistId, artistName: (gAcct && group?.name) || artist?.name || '', ...(q.groupId ? { groupId: q.groupId } : {}), lines: q.lines, total: q.total, status: 'pending', createdAt: ts() });
+    await orderRef.set({ fanId: user.uid, fanName: user.name || '', artistId: q.artistId, artistName: (gAcct && group?.name) || artist?.name || '', ...(q.groupId ? { groupId: q.groupId, groupAdmins: group?.admins || [] } : {}), lines: q.lines, total: q.total, status: 'pending', createdAt: ts() });
     try {
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
@@ -528,6 +534,68 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     });
   }
 
+  // ---------- groups: any artist can start one; join links ----------
+  const slugify = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+  async function addToGroup(uid, gid) {
+    const a = await get(`artists/${uid}`);
+    const groups = [...new Set([...(a.groups || []), gid])].slice(0, 20);
+    await db.doc(`artists/${uid}`).update({ groups });
+    // tag the artist's shows so group pages and the RMP site see them
+    const shows = await db.collection('shows').where('artistId', '==', uid).get();
+    for (const d of shows.docs) await db.doc(`shows/${d.id}`).update({ groups });
+    return groups;
+  }
+
+  async function createGroup(user, { name, fullName = '', description = '', color = '#a875ff' }) {
+    const artist = await get(`artists/${user.uid}`);
+    if (!artist) fail('permission-denied', 'Add an artist profile first. Groups are started by artists.');
+    name = String(name || '').trim().slice(0, 40);
+    if (name.length < 2) fail('invalid-argument', 'Give the group a name.');
+    if ((artist.groups || []).length >= 20) fail('failed-precondition', 'You’re already in 20 groups.');
+    let gid = slugify(name);
+    if (gid.length < 2) fail('invalid-argument', 'Use a name with at least two letters or numbers.');
+    for (let i = 2; await get(`groups/${gid}`); i++) gid = `${slugify(name).slice(0, 28)}-${i}`;
+    await db.doc(`groups/${gid}`).set({
+      name, fullName: String(fullName).slice(0, 120), description: String(description).slice(0, 1500),
+      color: /^#[0-9a-f]{3,8}$/i.test(color) ? color : '#a875ff', ownerId: user.uid, admins: [user.uid], createdAt: ts(),
+    });
+    await addToGroup(user.uid, gid);
+    return { groupId: gid };
+  }
+
+  async function createGroupInvite(user, { groupId, maxUses = 0, days = 7, label = '' }) {
+    const gid = String(groupId || '');
+    const g = await requireGroupAdmin(user, gid);
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    const bytes = new Uint8Array(24);
+    (globalThis.crypto?.getRandomValues ? globalThis.crypto.getRandomValues(bytes) : bytes.forEach((_, i) => { bytes[i] = Math.floor(rand() * 256); }));
+    const token = [...bytes].map(b => abc[b % abc.length]).join('');
+    await db.doc(`groups/${gid}/invites/${token}`).set({
+      groupId: gid, groupName: g.name || '', label: String(label || '').slice(0, 60), maxUses: Number(maxUses) === 1 ? 1 : 0, uses: 0,
+      expiresAt: new Date(now() + Math.min(90, Math.max(1, Number(days) || 7)) * 86400e3), createdBy: user.uid, createdAt: ts(),
+    });
+    return { token };
+  }
+
+  async function joinGroup(user, { groupId, token }) {
+    const gid = String(groupId || '');
+    if (!/^[a-z0-9-]{2,32}$/.test(gid) || !/^[A-Za-z0-9]{20,40}$/.test(String(token || ''))) fail('invalid-argument', 'That join link isn’t valid.');
+    const artist = await get(`artists/${user.uid}`);
+    if (!artist) fail('failed-precondition', 'Groups are for artists. Add an artist profile, then open the link again.');
+    if ((artist.groups || []).includes(gid)) return { groupId: gid, already: true };
+    const invRef = db.doc(`groups/${gid}/invites/${token}`);
+    await db.runTransaction(async tx => {
+      const inv = await tx.get(invRef);
+      if (!inv.exists) fail('not-found', 'This join link doesn’t work anymore. Ask the group for a new one.');
+      const v = inv.data();
+      if (L.toMs(v.expiresAt) < now()) fail('failed-precondition', 'This join link has expired. Ask the group for a new one.');
+      if (v.maxUses === 1 && (v.uses || 0) >= 1) fail('failed-precondition', 'Someone already used this one-person link. Ask the group for a new one.');
+      tx.update(invRef, { uses: inc(1) });
+    });
+    await addToGroup(user.uid, gid);
+    return { groupId: gid };
+  }
+
   // ---------- admins ----------
   // The first admin: someone signed in with an email from the server's ADMIN_EMAILS list. After that,
   // admins add other admins in the app (firestore.rules lets admins write admins/{uid}).
@@ -547,5 +615,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { admin: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup };
 }

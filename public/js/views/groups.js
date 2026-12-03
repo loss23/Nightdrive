@@ -1,13 +1,17 @@
 // Public group page, e.g. #/group/rmp: who's in it and their upcoming shows.
-import { html, $, avatar } from '../ui.js';
+import { html, $, avatar, busy, toast, confirmBox } from '../ui.js';
 import { toMs } from '../logic.js';
 import { stubList, empty, verifiedMark } from './parts.js';
 import { merchSection, wireMerch } from './people.js';
+import { isGroupAdmin } from './groupmanage.js';
+
 
 export async function page(ctx, params, id) {
   const g = await ctx.api.getGroup(id);
   if (!g) throw new Error('This group doesn’t exist.');
-  const [members, merch] = await Promise.all([ctx.api.groupMembers(id), ctx.api.groupMerch(id).catch(() => [])]);
+  const [members, merch, fans, follows] = await Promise.all([ctx.api.groupMembers(id), ctx.api.groupMerch(id).catch(() => []),
+    ctx.api.groupFollowerCount(id).catch(() => 0), ctx.user ? ctx.api.myFollows().catch(() => []) : []]);
+  let following = follows.some(f => f.groupId === id);
   const forSale = merch.filter(m => m.active !== false);
   const shop = g.shopify?.domain && g.shopify?.token ? g.shopify : null;
   const member = !!ctx.artist && (ctx.artist.groups || []).includes(id);
@@ -20,8 +24,9 @@ export async function page(ctx, params, id) {
       ${g.logoURL ? html`<img class="glogo xl" src="${g.logoURL}" alt="${g.name} logo">` : html`<span class="glogo dot xl"></span>`}
       <div><h1 class="poster tight">${g.name}</h1>
         ${g.fullName ? html`<p class="muted">${g.fullName}</p>` : ''}
-        <p class="counts">${members.length} artist${members.length === 1 ? '' : 's'}, ${shows.length} upcoming show${shows.length === 1 ? '' : 's'}</p>
-        <div class="row">${g.site ? html`<a class="btn ghost" href="${g.site}" target="_blank" rel="noopener">Visit the ${g.name} site</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost" href="#/admin?tab=artists&group=${id}">Manage members</a>` : ''}</div>
+        <ul class="astats"><li><b id="gfans">${fans}</b> <span id="gfansL">fan${fans === 1 ? '' : 's'}</span></li><li><b>${members.length}</b> artist${members.length === 1 ? '' : 's'}</li><li><b>${shows.length}</b> upcoming show${shows.length === 1 ? '' : 's'}</li></ul>
+        <div class="row"><button class="btn" id="gfollow" hidden></button>${isGroupAdmin(ctx, g) ? html`<a class="btn ghost" href="#/group/${id}/manage">Manage</a>` : ''}${g.site ? html`<a class="btn ghost" href="${g.site}" target="_blank" rel="noopener">Visit the ${g.name} site</a>` : ''}
+          ${member && ctx.artist && g.ownerId !== ctx.user?.uid ? html`<button class="btn ghost" id="leaveG">Leave group</button>` : ''}</div>
       </div>
     </header>
     ${g.description ? html`<p class="prose">${g.description}</p>` : ''}
@@ -33,4 +38,25 @@ export async function page(ctx, params, id) {
       ownHint: html`${member ? html`<a class="btn" href="#/dash?tab=merch&new=1">List merch for ${g.name}</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost" href="#/admin?tab=groups&edit=${id}">Connect a Shopify store</a>` : ''}` })}
   </section>`);
   wireMerch(ctx, { items: forSale, shop, name: g.name });
+  // fans follow groups like artists; group shows then show up for them
+  const fb = $('#gfollow');
+  const drawFollow = () => { fb.hidden = false; fb.textContent = following ? 'Following' : `Follow ${g.name}`; fb.classList.toggle('ghost', following); fb.setAttribute('aria-pressed', String(following)); };
+  drawFollow();
+  fb.onclick = () => {
+    if (!ctx.requireUser()) return;
+    busy(fb, async () => {
+      if (following) await ctx.api.unfollowGroup(id); else await ctx.api.followGroup(g);
+      following = !following;
+      const n = await ctx.api.groupFollowerCount(id);
+      $('#gfans').textContent = n; $('#gfansL').textContent = n === 1 ? 'fan' : 'fans';
+      if (following) toast(`You’ll see ${g.name} shows in My stuff and on the home page.`, 'good');
+    }).then(drawFollow);
+  };
+  $('#leaveG')?.addEventListener('click', async e => {
+    if (!await confirmBox(`Leave ${g.name}? Your shows stop showing on the group page.`, 'Leave group', true)) return;
+    busy(e.target, async () => {
+      if ((g.admins || []).includes(ctx.user.uid)) await ctx.api.setGroupAdmins(id, g.admins.filter(x => x !== ctx.user.uid));
+      await ctx.api.leaveGroup(id); await ctx.refresh(); toast(`You left ${g.name}.`); ctx.go(`#/group/${id}?r=${Date.now()}`);
+    });
+  });
 }

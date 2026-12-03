@@ -168,6 +168,6 @@ export async function demoOnboard(ctx, params, acct) {
   </section>`);
   $('#fin').onclick = e => busy(e.currentTarget, async () => {
     const r = await ctx.api.demoFinishOnboarding(acct); await ctx.refresh(); toast('Payouts are on.', 'good');
-    ctx.go(r?.group ? `#/admin?tab=groups&edit=${r.group}&payouts=done` : '#/payouts?done=1');
+    ctx.go(r?.group ? `#/group/${r.group}/manage?tab=profile&payouts=done` : '#/payouts?done=1');
   });
 }

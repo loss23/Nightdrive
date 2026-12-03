@@ -13,6 +13,16 @@ service cloud.firestore {
     function isArtist() { return signedIn() && exists(/databases/$(database)/documents/artists/$(request.auth.uid)); }
     function isStudio() { return signedIn() && exists(/databases/$(database)/documents/studios/$(request.auth.uid)); }
     function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    // group admins: listed on the group doc; site admins can manage every group
+    function groupAdmins(gid) { return get(/databases/$(database)/documents/groups/$(gid)).data.get('admins', []); }
+    function isGroupAdmin(gid) { return signedIn() && (isAdmin() || request.auth.uid in groupAdmins(gid)); }
+    // exactly one group added to or removed from a groups list, by an admin of that group
+    function oneGroupDelta() {
+      let a = incoming().get('groups', []).toSet();
+      let b = resource.data.get('groups', []).toSet();
+      let d = a.difference(b).union(b.difference(a));
+      return d.size() == 1 && isGroupAdmin(d.toList()[0]);
+    }
     function onlyChanged(keys) { return incoming().diff(resource.data).affectedKeys().hasOnly(keys); }
     function artistGroups(uid) { return get(/databases/$(database)/documents/artists/$(uid)).data.get('groups', []); }
     // a show may carry its artist's group list (for group pages and the RMP site), but only the real one
@@ -103,6 +113,10 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isMe(uid) && lacks(['payoutsReady', 'groups', 'verified']) && validArtist();
       allow update: if (isMe(uid) && untouched(['payoutsReady', 'groups', 'verified']) && validArtist())
+        // leaving groups: an artist may drop groups from their own profile
+        || (isMe(uid) && onlyChanged(['groups']) && resource.data.get('groups', []).toSet().hasAll(incoming().get('groups', [])))
+        // group admins add or remove members of their group
+        || (signedIn() && onlyChanged(['groups']) && incoming().groups is list && incoming().groups.size() <= 20 && oneGroupDelta())
         || (isAdmin() && onlyChanged(['groups', 'verified']) && incoming().get('groups', []) is list
             && incoming().get('groups', []).size() <= 20 && incoming().get('verified', false) is bool);
       allow delete: if false;
@@ -140,7 +154,10 @@ service cloud.firestore {
           && untouched(['sold', 'gross', 'checkedIn', 'status'])
           && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0)))
         // admins keep a show's group list in step when they change an artist's groups
-        || (isAdmin() && onlyChanged(['groups']) && incoming().groups is list && incoming().groups.size() <= 20);
+        || (isAdmin() && onlyChanged(['groups']) && incoming().groups is list && incoming().groups.size() <= 20)
+        || (signedIn() && onlyChanged(['groups']) && incoming().groups is list && incoming().groups.size() <= 20 && oneGroupDelta())
+        // artists leaving a group drop it from their own shows
+        || (signedIn() && resource.data.artistId == request.auth.uid && onlyChanged(['groups']) && resource.data.get('groups', []).toSet().hasAll(incoming().get('groups', [])));
       // Shows with tickets sold must be cancelled (which refunds fans) instead of deleted.
       allow delete: if signedIn() && (resource.data.artistId == request.auth.uid || isAdmin()) && resource.data.get('sold', 0) == 0;
 
@@ -153,9 +170,13 @@ service cloud.firestore {
 
     match /follows/{id} {
       allow read: if true;
-      allow create: if signedIn() && incoming().fanId == request.auth.uid && id == request.auth.uid + '_' + incoming().artistId
+      allow create: if signedIn() && incoming().fanId == request.auth.uid && ((id == request.auth.uid + '_' + incoming().artistId
         && exists(/databases/$(database)/documents/artists/$(incoming().artistId))
-        && incoming().keys().hasOnly(['fanId', 'artistId', 'artistName', 'at']);
+        && incoming().keys().hasOnly(['fanId', 'artistId', 'artistName', 'at']))
+        // following a group
+        || (id == request.auth.uid + '_g_' + incoming().groupId
+        && exists(/databases/$(database)/documents/groups/$(incoming().groupId))
+        && incoming().keys().hasOnly(['fanId', 'groupId', 'groupName', 'at'])));
       allow delete: if signedIn() && resource.data.fanId == request.auth.uid;
     }
 
@@ -173,9 +194,9 @@ service cloud.firestore {
 
     match /orders/{id} {
       allow read: if signedIn() && (resource.data.fanId == request.auth.uid || resource.data.artistId == request.auth.uid
-        || isAdmin());
+        || isAdmin() || request.auth.uid in resource.data.get('groupAdmins', []));
       // the artist (or an admin, for group merch) can mark a paid order shipped (and add a tracking note)
-      allow update: if signedIn() && (resource.data.artistId == request.auth.uid || (isAdmin() && resource.data.get('groupId', '') != ''))
+      allow update: if signedIn() && (resource.data.artistId == request.auth.uid || ((isAdmin() || request.auth.uid in resource.data.get('groupAdmins', [])) && resource.data.get('groupId', '') != ''))
         && resource.data.status in ['paid', 'shipped'] && incoming().status in ['paid', 'shipped']
         && incoming().diff(resource.data).affectedKeys().hasOnly(['status', 'tracking', 'shippedAt'])
         && optText('tracking', 200);
@@ -232,10 +253,24 @@ service cloud.firestore {
     }
 
     // Groups such as RMP. Membership lives on the artist profile (artists/{uid}.groups), set by admins.
+    // Groups such as RMP. Created by the payment server (createGroup) for any artist, who becomes the owner.
+    // Group admins edit the profile and admin list; the owner stays an admin; payout status is server-only.
     match /groups/{gid} {
       allow read: if true;
-      allow create, update: if isAdmin() && validGroup(gid);
-      allow delete: if isAdmin();
+      allow create: if isAdmin() && validGroup(gid);
+      allow update: if (isAdmin() && validGroup(gid))
+        || (signedIn() && request.auth.uid in resource.data.get('admins', []) && validGroup(gid)
+            && untouched(['ownerId', 'payoutsReady', 'createdAt'])
+            && incoming().get('admins', []) is list && incoming().get('admins', []).size() <= 20
+            && (resource.data.get('ownerId', '') == '' || resource.data.ownerId in incoming().get('admins', [])));
+      allow delete: if isAdmin() || (signedIn() && resource.data.get('ownerId', '') == request.auth.uid);
+
+      // join links, made by the payment server; group admins list and turn them off
+      match /invites/{token} {
+        allow get: if signedIn();
+        allow list, delete: if isGroupAdmin(gid);
+        allow create, update: if false;
+      }
     }
 
     // Forum: artists and studios post requests, offers and discussions; anyone signed in can read.

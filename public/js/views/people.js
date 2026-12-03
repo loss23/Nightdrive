@@ -12,7 +12,7 @@ export async function list(ctx, params) {
   let pick = params.group || (params.rmp === '1' ? 'rmp' : '');
   const member = (a, g) => inGroup(a, g) || (g === 'rmp' && isRmp(a.name));
   ctx.main.innerHTML = String(html`<section class="page">
-    <h1 class="poster">Artists</h1>
+    <div class="deskhead"><h1 class="poster tight">Artists</h1>${ctx.artist ? html`<a class="btn ghost" href="#/groups/new">Start a group</a>` : ''}</div>
     <div class="filters">
       <input class="search" id="q" type="search" placeholder="Search by name, genre or neighborhood" aria-label="Search artists" value="${params.q || ''}">
       <div class="seg" role="radiogroup" aria-label="Which artists">

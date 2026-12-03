@@ -290,7 +290,7 @@ test('group payouts: admin-only setup; group shows and merch pay into the group 
   db.put('payouts/art2', { stripeAccountId: 'acct_art2', ready: true });
   db.put('shows/g1', { artistId: 'art1', artistName: 'Nova', hostGroup: 'rmp', hostName: 'RMP', title: 'Showcase', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 1000, capacity: 10, sold: 0 });
   const admin = { uid: 'adm', email: 'a@x.dev' };
-  await assert.rejects(h.connectOnboard(fan, { groupId: 'rmp' }), /Only admins/);
+  await assert.rejects(h.connectOnboard(fan, { groupId: 'rmp' }), /admins can do that/);
   // before the group has payouts, a group show is paid to the member who posted it
   await h.checkout(fan, { kind: 'ticket', showId: 'g1', qty: 1 });
   assert.equal(stripe.calls.sessions.at(-1)._account, 'acct_art');
@@ -326,4 +326,34 @@ test('group payouts: admin-only setup; group shows and merch pay into the group 
   await assert.rejects(h.checkout(fan, { kind: 'merch', items: [{ merchId: 'x1', qty: 1 }, { merchId: 'x2', qty: 1 }] }), /different members/);
   await h.checkout(fan, { kind: 'merch', items: [{ merchId: 'x1', qty: 1 }] });
   assert.equal(stripe.calls.sessions.at(-1)._account, 'acct_art');
+});
+
+test('groups: any artist creates one and owns it; join links add members; group admins run payouts', async () => {
+  const { db, h } = setup();
+  db.put('artists/art2', { name: 'Kilo' });
+  await assert.rejects(h.createGroup(fan, { name: 'Crew' }), /artist profile first/);
+  const { groupId } = await h.createGroup(artist, { name: 'Southside Crew', fullName: 'Southside Music Collective' });
+  assert.equal(groupId, 'southside-crew');
+  const g = db.read('groups/southside-crew');
+  assert.equal(g.ownerId, artist.uid);
+  assert.deepEqual(g.admins, [artist.uid]);
+  assert.deepEqual(db.read(`artists/${artist.uid}`).groups, ['southside-crew']);
+  assert.deepEqual(db.read('shows/s1').groups, ['southside-crew']); // the owner's shows are tagged
+  assert.equal((await h.createGroup(artist, { name: 'Southside Crew' })).groupId, 'southside-crew-2'); // names stay unique
+  // join link
+  const kilo = { uid: 'art2', name: 'Kilo' };
+  await assert.rejects(h.createGroupInvite(kilo, { groupId }), /group’s admins/);
+  const { token } = await h.createGroupInvite(artist, { groupId, maxUses: 1, days: 3 });
+  await assert.rejects(h.joinGroup(fan, { groupId, token }), /Groups are for artists/);
+  assert.equal((await h.joinGroup(kilo, { groupId, token })).groupId, groupId);
+  assert.deepEqual(db.read('artists/art2').groups, [groupId]);
+  assert.equal((await h.joinGroup(kilo, { groupId, token })).already, true);
+  db.put('artists/art3', { name: 'Wren' });
+  await assert.rejects(h.joinGroup({ uid: 'art3' }, { groupId, token }), /already used/);
+  const old = await h.createGroupInvite(artist, { groupId });
+  db.put(`groups/${groupId}/invites/${old.token}`, { ...db.read(`groups/${groupId}/invites/${old.token}`), expiresAt: new Date(NOW - 1000) });
+  await assert.rejects(h.joinGroup({ uid: 'art3' }, { groupId, token: old.token }), /expired/);
+  // the group's own admins can set up its payouts; other members can't
+  assert.match((await h.connectOnboard(artist, { groupId })).url, /onboard/);
+  await assert.rejects(h.connectOnboard(kilo, { groupId }), /group’s admins/);
 });

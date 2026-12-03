@@ -107,7 +107,13 @@ export const api = {
   ordersForArtist: async () => (await many(query(collection(db, 'orders'), where('artistId', '==', need())))).filter(o => ['paid', 'shipped'].includes(o.status)),
   getOrder: id => one(`orders/${id}`),
   markShipped: guard((id, tracking) => updateDoc(doc(db, 'orders', id), { status: 'shipped', tracking: tracking || '', shippedAt: serverTimestamp() })),
-  groupOrders: async gid => (await many(query(collection(db, 'orders'), where('groupId', '==', gid), limit(200)))).filter(o => o.status !== 'pending' && o.status !== 'expired').sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  // site admins query by group; group admins by their name on the order (no extra index needed)
+  groupOrders: async gid => {
+    const me = need(), siteAdmin = (await getDoc(doc(db, 'admins', me))).exists();
+    const list = siteAdmin ? await many(query(collection(db, 'orders'), where('groupId', '==', gid), limit(200)))
+      : (await many(query(collection(db, 'orders'), where('groupAdmins', 'array-contains', me), limit(300)))).filter(o => o.groupId === gid);
+    return list.filter(o => o.status !== 'pending' && o.status !== 'expired').sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+  },
   bookingsAsArtist: async () => (await many(query(collection(db, 'bookings'), where('artistId', '==', need())))).filter(b => b.status !== 'expired'),
   bookingsAsStudio: async () => (await many(query(collection(db, 'bookings'), where('studioId', '==', need())))).filter(b => ['confirmed', 'cancelled', 'completed'].includes(b.status)),
   getBooking: id => one(`bookings/${id}`),
@@ -149,6 +155,27 @@ export const api = {
     if (shows.length) await batch.commit();
   }),
   setArtistVerified: guard((artistId, verified) => updateDoc(doc(db, 'artists', artistId), { verified })),
+
+  // ---------- groups for everyone: create, join links, members, admins, fans ----------
+  createGroup: g => call('createGroup', { fresh: true })(g),
+  createGroupInvite: opts => call('createGroupInvite')(opts),
+  joinGroup: (groupId, token) => call('joinGroup', { fresh: true })({ groupId, token }),
+  getGroupInvite: (gid, token) => one(`groups/${gid}/invites/${token}`),
+  listGroupInvites: async gid => (await many(collection(db, 'groups', gid, 'invites'))).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  deleteGroupInvite: guard((gid, token) => deleteDoc(doc(db, 'groups', gid, 'invites', token))),
+  setGroupAdmins: guard((gid, admins) => updateDoc(doc(db, 'groups', gid), { admins })),
+  leaveGroup: guard(async gid => {
+    const me = need(), a = await one(`artists/${me}`);
+    const groups = (a?.groups || []).filter(g => g !== gid);
+    await updateDoc(doc(db, 'artists', me), { groups });
+    const shows = await many(query(collection(db, 'shows'), where('artistId', '==', me), limit(300)));
+    const batch = writeBatch(db);
+    shows.forEach(sh => batch.update(doc(db, 'shows', sh.id), { groups }));
+    if (shows.length) await batch.commit();
+  }),
+  followGroup: guard(g => setDoc(doc(db, 'follows', `${need()}_g_${g.id}`), { fanId: need(), groupId: g.id, groupName: g.name, at: serverTimestamp() })),
+  unfollowGroup: guard(gid => deleteDoc(doc(db, 'follows', `${need()}_g_${gid}`))),
+  groupFollowerCount: async gid => (await getCountFromServer(query(collection(db, 'follows'), where('groupId', '==', gid)))).data().count,
 
   // ---------- forum ----------
   listPosts: async () => many(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(300))),

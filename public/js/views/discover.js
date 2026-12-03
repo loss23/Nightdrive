@@ -44,7 +44,8 @@ function rmpBanner(shows) {
 export async function home(ctx, params) {
   const [shows, follows] = await Promise.all([ctx.api.listUpcomingShows(), ctx.api.myFollows()]);
   if (ctx.stale()) return;
-  const followed = new Set(follows.map(f => f.artistId));
+  const followed = new Set(follows.map(f => f.artistId).filter(Boolean));
+  const followedGroups = new Set(follows.map(f => f.groupId).filter(Boolean));
   const genres = [...new Set(shows.map(s => s.genre).filter(Boolean))].sort();
   const st = { when: params.when || 'all', genre: params.genre || '', following: params.following === '1' };
   let loc = getLoc(ctx);
@@ -75,7 +76,7 @@ export async function home(ctx, params) {
         ${[10, 25, 50, 100, 0].map(r => html`<option value="${r}" ${(loc?.radius ?? 25) === r ? 'selected' : ''}>${r ? `Within ${r} mi` : 'Any distance'}</option>`)}
       </select>
       <select id="genre" aria-label="Genre"><option value="">All genres</option>${genres.map(g => html`<option ${g === st.genre ? 'selected' : ''}>${g}</option>`)}</select>
-      ${ctx.user ? html`<label class="check"><input type="checkbox" id="fol" ${st.following ? 'checked' : ''}> Only artists I follow</label>` : ''}
+      ${ctx.user ? html`<label class="check"><input type="checkbox" id="fol" ${st.following ? 'checked' : ''}> Only who I follow</label>` : ''}
     </div>
     <div id="list"></div>
   </section>`);
@@ -91,7 +92,7 @@ export async function home(ctx, params) {
       if (st.when === 'week' && t > now + 7 * 86400e3) return false;
       if (st.when === 'weekend' && (t < Math.min(sat, now) || t > sun)) return false;
       if (st.genre && s.genre !== st.genre) return false;
-      if (st.following && !followed.has(s.artistId)) return false;
+      if (st.following && !followed.has(s.artistId) && !followedGroups.has(s.hostGroup) && !(s.groups || []).some(g => followedGroups.has(g))) return false;
       if (loc && radius) { const m = distanceMiles(loc, s); if (m == null || m > radius) return false; }
       return true;
     });
@@ -101,7 +102,7 @@ export async function home(ctx, params) {
       : '';
     $('#list').innerHTML = list.length
       ? String(stubList(list, { dist: s => loc ? distanceMiles(loc, s) : null, mine: s => s.artistId === ctx.user?.uid }))
-      : String(empty(st.following ? 'No shows from artists you follow match.' : 'No shows match.',
+      : String(empty(st.following ? 'No shows from artists or groups you follow match.' : 'No shows match.',
         html`<button class="btn ghost" id="widen">Show everything</button>`));
     $('#widen')?.addEventListener('click', () => { st.when = 'all'; st.genre = ''; st.following = false; if (loc) { loc.radius = 0; setLoc(loc); } home(ctx, {}); });
   };
