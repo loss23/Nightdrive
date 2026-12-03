@@ -1,5 +1,5 @@
 // Sign in, choosing roles, payouts setup, and demo-mode stand-ins for Stripe pages.
-import { html, $, $$, money, toast, busy, geocode } from '../ui.js';
+import { html, $, $$, money, toast, busy, geocode, cityAutocomplete, placeFrom } from '../ui.js';
 import { field } from './parts.js';
 import { artistForm, wireArtistForm } from './artist-dash.js';
 import { studioForm, wireStudioForm } from './studio-dash.js';
@@ -104,10 +104,11 @@ function setupSteps(ctx, roles) {
     if (step === 'studio') wireStudioForm(ctx, ctx.main, next);
     if (step === 'fan') {
       $('#skip').onclick = next;
+      cityAutocomplete($('#cityf [name=q]'));
       $('#cityf').onsubmit = e => {
         e.preventDefault();
         busy(e.submitter, async () => {
-          const g = await geocode(e.target.q.value);
+          const g = await placeFrom(e.target.q);
           if (!g) throw new Error('Couldn’t find that place. Try a city name.');
           await ctx.api.saveUser({ city: g.city, lat: g.lat, lng: g.lng });
           localStorage.setItem('bl_loc', JSON.stringify({ ...g, radius: 25 }));

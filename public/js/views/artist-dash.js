@@ -1,5 +1,5 @@
 // Artist desk: shows (with guest lists and door check-in per show), stats, merch + orders, studio sessions, profile.
-import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer } from '../ui.js';
+import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer, cityAutocomplete } from '../ui.js';
 import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos } from './parts.js';
 import { scanPanel, doorTab } from './door.js';
@@ -421,6 +421,8 @@ export function artistForm(a = {}, cta = 'Save') {
   </form>`;
 }
 export function wireArtistForm(ctx, root, done) {
+  // suggest cities while typing; the field keeps just the text
+  cityAutocomplete($('[name=hood]', root), c => { $('[name=hood]', root).value = c.city; });
   wirePhotos(root, ctx);
   const f = $('#artistForm', root);
   // live preview of the Spotify player as soon as a valid link is pasted

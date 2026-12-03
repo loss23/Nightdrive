@@ -961,3 +961,14 @@ h1 .verified { font-size: .5em; }
   .tabbar a.main[aria-current] span:last-child { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 }
 @media (max-width: 720px) and (prefers-reduced-motion: reduce) { .tabbar a.main .ico { transition: none; } }
+
+/* ---------- city suggestions ---------- */
+.cityac { position: relative; flex: 1 1 auto; min-width: 0; }
+.cityac > input { width: 100%; }
+.cityac-list { position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 6px; list-style: none;
+  border-radius: 12px; border: 1px solid var(--edge); background: var(--surface-solid, #100e1b); box-shadow: 0 18px 40px rgba(0, 0, 0, .55); }
+.cityac-list li { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; border-radius: 8px; cursor: pointer; }
+.cityac-list li span { color: var(--muted); font-size: 14px; }
+.cityac-list li:hover, .cityac-list li[aria-selected="true"] { background: rgba(255, 79, 163, .14); }
+.cityac-list li[aria-selected="true"] b { color: var(--text); }
+.locbar .cityac { max-width: 420px; }

@@ -1,5 +1,5 @@
 // Fans: shows near me, and the show page with tickets.
-import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer } from '../ui.js';
+import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref } from './parts.js';
 import { parallax } from '../cosmos.js';
@@ -161,10 +161,12 @@ export async function home(ctx, params) {
 
   const useLoc = l => { loc = { ...l, radius: loc?.radius ?? 25 }; setLoc(loc); $('#cityBtn').textContent = loc.city; $('#locForm').hidden = true; $('#radius').disabled = false; draw(); };
   $('#cityBtn').onclick = () => { $('#locForm').hidden = !$('#locForm').hidden; if (!$('#locForm').hidden) $('#locForm input').focus(); };
+  // picking a suggested city searches there right away
+  cityAutocomplete($('#locForm [name=q]'), () => $('#locForm').requestSubmit());
   $('#locForm').onsubmit = e => {
     e.preventDefault();
     busy(e.submitter || $('#locForm .btn'), async () => {
-      const g = await geocode(e.target.q.value);
+      const g = await placeFrom(e.target.q);
       if (!g) throw new Error('Couldn’t find that place. Try a city name.');
       useLoc(g);
       if (ctx.user) ctx.api.saveUser({ city: g.city, lat: g.lat, lng: g.lng }).catch(() => {});

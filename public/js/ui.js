@@ -151,3 +151,73 @@ export function timeAgo(t) {
   if (d < 30) return `${d} day${d === 1 ? '' : 's'} ago`;
   return fmt.date(t);
 }
+
+// City suggestions while typing a location (Open-Meteo's free place search: no key, works from the browser).
+// Picking one sets input.picked = { lat, lng, city, label }, so callers can skip a separate lookup.
+const cityCache = new Map();
+async function searchCities(q, signal) {
+  const key = q.toLowerCase();
+  if (cityCache.has(key)) return cityCache.get(key);
+  const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`, { signal });
+  const j = await r.json();
+  const out = (j.results || []).filter(x => x.latitude != null).map(x => {
+    const region = [x.admin1, x.country_code === 'US' ? '' : x.country].filter(Boolean).join(', ');
+    return { lat: x.latitude, lng: x.longitude, city: x.name, label: region ? `${x.name}, ${region}` : x.name, sub: x.country_code === 'US' ? 'United States' : '' };
+  });
+  cityCache.set(key, out);
+  return out;
+}
+let cityBoxes = 0;
+export function cityAutocomplete(input, onPick) {
+  if (!input || input.dataset.cityac) return;
+  input.dataset.cityac = '1';
+  const id = `cityopts${++cityBoxes}`;
+  const wrap = document.createElement('div');
+  wrap.className = 'cityac';
+  input.parentNode.insertBefore(wrap, input);
+  wrap.appendChild(input);
+  const list = document.createElement('ul');
+  list.className = 'cityac-list'; list.id = id; list.setAttribute('role', 'listbox'); list.hidden = true;
+  wrap.appendChild(list);
+  Object.assign(input, { autocomplete: 'off' });
+  input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list'); input.setAttribute('aria-controls', id); input.setAttribute('aria-expanded', 'false');
+  let items = [], active = -1, timer = 0, ctrl = null;
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); active = -1; };
+  const draw = () => {
+    if (!items.length) return close();
+    list.innerHTML = items.map((c, i) => `<li role="option" id="${id}-${i}" aria-selected="${i === active}" data-i="${i}"><b>${esc(c.city)}</b><span>${esc(c.label.slice(c.city.length).replace(/^, /, ''))}</span></li>`).join('');
+    list.hidden = false; input.setAttribute('aria-expanded', 'true');
+    if (active >= 0) input.setAttribute('aria-activedescendant', `${id}-${active}`); else input.removeAttribute('aria-activedescendant');
+  };
+  const pick = i => {
+    const c = items[i]; if (!c) return;
+    input.value = c.label; input.picked = c; close();
+    onPick?.(c);
+  };
+  input.addEventListener('input', () => {
+    input.picked = null;
+    clearTimeout(timer); ctrl?.abort();
+    const q = input.value.trim();
+    if (q.length < 2) { items = []; return close(); }
+    timer = setTimeout(async () => {
+      ctrl = new AbortController();
+      try { items = await searchCities(q.split(',')[0].trim(), ctrl.signal); active = -1; if (input.value.trim() === q) draw(); }
+      catch (e) { if (e.name !== 'AbortError') { items = []; close(); } }
+    }, 220);
+  });
+  input.addEventListener('keydown', e => {
+    if (list.hidden) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % items.length; draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + items.length) % items.length; draw(); }
+    else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); pick(active); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(); }
+  });
+  list.addEventListener('pointerdown', e => { const li = e.target.closest('li'); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
+  input.addEventListener('blur', () => setTimeout(close, 120));
+}
+// A picked suggestion if the text still matches it, otherwise a normal lookup.
+export async function placeFrom(input) {
+  const p = input?.picked;
+  if (p && input.value.trim() === p.label) return { lat: p.lat, lng: p.lng, city: p.city, label: p.label };
+  return geocode(input?.value);
+}
