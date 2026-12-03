@@ -866,3 +866,42 @@ h1 .verified { font-size: .5em; }
 .paybox { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--edge); background: var(--well); display: grid; gap: 6px; }
 .paybox p { margin: 0; }
 .gorders { margin-top: 18px; display: grid; gap: 12px; }
+
+/* ---------- homepage: compact hero so shows start on the first screen ---------- */
+.hero { padding: 40px clamp(16px, 4vw, 40px) 118px; margin-bottom: 4px; }
+.hero .poster { font-size: clamp(46px, 6vw, 84px); line-height: .95; max-width: 14ch; }
+.hero-sub { margin: 10px 0 14px; font-size: 16px; }
+.sun { width: clamp(140px, 17vw, 220px); bottom: 26px; right: clamp(24px, 9vw, 130px); }
+.planet { width: clamp(40px, 4.5vw, 62px); top: 22px; right: clamp(220px, 30vw, 420px); }
+.floor { height: 300px; }
+.rmpban { margin: 18px 0 18px; }
+.rmpban { grid-template-columns: 150px minmax(0, 1fr); }
+.rb-body { padding: 16px 22px; gap: 4px; }
+.rb-title { font-size: clamp(28px, 3.4vw, 42px); }
+.rb-date b { font-size: 64px; }
+.filters { padding: 8px 0 4px; }
+.daygroup:first-of-type .dayhead { margin-top: 8px; }
+
+@media (max-width: 720px) {
+  .hero { padding: 22px 16px 132px; margin-bottom: 0; }
+  .hero .poster { font-size: clamp(38px, 11vw, 48px); }
+  .hero-sub { font-size: 14px; margin: 8px 0 6px; }
+  .sun { width: 112px; margin-left: -56px; bottom: 30px; }
+  .planet { width: 30px; bottom: auto; top: 26px; right: 20px; }
+  .moon { top: 70px; bottom: auto; left: auto; right: 70px; }
+  .floor { height: 200px; }
+  .rmpban { grid-template-columns: 86px minmax(0, 1fr); margin: 14px 0 12px; }
+  .rb-body { padding: 12px 12px 14px; }
+  .rb-title { font-size: 23px; }
+  .rb-date b { font-size: 40px; }
+  .rb-date span { font-size: 14px; }
+  .rb-meta { font-size: 13px; }
+  .rb-cta { margin-top: 4px; }
+  /* filters: date choice on one row, distance and genre side by side, follow toggle under them */
+  .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px 0 2px; }
+  .filters > .seg { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .filters > .seg button { padding: 10px 4px; font-size: 14px; text-align: center; }
+  .filters > select { flex: none; min-width: 0; font-size: 15px; padding: 10px 12px; }
+  .filters > .check { grid-column: 1 / -1; font-size: 15px; }
+}
+@media (min-width: 900px) { .hero .poster { max-width: 60%; font-size: clamp(46px, 5.2vw, 76px); } .hero { padding-top: 34px; padding-bottom: 104px; } }
