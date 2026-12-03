@@ -972,3 +972,7 @@ h1 .verified { font-size: .5em; }
 .cityac-list li:hover, .cityac-list li[aria-selected="true"] { background: rgba(255, 79, 163, .14); }
 .cityac-list li[aria-selected="true"] b { color: var(--text); }
 .locbar .cityac { max-width: 420px; }
+
+/* Nightdrive mark in the header */
+.nd-mark { width: 36px; height: 36px; flex: none; filter: drop-shadow(0 0 10px rgba(255, 79, 163, .4)); }
+@media (max-width: 600px) { .nd-mark { width: 32px; height: 32px; } }
