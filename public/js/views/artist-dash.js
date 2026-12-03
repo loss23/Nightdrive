@@ -253,8 +253,27 @@ async function merch(ctx, params) {
   const toShip = orders.filter(o => o.status === 'paid').sort((a, b) => toMs(a.createdAt) - toMs(b.createdAt));
   const shipped = orders.filter(o => o.status === 'shipped').sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
   const addr = a => [a?.line1, a?.line2, [a?.city, a?.state].filter(Boolean).join(', '), a?.postal_code].filter(Boolean).join(', ');
+  const sh = ctx.artist.shopify || {};
   return {
     html: html`
+      <details class="card shopconnect" ${sh.domain ? '' : params.shopify ? 'open' : ''}>
+        <summary><b>Shopify store</b><span class="muted small">${sh.domain ? `Connected: ${sh.domain}` : 'Sell your Shopify products on your artist page'}</span></summary>
+        <form class="form" id="shopForm">
+          <p class="muted">Your Shopify products show in the Merch section of your page, and fans check out on Shopify. Nightdrive takes no fee on Shopify sales. While a store is connected, the merch you add below stays saved but is hidden from your page.</p>
+          <ol class="steps small muted">
+            <li>In Shopify admin, add the <b>Headless</b> sales channel (free).</li>
+            <li>Create a storefront, then copy its <b>public</b> Storefront access token. Never paste a private or Admin token here.</li>
+            <li>Make sure the products you want to sell are available to the Headless channel.</li>
+          </ol>
+          <div class="grid2">
+            ${field('Store address', html`<input name="domain" value="${sh.domain || ''}" placeholder="your-store.myshopify.com" autocapitalize="off" spellcheck="false">`)}
+            ${field('Public Storefront access token', html`<input name="token" value="${sh.token || ''}" autocomplete="off" spellcheck="false">`)}
+          </div>
+          ${field('Collection (optional)', html`<input name="collection" value="${sh.collection || ''}" placeholder="merch" autocapitalize="off" spellcheck="false">`, 'Only show one collection. Use its handle, the last part of its web address.')}
+          <div class="row end">${sh.domain ? html`<button type="button" class="btn ghost" id="shopOff">Disconnect</button>` : ''}<button type="button" class="btn ghost" id="shopTest">Test connection</button><button class="btn">Save</button></div>
+          <p id="shopMsg" class="small" aria-live="polite"></p>
+        </form>
+      </details>
       <h2 class="h2">Orders to ship (${toShip.length})</h2>
       ${toShip.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Ordered</th><th>Ship to</th><th>Items</th><th class="num">Total</th><th></th></tr></thead><tbody>
         ${toShip.map(o => html`<tr><td>${fmt.date(o.createdAt)}</td><td>${o.shipping?.name || o.fanName}<br><span class="small muted">${addr(o.shipping?.address)}</span></td>
@@ -268,6 +287,34 @@ async function merch(ctx, params) {
       ${shipped.length ? html`<details><summary>Shipped orders (${shipped.length})</summary><ul class="plain">${shipped.map(o => html`<li>${fmt.date(o.createdAt)}: ${o.shipping?.name || o.fanName}, ${money(o.total)} ${o.tracking ? html`<span class="muted">${o.tracking}</span>` : ''}</li>`)}</ul></details>` : ''}`,
     wire(root) {
       wirePhotos(root, ctx);
+      const sf = $('#shopForm', root);
+      const read = async () => {
+        const { cleanDomain, checkSettings } = await import('../shopify.js');
+        const cfg = { domain: cleanDomain(sf.domain.value), token: sf.token.value.trim(), collection: sf.collection.value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '') };
+        const err = checkSettings(cfg); if (err) throw new Error(err);
+        return cfg;
+      };
+      const test = async cfg => {
+        const { testStore } = await import('../shopify.js');
+        const r = await testStore(cfg);
+        $('#shopMsg', root).textContent = `Connected to ${r.name}.${r.hasProducts ? '' : ' No products are available to the Headless channel yet.'}`;
+        return r;
+      };
+      $('#shopTest', root).onclick = e => busy(e.currentTarget, async () => { $('#shopMsg', root).textContent = ''; await test(await read()); });
+      sf.onsubmit = e => {
+        e.preventDefault();
+        busy(e.submitter, async () => {
+          const cfg = await read();
+          await test(cfg);
+          await ctx.api.saveArtist({ shopify: cfg }); await ctx.refresh();
+          toast('Shopify connected. Your products are on your page.', 'good');
+          ctx.go('#/dash?tab=merch&r=' + Date.now());
+        });
+      };
+      $('#shopOff', root)?.addEventListener('click', async e => {
+        if (!await confirmBox('Disconnect your Shopify store? Its products will stop showing on your page.', 'Disconnect', true)) return;
+        busy(e.target, async () => { await ctx.api.saveArtist({ shopify: { domain: '', token: '', collection: '' } }); await ctx.refresh(); ctx.go('#/dash?tab=merch&r=' + Date.now()); });
+      });
       const f = $('#merchForm', root);
       if (f) f.onsubmit = e => {
         e.preventDefault();

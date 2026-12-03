@@ -849,3 +849,17 @@ h1 .verified { font-size: .5em; }
 @media (max-width: 720px) { .toc ul { columns: 1; } }
 .agree { margin: 10px 0 0; }
 .foot-meta { display: flex; gap: 18px; }
+
+/* ---------- Shopify merch ---------- */
+.shopconnect { padding: 0; margin-bottom: 8px; }
+.shopconnect summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 14px 18px; cursor: pointer; list-style: none; }
+.shopconnect summary::before { content: '+'; color: var(--magenta); font-weight: 800; width: 1em; }
+.shopconnect[open] summary::before { content: '–'; }
+.shopconnect .form { padding: 0 18px 18px; }
+.steps { margin: 0 0 14px; padding-left: 1.3em; display: grid; gap: 4px; }
+.shopnote { margin: 8px 0 0; }
+.shopcart { margin-top: 14px; padding: 16px 18px; display: grid; gap: 10px; max-width: 520px; }
+.sc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.sc-lines li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.sc-lines .qty { display: inline-flex; align-items: center; gap: 8px; }
+.sc-lines .qty .btn { min-width: 36px; min-height: 36px; padding: 0; justify-content: center; }

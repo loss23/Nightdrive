@@ -37,6 +37,47 @@ const LINK_NAMES = { 'instagram.com': 'Instagram', 'youtube.com': 'YouTube', 'yo
   'bandcamp.com': 'Bandcamp', 'music.apple.com': 'Apple Music', 'x.com': 'X', 'twitter.com': 'X', 'facebook.com': 'Facebook', 'open.spotify.com': 'Spotify', 'linktr.ee': 'Linktree' };
 const linkName = u => { const h = u.hostname.replace(/^www\./, ''); return LINK_NAMES[h] || LINK_NAMES[h.split('.').slice(-2).join('.')] || h; };
 
+// Products from the artist's Shopify store. Cart and checkout happen on Shopify.
+async function shopifyMerch(cfg, a) {
+  const { loadProducts, storeCart, shopMoney, checkSettings } = await import('../shopify.js');
+  const box = $('#shopMerch'), panel = $('#shopCart');
+  if (!box) return;
+  if (checkSettings(cfg)) { box.innerHTML = String(html`<p class="muted">The store isn’t set up correctly.</p>`); return; }
+  const cart = storeCart(cfg);
+  let products;
+  try { products = await loadProducts(cfg); }
+  catch { box.innerHTML = String(html`<p class="muted">The store couldn’t load right now. <a href="https://${cfg.domain}" target="_blank" rel="noopener">Visit ${a.name}’s store</a></p>`); return; }
+  if (!products.length) { box.innerHTML = String(html`<p class="muted">No products in the store yet.</p>`); return; }
+  const drawCart = () => {
+    const c = cart.get();
+    if (!c?.totalQuantity) { panel.hidden = true; return; }
+    panel.hidden = false;
+    panel.innerHTML = String(html`<div class="sc-head"><b>Your ${a.name} cart</b><span class="muted small">${c.totalQuantity} item${c.totalQuantity === 1 ? '' : 's'}, ${shopMoney(c.cost.subtotalAmount)}</span></div>
+      <ul class="plain sc-lines">${c.lines.nodes.map(l => html`<li><span>${l.merchandise.product.title}${l.merchandise.title !== 'Default Title' ? html` <span class="muted">${l.merchandise.title}</span>` : ''}</span>
+        <span class="qty"><button class="btn ghost sm" data-q="${l.id}" data-n="${l.quantity - 1}" aria-label="One fewer">−</button><b>${l.quantity}</b><button class="btn ghost sm" data-q="${l.id}" data-n="${l.quantity + 1}" aria-label="One more">+</button></span></li>`)}</ul>
+      ${/^https:\/\//.test(c.checkoutUrl) ? html`<a class="btn wide" href="${c.checkoutUrl}">Check out on Shopify</a>` : ''}
+      <p class="small muted center">Shipping and returns are handled by ${a.name}’s store.</p>`);
+    panel.querySelectorAll('[data-q]').forEach(b => b.onclick = () => change(() => cart.setQty(b.dataset.q, Number(b.dataset.n))));
+  };
+  const change = async work => { try { await work(); } catch (e) { toast(e.message || 'The cart couldn’t be updated.', 'bad'); } drawCart(); };
+  box.innerHTML = String(html`<div class="merch">${products.map(p => {
+    const vs = p.variants.nodes, first = vs.find(v => v.availableForSale) || vs[0];
+    return html`<form class="item shopitem" data-p="${p.id}">
+      <div class="pic ${p.featuredImage ? '' : 'noimg'}">${p.featuredImage ? html`<img src="${p.featuredImage.url}" alt="${p.featuredImage.altText || ''}" loading="lazy">` : html`<span aria-hidden="true">${p.title.slice(0, 1)}</span>`}</div>
+      <span class="iname"><b>${p.title}</b><span class="price">${shopMoney(first.price)}</span></span>
+      <div class="row tight">${vs.length > 1 ? html`<select name="v" aria-label="Option for ${p.title}">${vs.map(v => html`<option value="${v.id}" ${v.id === first.id ? 'selected' : ''} ${v.availableForSale ? '' : 'disabled'}>${v.title}${v.availableForSale ? '' : ' (sold out)'}</option>`)}</select>` : html`<input type="hidden" name="v" value="${first.id}">`}
+        <button class="btn sm" ${vs.some(v => v.availableForSale) ? '' : 'disabled'}>${vs.some(v => v.availableForSale) ? 'Add to cart' : 'Sold out'}</button></div>
+    </form>`;
+  })}</div><p class="small muted shopnote">Sold through ${a.name}’s Shopify store.</p>`);
+  box.querySelectorAll('.shopitem').forEach(f => {
+    const p = products.find(x => x.id === f.dataset.p);
+    f.v.onchange = () => { const v = p.variants.nodes.find(x => x.id === f.v.value); f.querySelector('.price').textContent = shopMoney(v.price); };
+    f.onsubmit = e => { e.preventDefault(); const btn = f.querySelector('button'); btn.disabled = true;
+      change(async () => { await cart.add(f.v.value); toast(`Added ${p.title}.`, 'good'); }).finally(() => { btn.disabled = false; panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }); };
+  });
+  await cart.restore(); drawCart();
+}
+
 export async function artist(ctx, params, id) {
   const a = await ctx.api.getArtist(id);
   if (!a) throw new Error('This artist doesn’t have a profile.');
@@ -48,6 +89,7 @@ export async function artist(ctx, params, id) {
   const own = ctx.user?.uid === id;
 
   const sp = spotifyInfo(a.spotify);
+  const shop = a.shopify?.domain && a.shopify?.token ? a.shopify : null;
   const links = String(a.links || '').split(/[\s,]+/).filter(l => /^https?:\/\//.test(l)).map(l => { try { return new URL(l); } catch { return null; } }).filter(Boolean);
   const stat = (n, one, many) => html`<li><b>${n}</b> ${n === 1 ? one : many}</li>`;
   ctx.main.innerHTML = String(html`<section class="page artistpage">
@@ -71,8 +113,10 @@ export async function artist(ctx, params, id) {
     ${upcoming.length ? stubList(upcoming, { hideArtist: true })
       : empty(own ? 'You have no upcoming shows.' : 'No shows on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}
 
-    ${forSale.length || own ? html`<h2 class="h2">Merch</h2>` : ''}
-    ${forSale.length ? html`<div class="merch">${forSale.map(m => {
+    ${forSale.length || own || shop ? html`<h2 class="h2">Merch</h2>` : ''}
+    ${shop ? html`<div class="shopmerch" id="shopMerch"><p class="muted">Loading the store…</p></div>
+      <aside class="shopcart card" id="shopCart" hidden aria-label="Shopify cart"></aside>` : ''}
+    ${forSale.length && !shop ? html`<div class="merch">${forSale.map(m => {
       const out = m.stock != null && m.stock !== '' && Number(m.stock) <= 0;
       return html`<form class="item" data-id="${m.id}">
         <div class="pic ${m.photoURL ? '' : 'noimg'}">${m.photoURL ? html`<img src="${m.photoURL}" alt="" loading="lazy">` : html`<span aria-hidden="true">${m.name.slice(0, 1)}</span>`}</div>
@@ -82,9 +126,10 @@ export async function artist(ctx, params, id) {
           ${m.sizes?.length ? html`<select name="size" aria-label="Size" required><option value="">Size</option>${m.sizes.map(z => html`<option>${z}</option>`)}</select>` : ''}
           <button class="btn sm">Add to cart</button></div>`}
       </form>`;
-    })}</div>` : own ? empty('Add merch from your Artist desk.', html`<a class="btn" href="#/dash?tab=merch">Add merch</a>`) : ''}
+    })}</div>` : own && !shop ? empty('Add merch from your Artist desk.', html`<a class="btn" href="#/dash?tab=merch">Add merch</a>`) : ''}
   </section>`);
 
+  if (shop) shopifyMerch(shop, a);
   $('#shareArtist').onclick = async () => {
     const url = location.href.split('?')[0];
     if (navigator.share) { try { await navigator.share({ title: a.name, text: `${a.name} on Nightdrive`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }

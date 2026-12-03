@@ -31,7 +31,9 @@ service cloud.firestore {
 
     function validArtist() {
       return nonEmpty(incoming().name) && optText('bio', 1500) && optText('genre', 60) && optText('city', 80)
-        && optText('hood', 80) && optText('photoURL', 300000) && optText('links', 600) && optText('spotify', 200);
+        && optText('hood', 80) && optText('photoURL', 300000) && optText('links', 600) && optText('spotify', 200)
+        && (!('shopify' in incoming()) || (incoming().shopify is map && incoming().shopify.keys().hasOnly(['domain', 'token', 'collection'])
+            && isText(incoming().shopify.get('domain', ''), 100) && incoming().shopify.get('domain', '').matches('^([a-z0-9][a-z0-9-]*[.]myshopify[.]com)?$') && isText(incoming().shopify.get('token', ''), 100) && isText(incoming().shopify.get('collection', ''), 100)));
     }
     function validStudio(uid) {
       return nonEmpty(incoming().name) && incoming().ownerId == uid && optText('bio', 1500) && optText('address', 200)

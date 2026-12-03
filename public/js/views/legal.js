@@ -23,7 +23,8 @@ export function terms(ctx) {
       <li>Guest list tickets are free tickets an artist chooses to give. They can be withdrawn by the artist.</li>
     </ul>`],
     ['ages', 'Age-restricted shows', html`<p>Artists can mark a show 18+ or 21+. Nightdrive doesn’t check ages; the venue does. Bring a valid photo ID. If you’re turned away at the door for age, any refund is up to the artist or venue, so check the age label before you buy.</p>`],
-    ['merch', 'Merch', html`<p>Merch is sold and shipped by the artist. You enter your shipping address at checkout, and the artist ships your order. Questions about delivery, sizes, returns or exchanges go to the artist; we’ll help put you in touch.</p>`],
+    ['merch', 'Merch', html`<p>Merch is sold and shipped by the artist. You enter your shipping address at checkout, and the artist ships your order. Questions about delivery, sizes, returns or exchanges go to the artist; we’ll help put you in touch.</p>
+      <p>Some artists sell merch through their own Shopify store. For those items, checkout happens on Shopify, and the purchase is between you and the artist’s store, under that store’s policies. Nightdrive isn’t a party to it.</p>`],
     ['studios', 'Studio bookings', html`<ul>
       <li>Only artists can book studio time. When you book, you pay a deposit online; the rest is due at the studio.</li>
       <li>Your time is held for ${HOLD_MINUTES} minutes while you pay. If someone else pays for the same time first, your deposit is refunded.</li>
@@ -37,6 +38,7 @@ export function terms(ctx) {
       <li>When you cancel a show, ticket buyers are refunded in full and our fee on those sales is returned too.</li>
       <li>You’re responsible for your shows, products and sessions: describing them accurately, delivering them, honoring age limits and venue rules, and any taxes on your sales.</li>
       <li>Shows hosted under a group’s name (like RMP) are still sold through the account of the member who posts them.</li>
+      <li>If you connect a Shopify store, those sales happen on Shopify under your store’s terms, and Nightdrive takes no fee on them. Only connect a public Storefront access token, never a private or Admin token.</li>
     </ul>`],
     ['door', 'Door staff', html`<p>Artists can invite people to check tickets in using a door link. Door staff can only check tickets in for the shows they’re invited to. Only share door links with people you trust, and turn off links you no longer need. Artists are responsible for the people they add to their door team.</p>`],
     ['content', 'What you post', html`<ul>
