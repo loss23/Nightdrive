@@ -47,14 +47,14 @@ export function banModal(ctx, { uid = '', name = '', isArtist = false }, done) {
 export async function page(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.isAdmin) return claim(ctx);
-  const tab = params.tab || 'groups';
+  const tab = params.tab || 'members';
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Admin</h1></div>
-    ${tabs([['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['bans', 'Bans']], tab, '#/admin')}
+    ${tabs([['members', 'Members'], ['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['bans', 'Bans']], tab, '#/admin')}
     <div id="pane"><p class="muted">Loading…</p></div>
   </section>`);
   const pane = $('#pane');
-  await ({ groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, bans: bansTab }[tab] || groupsTab)(ctx, pane, params);
+  await ({ members: membersTab, groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, bans: bansTab }[tab] || membersTab)(ctx, pane, params);
 }
 
 function claim(ctx) {
@@ -268,4 +268,49 @@ async function bansTab(ctx, pane) {
     if (!await confirmBox('Lift this ban? They’ll be able to use Nightdrive again, and a hidden profile comes back.', 'Lift ban')) return;
     busy(b, async () => { await ctx.api.unbanUser(b.dataset.unban); toast('Ban lifted.', 'good'); ctx.go('#/admin?tab=bans&r=' + Date.now()); });
   });
+}
+
+// Everyone with an account: fans, artists, studios. Comes from the payment server (admins only).
+async function membersTab(ctx, pane, params) {
+  const { members, accountsOk } = await ctx.api.listMembers();
+  if (ctx.stale()) return;
+  const kinds = [['all', 'Everyone'], ['fans', 'Fans'], ['artists', 'Artists'], ['studios', 'Studios'], ['admins', 'Admins'], ['banned', 'Banned'], ['new', 'Didn’t finish sign-up']];
+  const isFan = m => !m.artist && !m.studio && (m.roles || []).includes('fan');
+  const test = { all: () => true, fans: isFan, artists: m => !!m.artist, studios: m => !!m.studio, admins: m => !!m.admin, banned: m => !!m.banned, new: m => !m.artist && !m.studio && !(m.roles || []).length };
+  const count = k => members.filter(test[k]).length;
+  let kind = test[params.kind] ? params.kind : 'all', q = '';
+  const day = 864e5, d7 = members.filter(m => m.joinedAt && m.joinedAt > Date.now() - 7 * day).length;
+  pane.innerHTML = String(html`
+    <dl class="kpis"><div><dt>Members</dt><dd>${members.length}</dd></div><div><dt>Artists</dt><dd>${count('artists')}</dd></div>
+      <div><dt>Fans</dt><dd>${count('fans')}</dd></div><div><dt>Joined this week</dt><dd>${d7}</dd></div></dl>
+    ${accountsOk ? '' : html`<p class="note">Showing members who finished sign-up. To include every account (and sign-in dates), the server’s Google account needs permission to read Firebase Authentication users.</p>`}
+    <div class="filters">
+      <input class="search" id="mq" type="search" placeholder="Search name, email or city" aria-label="Search members">
+      <select id="mk" aria-label="Show">${kinds.map(([k, l]) => html`<option value="${k}" ${k === kind ? 'selected' : ''}>${l} (${count(k)})</option>`)}</select>
+    </div>
+    <div class="tblwrap"><table class="tbl"><thead><tr><th>Member</th><th>Is</th><th>Joined</th><th>Last sign-in</th><th></th></tr></thead><tbody id="mrows"></tbody></table></div>
+    <p class="small muted" id="mcount"></p>`);
+  const tags = m => [m.admin && html`<span class="chip vip">Admin</span>`, m.artist && html`<span class="chip">Artist</span>`, m.studio && html`<span class="chip">Studio</span>`,
+    isFan(m) && html`<span class="chip">Fan</span>`, m.banned && html`<span class="chip used">Banned</span>`, test.new(m) && html`<span class="chip">No profile yet</span>`].filter(Boolean);
+  const draw = () => {
+    const s = q.toLowerCase();
+    const rows = members.filter(test[kind]).filter(m => !s || [m.name, m.email, m.city, m.artist, m.studio].join(' ').toLowerCase().includes(s));
+    $('#mcount').textContent = `${rows.length} of ${members.length} shown`;
+    $('#mrows').innerHTML = rows.length ? String(html`${rows.slice(0, 300).map(m => html`<tr>
+      <td><span class="who">${avatar(m.name || m.email)}<span><b>${m.name || 'No name'}</b>${m.email ? html`<br><span class="small muted">${m.email}${m.emailVerified === false ? ' (not verified)' : ''}</span>` : ''}${m.city ? html`<br><span class="small muted">${m.city}</span>` : ''}</span></span></td>
+      <td>${tags(m)}${m.providers?.length ? html`<br><span class="small muted">${m.providers.join(', ')}</span>` : ''}</td>
+      <td>${m.joinedAt ? fmt.date(m.joinedAt) : html`<span class="muted">Unknown</span>`}</td>
+      <td>${m.lastSignIn ? timeAgo(m.lastSignIn) : html`<span class="muted">Unknown</span>`}</td>
+      <td class="acts">${m.artist ? html`<a href="#/artist/${m.uid}">Artist page</a> ` : ''}${m.studio ? html`<a href="#/studio/${m.uid}">Studio</a> ` : ''}
+        ${m.uid === ctx.user.uid ? '' : m.banned ? html`<button class="linkish" data-unban="${m.banned}">Lift ban</button>` : html`<button class="linkish" data-mban="${m.uid}">Ban</button>`}</td></tr>`)}`)
+      : String(html`<tr><td colspan="5" class="muted">No members match.</td></tr>`);
+    $$('[data-mban]', pane).forEach(b => b.onclick = () => { const m = members.find(x => x.uid === b.dataset.mban); banModal(ctx, { uid: m.uid, name: m.name || m.email, isArtist: !!m.artist }, () => ctx.go(`#/admin?tab=members&kind=${kind}&r=${Date.now()}`)); });
+    $$('[data-unban]', pane).forEach(b => b.onclick = async () => {
+      if (!await confirmBox('Lift this ban?', 'Lift ban')) return;
+      busy(b, async () => { await ctx.api.unbanUser(b.dataset.unban); toast('Ban lifted.', 'good'); ctx.go(`#/admin?tab=members&kind=${kind}&r=${Date.now()}`); });
+    });
+  };
+  $('#mq').oninput = e => { q = e.target.value.trim(); draw(); };
+  $('#mk').onchange = e => { kind = e.target.value; draw(); };
+  draw();
 }

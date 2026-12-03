@@ -387,3 +387,36 @@ test('bans: admin-only; block the account and its email; hide profile and shows;
   assert.equal(db.read('shows/s1').hidden, false);
   await h.assertNotBanned({ uid: 'art1', email: 'nova@example.com' });
 });
+
+test('listMembers: admin-only; merges sign-in accounts with profiles, artists, studios, admins and bans', async () => {
+  const db = makeDb(), stripe = makeStripe();
+  const accounts = [
+    { localId: 'f1', email: 'fan@x.dev', displayName: 'Jay', createdAt: String(NOW - 5e6), lastLoginAt: String(NOW - 1e5), emailVerified: true, providerUserInfo: [{ providerId: 'google.com' }] },
+    { localId: 'n1', email: 'new@x.dev', createdAt: String(NOW - 1e6), providerUserInfo: [{ providerId: 'password' }] }, // never finished sign-up
+  ];
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: '', listAuthUsers: async () => accounts });
+  db.put('users/f1', { name: 'Jay Park', email: 'fan@x.dev', roles: ['fan'], city: 'Chicago' });
+  db.put('users/a1', { name: 'Nova', email: 'nova@x.dev', roles: ['artist'] });
+  db.put('artists/a1', { name: 'Nova Reyes' });
+  db.put('studios/s1', { name: 'Gold Room', ownerId: 's1' });
+  db.put('admins/adm', { name: 'Boss' });
+  db.put('bans/a1', { uid: 'a1', email: 'nova@x.dev' });
+  await assert.rejects(h.listMembers({ uid: 'f1' }), /Only admins/);
+  const { members, accountsOk } = await h.listMembers({ uid: 'adm' });
+  assert.equal(accountsOk, true);
+  const m = Object.fromEntries(members.map(x => [x.uid, x]));
+  assert.equal(m.f1.name, 'Jay');
+  assert.deepEqual(m.f1.providers, ['Google']);
+  assert.equal(m.f1.city, 'Chicago');
+  assert.equal(m.n1.email, 'new@x.dev'); // account with no profile still shows
+  assert.equal(m.a1.artist, 'Nova Reyes');
+  assert.equal(m.a1.banned, 'a1');
+  assert.equal(m.s1.studio, 'Gold Room');
+  assert.equal(m.adm.admin, true);
+  assert.equal(members[0].uid, 'n1'); // newest first
+  // if Google refuses the account list, the database list still works
+  const h2 = makeHandlers({ db, stripe, FieldValue, appUrl: '', listAuthUsers: async () => { throw new Error('PERMISSION_DENIED'); } });
+  const r2 = await h2.listMembers({ uid: 'adm' });
+  assert.equal(r2.accountsOk, false);
+  assert.ok(r2.members.some(x => x.uid === 'f1'));
+});

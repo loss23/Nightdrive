@@ -6,7 +6,7 @@ import * as L from '../logic.js';
 
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
 
-export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '' }) {
+export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', listAuthUsers = null }) {
   const inc = n => FieldValue.increment(n);
   const ts = () => FieldValue.serverTimestamp();
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
@@ -644,6 +644,33 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { ok: true };
   }
 
+  // ---------- members (site admins) ----------
+  // Everyone with an account: sign-in accounts merged with their profile, artist page, studio, admin and ban status.
+  async function listMembers(user) {
+    await requireAdmin(user);
+    const all = async name => (await db.collection(name).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+    const [users, artists, studios, admins, bans] = await Promise.all(['users', 'artists', 'studios', 'admins', 'bans'].map(all));
+    let accounts = [], accountsOk = !!listAuthUsers;
+    if (listAuthUsers) { try { accounts = await listAuthUsers(); } catch { accountsOk = false; } }
+    const by = new Map();
+    const row = id => { if (!by.has(id)) by.set(id, { uid: id, name: '', email: '', roles: [] }); return by.get(id); };
+    for (const a of accounts) {
+      const r = row(a.localId);
+      Object.assign(r, { email: a.email || '', name: a.displayName || '', emailVerified: !!a.emailVerified, disabled: !!a.disabled,
+        joinedAt: a.createdAt ? Number(a.createdAt) : null, lastSignIn: a.lastLoginAt ? Number(a.lastLoginAt) : null,
+        providers: (a.providerUserInfo || []).map(p => p.providerId === 'google.com' ? 'Google' : p.providerId === 'password' ? 'Email' : p.providerId) });
+    }
+    for (const u of users) { const r = row(u.id); r.name ||= u.name || ''; r.email ||= u.email || ''; r.roles = u.roles || []; r.city = u.city || ''; r.joinedAt ??= L.toMs(u.createdAt) || null; }
+    for (const a of artists) { const r = row(a.id); r.artist = a.name || 'Artist'; r.hidden = !!a.hidden; r.name ||= a.name || ''; }
+    for (const s of studios) { const r = row(s.id); r.studio = s.name || 'Studio'; r.name ||= s.name || ''; }
+    for (const a of admins) row(a.id).admin = true;
+    const banByEmail = new Map(bans.filter(b => b.email).map(b => [b.email, b.id]));
+    for (const b of bans) if (b.uid) row(b.uid).banned = b.id;
+    const members = [...by.values()].map(r => ({ ...r, banned: r.banned || (r.email && banByEmail.get(r.email.toLowerCase())) || '' }))
+      .sort((a, b) => (b.joinedAt || 0) - (a.joinedAt || 0));
+    return { members, accountsOk };
+  }
+
   // ---------- admins ----------
   // The first admin: someone signed in with an email from the server's ADMIN_EMAILS list. After that,
   // admins add other admins in the app (firestore.rules lets admins write admins/{uid}).
@@ -663,5 +690,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { admin: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers };
 }

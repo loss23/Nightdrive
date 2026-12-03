@@ -181,6 +181,7 @@ export const api = {
   // ---------- bans (site admins) ----------
   banUser: s(async opts => server.banUser(user(), opts)),
   unbanUser: s(async key => server.unbanUser(user(), { key })),
+  listMembers: s(async () => server.listMembers(user())),
   listBans: async () => all('bans').sort((a, b) => toMs(b.at) - toMs(a.at)),
   myBan: async id => one(`bans/${id}`),
 

@@ -24,6 +24,7 @@ const ACTIONS = {
   createGroupInvite: (h, u, d) => h.createGroupInvite(u, d),
   joinGroup: (h, u, d) => h.joinGroup(u, d),
   banUser: (h, u, d) => h.banUser(u, d),
+  listMembers: (h, u) => h.listMembers(u),
   unbanUser: (h, u, d) => h.unbanUser(u, d),
 };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
@@ -37,7 +38,23 @@ export function setup(env, deps = {}) {
   const getToken = makeServiceAccountAuth(env.FIREBASE_SERVICE_ACCOUNT, { fetch: f });
   const db = makeFirestore({ projectId: env.FIREBASE_PROJECT_ID, getToken, fetch: f });
   const stripe = makeStripe(env.STRIPE_SECRET_KEY, { fetch: f, apiBase: deps.stripeBase });
-  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '' });
+  // sign-in accounts (Firebase Authentication), for the admin Members list; a separate token with that one scope
+  const authToken = makeServiceAccountAuth(env.FIREBASE_SERVICE_ACCOUNT, { fetch: f, scope: 'https://www.googleapis.com/auth/identitytoolkit' });
+  async function listAuthUsers() {
+    const out = [];
+    let page = '';
+    for (let i = 0; i < 20; i++) {
+      const u = `https://identitytoolkit.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/accounts:batchGet?maxResults=1000${page ? `&nextPageToken=${encodeURIComponent(page)}` : ''}`;
+      const r = await f(u, { headers: { Authorization: `Bearer ${await authToken()}` } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error?.message || `Sign-in accounts returned ${r.status}`);
+      out.push(...(j.users || []));
+      if (!j.nextPageToken) break;
+      page = j.nextPageToken;
+    }
+    return out;
+  }
+  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '', listAuthUsers });
   const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
   cached = { key, handlers, verify, db, stripe };
   return cached;

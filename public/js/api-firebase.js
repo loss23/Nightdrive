@@ -195,6 +195,7 @@ export const api = {
   // ---------- bans (site admins) ----------
   banUser: opts => call('banUser')(opts),
   unbanUser: key => call('unbanUser')({ key }),
+  listMembers: () => call('listMembers', { fresh: true })(),
   listBans: async () => (await many(collection(db, 'bans'))).sort((a, b) => toMs(b.at) - toMs(a.at)),
   myBan: async uid => { try { return await one(`bans/${uid}`); } catch { return null; } },
 

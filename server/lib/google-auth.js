@@ -12,7 +12,7 @@ function pemToDer(pem) {
   return Uint8Array.from(atob(body), c => c.charCodeAt(0));
 }
 
-export function makeServiceAccountAuth(serviceAccount, { fetch: f = fetch, now = () => Date.now() } = {}) {
+export function makeServiceAccountAuth(serviceAccount, { fetch: f = fetch, now = () => Date.now(), scope = 'https://www.googleapis.com/auth/datastore' } = {}) {
   const sa = typeof serviceAccount === 'string' ? JSON.parse(serviceAccount) : serviceAccount;
   if (!sa?.client_email || !sa?.private_key) throw new Error('FIREBASE_SERVICE_ACCOUNT is missing or isn’t a service-account JSON key.');
   let keyP, cached = null;
@@ -22,7 +22,7 @@ export function makeServiceAccountAuth(serviceAccount, { fetch: f = fetch, now =
     const iat = Math.floor(now() / 1000);
     const unsigned = `${b64urlJson({ alg: 'RS256', typ: 'JWT' })}.${b64urlJson({
       iss: sa.client_email, sub: sa.client_email, aud: 'https://oauth2.googleapis.com/token',
-      scope: 'https://www.googleapis.com/auth/datastore', iat, exp: iat + 3600,
+      scope, iat, exp: iat + 3600,
     })}`;
     const sig = await crypto.subtle.sign(RS256, await keyP, new TextEncoder().encode(unsigned));
     const res = await f('https://oauth2.googleapis.com/token', {
