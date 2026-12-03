@@ -171,7 +171,12 @@ async function route() {
       if (out != null) main.innerHTML = String(out);
     } catch (e) {
       console.error(e);
-      if (my === seq) main.innerHTML = html`<section class="page"><h1 class="h1">That didn’t load</h1><p class="lede">${e.message || 'Something went wrong.'}</p><a class="btn" href="#/">Go to shows</a></section>`;
+      // a database rules refusal: usually the published Firestore rules are older than the app
+      const rules = e.code === 'permission-denied' || /insufficient permissions/i.test(e.message || '');
+      if (my === seq) main.innerHTML = html`<section class="page"><h1 class="h1">That didn’t load</h1>
+        <p class="lede">${rules ? 'The database didn’t allow this page to load.' : e.message || 'Something went wrong.'}</p>
+        ${rules ? html`<p class="muted">Try again in a minute. If it keeps happening, the site’s database rules may need updating${ctx.isAdmin ? ': publish the latest firestore.rules in the Firebase console' : ''}.</p>` : ''}
+        <a class="btn" href="#/">Go to shows</a></section>`;
     }
     main.focus({ preventScroll: true });
     if (!params.keep) window.scrollTo(0, 0);

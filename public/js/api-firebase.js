@@ -148,10 +148,14 @@ export const api = {
   groupMembers: async gid => (await many(query(collection(db, 'artists'), where('groups', 'array-contains', gid)))).sort((a, b) => a.name.localeCompare(b.name)),
   // change an artist's groups and copy them onto the artist's shows so group pages and the RMP site see them
   setArtistGroups: guard(async (artistId, groups) => {
-    await updateDoc(doc(db, 'artists', artistId), { groups });
+    // name the one group being changed so a group admin's write passes the rules
+    const prev = (await one(`artists/${artistId}`))?.groups || [];
+    const changed = [...groups.filter(g => !prev.includes(g)), ...prev.filter(g => !groups.includes(g))];
+    const extra = changed.length === 1 ? { groupChange: changed[0] } : {};
+    await updateDoc(doc(db, 'artists', artistId), { groups, ...extra });
     const shows = await many(query(collection(db, 'shows'), where('artistId', '==', artistId), limit(300)));
     const batch = writeBatch(db);
-    shows.forEach(sh => batch.update(doc(db, 'shows', sh.id), { groups }));
+    shows.forEach(sh => batch.update(doc(db, 'shows', sh.id), { groups, ...extra }));
     if (shows.length) await batch.commit();
   }),
   setArtistVerified: guard((artistId, verified) => updateDoc(doc(db, 'artists', artistId), { verified })),

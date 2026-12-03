@@ -22,12 +22,13 @@ service cloud.firestore {
     // group admins: listed on the group doc; site admins can manage every group
     function groupAdmins(gid) { return get(/databases/$(database)/documents/groups/$(gid)).data.get('admins', []); }
     function isGroupAdmin(gid) { return signedIn() && (isAdmin() || request.auth.uid in groupAdmins(gid)); }
-    // exactly one group added to or removed from a groups list, by an admin of that group
+    // exactly one group added to or removed from a groups list, by an admin of that group;
+    // the writer names that group in groupChange (rules can't pick an item out of a set)
     function oneGroupDelta() {
       let a = incoming().get('groups', []).toSet();
       let b = resource.data.get('groups', []).toSet();
-      let d = a.difference(b).union(b.difference(a));
-      return d.size() == 1 && isGroupAdmin(d.toList()[0]);
+      let g = incoming().get('groupChange', '');
+      return g is string && g.size() > 0 && a.difference(b).union(b.difference(a)) == [g].toSet() && isGroupAdmin(g);
     }
     function onlyChanged(keys) { return incoming().diff(resource.data).affectedKeys().hasOnly(keys); }
     function artistGroups(uid) { return get(/databases/$(database)/documents/artists/$(uid)).data.get('groups', []); }
@@ -136,8 +137,8 @@ service cloud.firestore {
         // leaving groups: an artist may drop groups from their own profile
         || (isMe(uid) && onlyChanged(['groups']) && resource.data.get('groups', []).toSet().hasAll(incoming().get('groups', [])))
         // group admins add or remove members of their group
-        || (signedIn() && onlyChanged(['groups']) && incoming().groups is list && incoming().groups.size() <= 20 && oneGroupDelta())
-        || (isAdmin() && onlyChanged(['groups', 'verified']) && incoming().get('groups', []) is list
+        || (signedIn() && onlyChanged(['groups', 'groupChange']) && incoming().groups is list && incoming().groups.size() <= 20 && oneGroupDelta())
+        || (isAdmin() && onlyChanged(['groups', 'verified', 'groupChange']) && incoming().get('groups', []) is list
             && incoming().get('groups', []).size() <= 20 && incoming().get('verified', false) is bool);
       allow delete: if false;
     }
@@ -174,8 +175,8 @@ service cloud.firestore {
           && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden'])
           && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0)))
         // admins keep a show's group list in step when they change an artist's groups
-        || (isAdmin() && onlyChanged(['groups']) && incoming().groups is list && incoming().groups.size() <= 20)
-        || (signedIn() && onlyChanged(['groups']) && incoming().groups is list && incoming().groups.size() <= 20 && oneGroupDelta())
+        || (isAdmin() && onlyChanged(['groups', 'groupChange']) && incoming().groups is list && incoming().groups.size() <= 20)
+        || (signedIn() && onlyChanged(['groups', 'groupChange']) && incoming().groups is list && incoming().groups.size() <= 20 && oneGroupDelta())
         // artists leaving a group drop it from their own shows
         || (signedIn() && resource.data.artistId == request.auth.uid && onlyChanged(['groups']) && resource.data.get('groups', []).toSet().hasAll(incoming().get('groups', [])));
       // Shows with tickets sold must be cancelled (which refunds fans) instead of deleted.
