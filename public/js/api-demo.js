@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode } from './logic.js';
 
-const KEY = 'nightdrive_demo_v7', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v8', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -165,6 +165,19 @@ export const api = {
   unfollowGroup: s(async gid => { db.store.delete(`follows/${need()}_g_${gid}`); }),
   groupFollowerCount: async gid => all('follows', f => f.groupId === gid).length,
 
+  // ---------- lineup: artists performing at a show ----------
+  lineupForShow: async showId => all('lineup', l => l.showId === showId),
+  inviteToLineup: s(async (show, artist) => {
+    if (db.read(`shows/${show.id}`)?.artistId !== need()) throw new Error('Only the show’s host can invite artists.');
+    if (artist.id === uid) throw new Error('You’re already the host.');
+    db.put(`lineup/${show.id}_${artist.id}`, { showId: show.id, artistId: artist.id, artistName: artist.name, hostId: uid, hostName: show.hostName || show.artistName, showTitle: show.title, startsAt: show.startsAt, status: 'invited', invitedAt: Date.now() });
+  }),
+  removeFromLineup: s(async id => { db.store.delete(`lineup/${id}`); }),
+  respondLineup: s(async (id, status) => { const l = db.read(`lineup/${id}`); if (l.artistId !== need()) throw new Error('That invitation isn’t yours.'); db.store.set(`lineup/${id}`, { ...l, status, respondedAt: Date.now() }); }),
+  myLineupInvites: async id => all('lineup', l => l.artistId === id && l.status === 'invited'),
+  performingAt: async id => all('lineup', l => l.artistId === id && l.status === 'accepted'),
+  setOtherArtists: s(async (showId, names) => { const sh = db.read(`shows/${showId}`); if (sh.artistId !== need()) throw new Error('Only the show’s host can change the lineup.'); db.store.set(`shows/${showId}`, { ...sh, otherArtists: names }); }),
+
   // ---------- forum ----------
   listPosts: async () => all('posts').sort((a, b) => b.createdAt - a.createdAt),
   getPost: async id => one(`posts/${id}`),
@@ -280,6 +293,9 @@ function seed() {
   const tix = (showId, fanId, n) => { const sh = db.read(`shows/${showId}`); for (let i = 0; i < n; i++) { const code = ticketCode(); put(`tickets/${code}`, { code, showId, artistId: sh.artistId, fanId, fanName: 'Jay Park', showTitle: sh.title, artistName: sh.artistName, venue: sh.venue, startsAt: sh.startsAt, ages: sh.ages || '', price: sh.price, status: showId === 'sh-past' ? 'used' : 'valid', createdAt: Date.now() }); } };
   put('shows/sh1', { ...db.read('shows/sh1'), comps: 1, gross: 142 * 2000 });
   for (const [id, ages] of [['sh0', '21+'], ['sh3', '18+'], ['sh6', '21+']]) put(`shows/${id}`, { ...db.read(`shows/${id}`), ages });
+  put('lineup/sh1_a-kilo', { showId: 'sh1', artistId: 'a-kilo', artistName: 'Kilo Varsity', hostId: 'demo-artist', hostName: 'Nova Reyes', showTitle: 'Static Bloom release night', startsAt: db.read('shows/sh1').startsAt, status: 'accepted', invitedAt: Date.now() });
+  put('lineup/sh2_demo-artist', { showId: 'sh2', artistId: 'demo-artist', artistName: 'Nova Reyes', hostId: 'a-kilo', hostName: 'Kilo Varsity', showTitle: 'Crate Tape live', startsAt: db.read('shows/sh2').startsAt, status: 'invited', invitedAt: Date.now() });
+  put('shows/sh1', { ...db.read('shows/sh1'), otherArtists: ['DJ Lumen', 'The Halfmoons'] });
   put('shows/sh8', { ...db.read('shows/sh8'), title: 'RMP showcase: beat battle + open mic', hostGroup: 'rmp', hostName: 'RMP' });
   put('invites/vipdemocrew01', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Opening act crew', maxGuests: 6, perGuest: 1, claimed: 1, active: true, createdAt: Date.now() - 3600e3 });
   put('invites/vipdemomom0001', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Mom', email: 'mom@example.com', maxGuests: 1, perGuest: 2, claimed: 0, active: true, createdAt: Date.now() - 7200e3 });

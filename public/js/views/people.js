@@ -81,7 +81,10 @@ async function shopifyMerch(cfg, a /* { name } */) {
 export async function artist(ctx, params, id) {
   const a = await ctx.api.getArtist(id);
   if (!a) throw new Error('This artist doesn’t have a profile.');
-  const [shows, merch, followers] = await Promise.all([ctx.api.showsByArtist(id), ctx.api.listMerch(id), ctx.api.followerCount(id)]);
+  const [shows, merch, followers, gigs] = await Promise.all([ctx.api.showsByArtist(id), ctx.api.listMerch(id), ctx.api.followerCount(id), ctx.api.performingAt(id).catch(() => [])]);
+  // shows this artist is on the lineup for (another artist or group hosts them)
+  const guestShows = (await Promise.all(gigs.filter(l => toMs(l.startsAt) > Date.now() - 6 * 3600e3).map(l => ctx.api.getShow(l.showId).catch(() => null))))
+    .filter(x => x && x.status !== 'cancelled').sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
   if (ctx.stale()) return;
   const upcoming = shows.filter(s => toMs(s.startsAt) > Date.now() - 6 * 3600e3 && s.status !== 'cancelled');
   const played = shows.filter(s => toMs(s.startsAt) <= Date.now() - 6 * 3600e3).length;
@@ -110,8 +113,9 @@ export async function artist(ctx, params, id) {
     </section>` : own ? html`<p class="note">Add a bio, links and your Spotify in <a href="#/dash?tab=profile">your profile</a>.</p>` : ''}
 
     <h2 class="h2">Shows</h2>
+    ${guestShows.length ? html`<h3 class="h3 subhead">Also performing at</h3>${stubList(guestShows)}${upcoming.length ? html`<h3 class="h3 subhead">Hosting</h3>` : ''}` : ''}
     ${upcoming.length ? stubList(upcoming, { hideArtist: true })
-      : empty(own ? 'You have no upcoming shows.' : 'No shows on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}
+      : guestShows.length ? '' : empty(own ? 'You have no upcoming shows.' : 'No shows on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}
 
     ${merchSection({ items: forSale, shop, own, ownHint: html`<a class="btn" href="#/dash?tab=merch">Add merch</a>` })}
   </section>`);

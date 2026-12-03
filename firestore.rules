@@ -64,7 +64,9 @@ service cloud.firestore {
         && incoming().startsAt is timestamp
         && incoming().price is int && (incoming().price == 0 || (incoming().price >= 100 && incoming().price <= 100000))
         && incoming().capacity is int && incoming().capacity >= 0 && incoming().capacity <= 100000
-        && (!('ages' in incoming()) || incoming().ages in ['', '18+', '21+']);
+        && (!('ages' in incoming()) || incoming().ages in ['', '18+', '21+'])
+        // performers who aren't on Nightdrive, listed by name
+        && (!('otherArtists' in incoming()) || (incoming().otherArtists is list && incoming().otherArtists.size() <= 20));
     }
     function validMerch() {
       return incoming().artistId == request.auth.uid && nonEmpty(incoming().name) && optText('desc', 1000)
@@ -226,6 +228,20 @@ service cloud.firestore {
         && optText('caption', 200) && incoming().keys().hasOnly(['showId', 'artistId', 'photo', 'caption', 'at']);
       allow delete: if signedIn() && (resource.data.artistId == request.auth.uid || isAdmin()
         || get(/databases/$(database)/documents/shows/$(resource.data.showId)).data.artistId == request.auth.uid);
+    }
+
+    // Lineup: the show's host invites artists on Nightdrive; each invited artist accepts or declines.
+    match /lineup/{id} {
+      allow read: if true;
+      allow create: if signedIn() && id == incoming().showId + '_' + incoming().artistId
+        && incoming().hostId == request.auth.uid && incoming().artistId != request.auth.uid
+        && get(/databases/$(database)/documents/shows/$(incoming().showId)).data.artistId == request.auth.uid
+        && exists(/databases/$(database)/documents/artists/$(incoming().artistId))
+        && incoming().status == 'invited' && isText(incoming().get('artistName', ''), 80) && isText(incoming().get('showTitle', ''), 80)
+        && incoming().keys().hasOnly(['showId', 'artistId', 'artistName', 'hostId', 'hostName', 'showTitle', 'startsAt', 'status', 'invitedAt']);
+      allow update: if signedIn() && resource.data.artistId == request.auth.uid
+        && onlyChanged(['status', 'respondedAt']) && incoming().status in ['accepted', 'declined'];
+      allow delete: if signedIn() && (resource.data.hostId == request.auth.uid || resource.data.artistId == request.auth.uid);
     }
 
     // Door team links: made by the payment server (createDoorInvite). The link token is the document id,

@@ -177,6 +177,17 @@ export const api = {
   unfollowGroup: guard(gid => deleteDoc(doc(db, 'follows', `${need()}_g_${gid}`))),
   groupFollowerCount: async gid => (await getCountFromServer(query(collection(db, 'follows'), where('groupId', '==', gid)))).data().count,
 
+  // ---------- lineup: artists performing at a show ----------
+  lineupForShow: showId => many(query(collection(db, 'lineup'), where('showId', '==', showId))),
+  inviteToLineup: guard(async (show, artist) => setDoc(doc(db, 'lineup', `${show.id}_${artist.id}`), {
+    showId: show.id, artistId: artist.id, artistName: (artist.name || '').slice(0, 80), hostId: need(), hostName: (show.hostName || show.artistName || '').slice(0, 80),
+    showTitle: (show.title || '').slice(0, 80), startsAt: show.startsAt, status: 'invited', invitedAt: serverTimestamp() })),
+  removeFromLineup: guard(id => deleteDoc(doc(db, 'lineup', id))),
+  respondLineup: guard((id, status) => updateDoc(doc(db, 'lineup', id), { status, respondedAt: serverTimestamp() })),
+  myLineupInvites: async uid => { try { return await many(query(collection(db, 'lineup'), where('artistId', '==', uid), where('status', '==', 'invited'))); } catch { return []; } },
+  performingAt: async artistId => many(query(collection(db, 'lineup'), where('artistId', '==', artistId), where('status', '==', 'accepted'))),
+  setOtherArtists: guard((showId, names) => updateDoc(doc(db, 'shows', showId), { otherArtists: names })),
+
   // ---------- forum ----------
   listPosts: async () => many(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(300))),
   getPost: id => one(`posts/${id}`),

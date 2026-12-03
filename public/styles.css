@@ -909,3 +909,22 @@ h1 .verified { font-size: .5em; }
 .gkpis { margin-bottom: 16px; }
 .small-dd { font-size: 28px !important; }
 .doorlist .who { display: flex; gap: 10px; align-items: center; }
+
+/* ---------- artists performing ---------- */
+.lineup { margin: 6px 0 20px; }
+.performers { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+.performers li { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--edge); background: var(--surface); font-weight: 700; }
+.performers li a { color: var(--text); text-decoration: none; }
+.performers li a:hover { text-decoration: underline; }
+.performers li.pending { opacity: .7; border-style: dashed; }
+.performers .linkish { font-size: 13px; font-weight: 600; }
+.ptag { font-size: 12px; font-weight: 700; color: var(--gold); }
+.lineupadd { display: grid; gap: 8px; max-width: 560px; }
+.lineupadd .row { flex-wrap: nowrap; }
+.lineupadd input { flex: 1; min-width: 0; }
+.lineupadd .hint { margin: 0; }
+.navdot { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 99px; background: var(--grad); color: #12060a; font: 700 11px/1 var(--body); vertical-align: 2px; }
+.invites { margin-bottom: 16px; display: grid; gap: 10px; }
+.invites li { padding: 10px 0; border-top: 1px solid var(--line); gap: 12px; flex-wrap: wrap; }
+.subhead { margin: 14px 0 6px; color: var(--muted); font-size: 16px; }
+@media (max-width: 720px) { .lineupadd .row { flex-wrap: wrap; } .lineupadd .btn { width: 100%; justify-content: center; } }

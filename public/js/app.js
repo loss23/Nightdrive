@@ -1,6 +1,7 @@
 // Router, navigation and signed-in state.
 import { api, LIVE } from './api.js';
 import { $, html, raw, toast } from './ui.js';
+import { toMs } from './logic.js';
 import { RMP } from './brand.js';
 import * as discover from './views/discover.js';
 import * as people from './views/people.js';
@@ -25,7 +26,7 @@ enableTilt();
 
 // Shared state every view can read: who is signed in and which profiles they have.
 export const ctx = {
-  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [],
+  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [], lineupInvites: 0,
   get roles() { return this.profile?.roles || []; },
   async refresh() {
     const u = api.user;
@@ -39,6 +40,7 @@ export const ctx = {
       ]);
       this.soonTickets = tonight.soonTickets(tix);
       this.doorTeams = teams;
+      this.lineupInvites = this.artist ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
     } else { this.profile = this.artist = this.studio = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
     this.groupMap = Object.fromEntries(this.groups.map(g => [g.id, g]));
@@ -88,7 +90,7 @@ function renderNav() {
   else if (ctx.studio) links.push(['#/studio-dash', 'Desk']);
   if (ctx.doorTeams.length && !ctx.artist) links.push(['#/scan', 'Scan']);
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
-  $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}</a>`)}
+  $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}${h === '#/dash' && ctx.lineupInvites ? html`<span class="navdot" title="${ctx.lineupInvites} invitation${ctx.lineupInvites === 1 ? '' : 's'} to perform">${ctx.lineupInvites}</span>` : ''}</a>`)}
     ${ctx.user ? html`<a class="btn sm ghost" href="#/me" ${cur === '#/me' ? html`aria-current="page"` : ''}>My stuff</a>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;
   renderTabbar(cur);
   tonight.renderStrip(ctx);

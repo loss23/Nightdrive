@@ -61,8 +61,9 @@ async function stats(ctx) {
 
 // ---------- shows ----------
 async function shows(ctx, params) {
-  const list = await ctx.api.showsByArtist(ctx.user.uid);
+  const [list, invites] = await Promise.all([ctx.api.showsByArtist(ctx.user.uid), ctx.api.myLineupInvites(ctx.user.uid)]);
   const now = Date.now();
+  const openInv = invites.filter(i => toMs(i.startsAt) > now - 6 * 3600e3).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
   const up = list.filter(s => toMs(s.startsAt) >= now - 6 * 3600e3), past = list.filter(s => !up.includes(s)).reverse();
   let editing = params.edit ? list.find(s => s.id === params.edit) : params.new ? prefill(params) : null;
   // #/dash?tab=shows&edit=<id>&photo=https://… puts a flyer into the edit form
@@ -72,11 +73,21 @@ async function shows(ctx, params) {
     <td class="acts"><a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=door&show=${s.id}">Door</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
   return {
     html: html`
+      ${openInv.length && !editing ? html`<section class="card invites"><h2 class="h2 flush">Invitations to perform (${openInv.length})</h2>
+        <ul class="plain">${openInv.map(i => html`<li class="row between"><span><b>${i.hostName}</b> invited you to <a href="#/show/${i.showId}">${i.showTitle}</a><br><span class="small muted">${fmt.date(i.startsAt)}, ${fmt.time(i.startsAt)}</span></span>
+          <span class="row"><button class="btn sm" data-acc="${i.id}">Accept</button><button class="btn ghost sm" data-dec="${i.id}">Decline</button></span></li>`)}</ul></section>` : ''}
       ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">Add a show</a></div>`}
       <h2 class="h2">Upcoming</h2>
       ${up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>Show</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tblwrap"><table class="tbl"><tbody>${past.map(row)}</tbody></table></div>` : ''}`,
     wire(root) {
+      $$('[data-acc],[data-dec]', root).forEach(b => b.onclick = () => busy(b, async () => {
+        const accept = !!b.dataset.acc;
+        await ctx.api.respondLineup(b.dataset.acc || b.dataset.dec, accept ? 'accepted' : 'declined');
+        await ctx.refresh();
+        toast(accept ? 'You’re on the lineup. The show is on your page now.' : 'Invitation declined.', accept ? 'good' : undefined);
+        ctx.go('#/dash?tab=shows&r=' + Date.now());
+      }));
       wireShowForm(ctx, editing, root);
       $$('[data-cancel]', root).forEach(b => b.onclick = async () => {
         const s = list.find(x => x.id === b.dataset.cancel);

@@ -41,6 +41,58 @@ function rmpBanner(shows) {
   </a>`;
 }
 
+// "Artists performing": the host (or group), artists on Nightdrive who accepted, and names of artists who
+// aren't on Nightdrive. The host invites and removes performers here.
+async function lineup(ctx, s, canEdit) {
+  const box = $('#lineup');
+  if (!box) return;
+  const entries = await ctx.api.lineupForShow(s.id).catch(() => []);
+  const accepted = entries.filter(l => l.status === 'accepted'), pending = entries.filter(l => l.status === 'invited'), declined = entries.filter(l => l.status === 'declined');
+  const others = s.otherArtists || [];
+  if (!canEdit && !accepted.length && !others.length) { box.remove(); return; }
+  const host = s.hostGroup ? null : { id: s.artistId, name: s.artistName };
+  box.innerHTML = String(html`<h2 class="h2">Artists performing</h2>
+    <ul class="performers">
+      ${host ? html`<li><a href="#/artist/${host.id}">${host.name}</a><span class="ptag">Host</span></li>` : ''}
+      ${accepted.map(l => html`<li><a href="#/artist/${l.artistId}">${l.artistName}</a>${canEdit ? html`<button class="linkish" data-rml="${l.id}" aria-label="Remove ${l.artistName}">Remove</button>` : ''}</li>`)}
+      ${others.map((n, i) => html`<li><span>${n}</span>${canEdit ? html`<button class="linkish" data-rmo="${i}" aria-label="Remove ${n}">Remove</button>` : ''}</li>`)}
+      ${canEdit ? html`${pending.map(l => html`<li class="pending"><a href="#/artist/${l.artistId}">${l.artistName}</a><span class="ptag">Invited</span><button class="linkish" data-rml="${l.id}">Cancel invite</button></li>`)}
+        ${declined.map(l => html`<li class="pending"><span>${l.artistName}</span><span class="ptag">Declined</span><button class="linkish" data-rml="${l.id}">Clear</button></li>`)}` : ''}
+    </ul>
+    ${canEdit ? html`<div class="lineupadd">
+      <form id="invArtist" class="row tight"><input name="q" list="artistOpts" placeholder="Invite an artist on Nightdrive" aria-label="Artist on Nightdrive" autocomplete="off"><datalist id="artistOpts"></datalist><button class="btn sm">Invite</button></form>
+      <form id="addOther" class="row tight"><input name="n" maxlength="60" placeholder="Add an artist not on Nightdrive" aria-label="Artist not on Nightdrive"><button class="btn ghost sm">Add</button></form>
+      <p class="hint">Artists on Nightdrive get an invitation in their Artist desk and show here once they accept.</p>
+    </div>` : ''}`);
+  if (!canEdit) return;
+  const artists = (await ctx.api.listArtists()).filter(a => a.id !== s.artistId && !entries.some(l => l.artistId === a.id));
+  $('#artistOpts').innerHTML = String(html`${artists.map(a => html`<option value="${a.name}"></option>`)}`);
+  const reload = () => lineup(ctx, { ...s }, canEdit);
+  $('#invArtist').onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const q = e.target.q.value.trim().toLowerCase();
+      const a = artists.find(x => x.name.toLowerCase() === q) || (artists.filter(x => x.name.toLowerCase().includes(q)).length === 1 ? artists.find(x => x.name.toLowerCase().includes(q)) : null);
+      if (!q) return;
+      if (!a) throw new Error('Pick an artist from the list. For someone not on Nightdrive, use “Add an artist not on Nightdrive”.');
+      await ctx.api.inviteToLineup(s, a);
+      toast(`Invited ${a.name}. They’ll show here once they accept.`, 'good'); reload();
+    });
+  };
+  $('#addOther').onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const n = e.target.n.value.trim().slice(0, 60);
+      if (!n) return;
+      if (others.length >= 20) throw new Error('That’s the most names a show can list.');
+      s.otherArtists = [...others, n];
+      await ctx.api.setOtherArtists(s.id, s.otherArtists); reload();
+    });
+  };
+  $$('[data-rml]', box).forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.removeFromLineup(b.dataset.rml); reload(); }));
+  $$('[data-rmo]', box).forEach(b => b.onclick = () => busy(b, async () => { s.otherArtists = others.filter((_, i) => i !== +b.dataset.rmo); await ctx.api.setOtherArtists(s.id, s.otherArtists); reload(); }));
+}
+
 export async function home(ctx, params) {
   const [shows, follows] = await Promise.all([ctx.api.listUpcomingShows(), ctx.api.myFollows()]);
   if (ctx.stale()) return;
@@ -162,6 +214,7 @@ export async function show(ctx, params, id) {
       <div>
         ${s.photoURL ? html`<button class="showflyer" id="flyerBtn" aria-label="View the flyer full size"><img src="${s.photoURL}" alt="Flyer for ${s.title}" loading="lazy"></button>` : ''}
         ${s.desc ? html`<p class="prose">${s.desc}</p>` : ''}
+        <section class="lineup" id="lineup" aria-label="Artists performing"></section>
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <div class="row">
           <button class="btn ghost" id="ics">Add to calendar</button>
@@ -188,6 +241,7 @@ export async function show(ctx, params, id) {
   </article>`);
 
   $('#ics').onclick = () => icsFile(s);
+  lineup(ctx, s, own && !past && s.status !== 'cancelled');
   gallery(ctx, s, canPics).then(() => {
     if (params.pics) $('#gallery')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
