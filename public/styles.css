@@ -946,3 +946,18 @@ h1 .verified { font-size: .5em; }
   .foot-id { font-size: 13px; }
   .foot-nav { gap: 4px 16px; font-size: 13px; }
 }
+
+/* ---------- tab bar: Shows is the raised center button ---------- */
+@media (max-width: 720px) {
+  .tabbar { overflow: visible; align-items: end; }
+  .tabbar .ico { display: grid; place-items: center; }
+  .tabbar a.main { position: relative; color: var(--text); }
+  .tabbar a.main .ico { width: 58px; height: 58px; margin-top: -26px; border-radius: 50%; background: var(--grad);
+    box-shadow: 0 0 0 5px rgba(4, 3, 10, .94), 0 6px 22px rgba(255, 79, 163, .55); transition: transform .15s; }
+  .tabbar a.main svg { width: 28px; height: 28px; stroke: #12060a; stroke-width: 2; filter: none; }
+  .tabbar a.main[aria-current] svg { stroke: #12060a; filter: none; }
+  .tabbar a.main:active .ico { transform: scale(.94); }
+  .tabbar a.main span:last-child { font-weight: 800; }
+  .tabbar a.main[aria-current] span:last-child { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+}
+@media (max-width: 720px) and (prefers-reduced-motion: reduce) { .tabbar a.main .ico { transition: none; } }

@@ -116,14 +116,12 @@ const ICONS = {
   signin: '<path d="M10 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-8"/><path d="M4 12h11M11 8l4 4-4 4"/>',
 };
 function renderTabbar(cur) {
-  const items = [['#/', 'Shows', 'shows'], ['#/artists', 'Artists', 'artists'], ['#/studios', 'Studios', 'studios']];
-  // on show day the ticket takes the Studios spot; door staff get Scan
-  if (ctx.soonTickets.length) items[2] = ['#/tonight', 'Ticket', 'ticket'];
-  else if (ctx.doorTeams.length && !ctx.artist) items[2] = ['#/scan', 'Scan', 'scan'];
-  if (ctx.user) items.push(['#/forum', 'Forum', 'forum'], ['#/me', 'My stuff', 'me']);
-  else items.push(['#/signin', 'Sign in', 'signin']);
+  // Shows sits in the middle as the main button; on show day the ticket takes the Studios spot, door staff get Scan
+  const second = ctx.soonTickets.length ? ['#/tonight', 'Ticket', 'ticket'] : ctx.doorTeams.length && !ctx.artist ? ['#/scan', 'Scan', 'scan'] : ['#/studios', 'Studios', 'studios'];
+  const items = [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ['#/forum', 'Forum', 'forum'],
+    ctx.user ? ['#/me', 'My stuff', 'me'] : ['#/signin', 'Sign in', 'signin']];
   const on = h => h === '#/' ? cur === '#/' || cur.startsWith('#/show/') : cur === h || cur.startsWith(h + '/') || (h === '#/forum' && cur.startsWith('#/post/')) || (h === '#/artists' && cur.startsWith('#/artist/')) || (h === '#/studios' && cur.startsWith('#/studio/'));
-  $('#tabbar').innerHTML = html`${items.map(([h, l, i]) => html`<a href="${h}" class="${i === 'ticket' ? 'hot' : ''}" ${on(h) ? html`aria-current="page"` : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${raw(ICONS[i])}</svg><span>${l}</span></a>`)}`;
+  $('#tabbar').innerHTML = html`${items.map(([h, l, i]) => html`<a href="${h}" class="${i === 'ticket' ? 'hot' : ''} ${i === 'shows' ? 'main' : ''}" ${on(h) ? html`aria-current="page"` : ''}><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${raw(ICONS[i])}</svg></span><span>${l}</span></a>`)}`;
 }
 
 // On phones, tables become stacked cards; each cell needs its column name as a label.
