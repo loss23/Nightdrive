@@ -149,7 +149,7 @@ async function profileTab(ctx, pane, g, params) {
         toast(`Connected to ${t.name}.`, 'good');
       }
       upd.shopify = shopify.domain ? shopify : { domain: '', token: '', collection: '' };
-      if (f.logo.files[0]) upd.logoURL = await shrinkImage(f.logo.files[0], 400, 0.85);
+      if (f.logo.files[0]) upd.logoURL = await ctx.api.upload(await shrinkImage(f.logo.files[0], 400, 0.85));
       await ctx.api.saveGroup(g.id, upd); await ctx.refresh();
       toast('Group saved.', 'good');
       ctx.go(`#/group/${g.id}/manage?r=${Date.now()}`);

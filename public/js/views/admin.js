@@ -150,7 +150,7 @@ async function groupsTab(ctx, pane, params) {
         toast(`Connected to ${t.name}.`, 'good');
       }
       g.shopify = shopify.domain ? shopify : { domain: '', token: '', collection: '' };
-      if (f.logo.files[0]) g.logoURL = await shrinkImage(f.logo.files[0], 400, 0.85);
+      if (f.logo.files[0]) g.logoURL = await ctx.api.upload(await shrinkImage(f.logo.files[0], 400, 0.85));
       await ctx.api.saveGroup(id, g); await ctx.refresh();
       toast(editing.id ? 'Group saved.' : `Created ${g.name}. Now add artists to it.`, 'good');
       ctx.go(editing.id ? '#/admin?tab=groups' : `#/admin?tab=artists&group=${id}`);
