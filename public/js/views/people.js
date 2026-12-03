@@ -2,7 +2,7 @@
 import { html, $, $$, money, toast, busy, avatar, confirmBox, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs } from '../logic.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, verifiedMark, inGroup } from './parts.js';
-import { groupsModal } from './admin.js';
+import { groupsModal, banModal } from './admin.js';
 import { isRmp, RMP } from '../brand.js';
 
 export async function list(ctx, params) {
@@ -81,6 +81,7 @@ async function shopifyMerch(cfg, a /* { name } */) {
 export async function artist(ctx, params, id) {
   const a = await ctx.api.getArtist(id);
   if (!a) throw new Error('This artist doesn’t have a profile.');
+  if (a.hidden && !ctx.isAdmin) throw new Error('This artist page isn’t available.');
   const [shows, merch, followers, gigs] = await Promise.all([ctx.api.showsByArtist(id), ctx.api.listMerch(id), ctx.api.followerCount(id), ctx.api.performingAt(id).catch(() => [])]);
   // shows this artist is on the lineup for (another artist or group hosts them)
   const guestShows = (await Promise.all(gigs.filter(l => toMs(l.startsAt) > Date.now() - 6 * 3600e3).map(l => ctx.api.getShow(l.showId).catch(() => null))))
@@ -102,7 +103,7 @@ export async function artist(ctx, params, id) {
         <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
         <p class="ameta">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}${isRmp(a.name) ? html`<a class="rmpbadge" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP</a>` : ''}</p>
         <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming show', 'upcoming shows')}${played ? stat(played, 'show played', 'shows played') : ''}</ul>
-        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>` : ''}</div>
+        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
       </div>
     </header>
 
@@ -121,6 +122,7 @@ export async function artist(ctx, params, id) {
   </section>`);
 
   wireMerch(ctx, { items: forSale, shop, name: a.name });
+  $('#adminBan')?.addEventListener('click', () => banModal(ctx, { uid: a.id, name: a.name, isArtist: true }, () => ctx.go('#/admin?tab=bans')));
   $('#shareArtist').onclick = async () => {
     const url = location.href.split('?')[0];
     if (navigator.share) { try { await navigator.share({ title: a.name, text: `${a.name} on Nightdrive`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }

@@ -7,7 +7,13 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ---------- helpers ----------
-    function signedIn() { return request.auth != null; }
+    // Banned accounts (by account, or by email so a new sign-up with the same email is blocked too)
+    // count as signed out for everything below: they can't write anything.
+    function banned() {
+      return exists(/databases/$(database)/documents/bans/$(request.auth.uid))
+        || (request.auth.token.get('email', '') != '' && exists(/databases/$(database)/documents/bannedEmails/$(request.auth.token.email.lower())));
+    }
+    function signedIn() { return request.auth != null && !banned(); }
     function isMe(uid) { return signedIn() && request.auth.uid == uid; }
     function incoming() { return request.resource.data; }
     function isArtist() { return signedIn() && exists(/databases/$(database)/documents/artists/$(request.auth.uid)); }
@@ -110,11 +116,23 @@ service cloud.firestore {
       allow read, write: if isMe(uid);
     }
 
+    // Bans are made and lifted by the payment server (banUser / unbanUser) for site admins.
+    // A banned person can read their own ban so the app can explain it.
+    match /bans/{key} {
+      allow get: if request.auth != null && (request.auth.uid == key || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+    match /bannedEmails/{email} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // Public artist profiles. payoutsReady is set by the server after Stripe onboarding.
     match /artists/{uid} {
       allow read: if true;
-      allow create: if isMe(uid) && lacks(['payoutsReady', 'groups', 'verified']) && validArtist();
-      allow update: if (isMe(uid) && untouched(['payoutsReady', 'groups', 'verified']) && validArtist())
+      allow create: if isMe(uid) && lacks(['payoutsReady', 'groups', 'verified', 'hidden']) && validArtist();
+      allow update: if (isMe(uid) && untouched(['payoutsReady', 'groups', 'verified', 'hidden']) && validArtist())
         // leaving groups: an artist may drop groups from their own profile
         || (isMe(uid) && onlyChanged(['groups']) && resource.data.get('groups', []).toSet().hasAll(incoming().get('groups', [])))
         // group admins add or remove members of their group
@@ -151,9 +169,9 @@ service cloud.firestore {
 
     match /shows/{showId} {
       allow read: if true;
-      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn']);
+      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden']);
       allow update: if (signedIn() && resource.data.artistId == request.auth.uid && validShow() && showGroupsOk() && hostOk()
-          && untouched(['sold', 'gross', 'checkedIn', 'status'])
+          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden'])
           && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0)))
         // admins keep a show's group list in step when they change an artist's groups
         || (isAdmin() && onlyChanged(['groups']) && incoming().groups is list && incoming().groups.size() <= 20)

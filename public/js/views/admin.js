@@ -27,17 +27,34 @@ export function groupsModal(ctx, a, done) {
   };
 }
 
+// Ban dialog, used from the admin desk, artist pages and the forum.
+export function banModal(ctx, { uid = '', name = '', isArtist = false }, done) {
+  const d = modal(html`<form method="dialog" id="banf"><h2 class="h2">Ban ${name || 'this account'}</h2>
+    <p class="muted">They won’t be able to post, buy, sell, scan tickets or change anything, and their email is blocked from new sign-ups. You can lift the ban later in Admin, Bans.</p>
+    ${field('Reason (they’ll see this)', html`<textarea name="reason" rows="3" maxlength="500" placeholder="For example: listing fake shows"></textarea>`)}
+    ${isArtist ? html`<label class="check"><input type="checkbox" name="hide" checked> Hide their artist page and their shows from the site</label>
+      <p class="hint">Fans who already bought tickets can still open those shows. Shows with sales aren’t cancelled; ask the artist or contact buyers if a show won’t happen.</p>` : ''}
+    <div class="row end"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn danger">Ban</button></div></form>`);
+  $('#banf', d).onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      await ctx.api.banUser({ uid, reason: e.target.reason.value.trim(), hide: !!e.target.hide?.checked });
+      d.close(); toast(`${name || 'The account'} is banned.`, 'good'); done?.();
+    });
+  };
+}
+
 export async function page(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.isAdmin) return claim(ctx);
   const tab = params.tab || 'groups';
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Admin</h1></div>
-    ${tabs([['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum']], tab, '#/admin')}
+    ${tabs([['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['bans', 'Bans']], tab, '#/admin')}
     <div id="pane"><p class="muted">Loading…</p></div>
   </section>`);
   const pane = $('#pane');
-  await ({ groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab }[tab] || groupsTab)(ctx, pane, params);
+  await ({ groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, bans: bansTab }[tab] || groupsTab)(ctx, pane, params);
 }
 
 function claim(ctx) {
@@ -166,9 +183,10 @@ async function artistsTab(ctx, pane, params) {
       <td><a class="who" href="#/artist/${a.id}">${avatar(a.name, a.photoURL)}<span>${a.name}${verifiedMark(a)}<br><span class="small muted">${[a.genre, a.city].filter(Boolean).join(', ')}</span></span></a></td>
       <td>${pick && ctx.groupMap[pick] ? html`<label class="check"><input type="checkbox" data-quick="${a.id}" ${inGroup(a, pick) ? 'checked' : ''}> ${ctx.groupMap[pick].name}</label>` : (a.groups || []).length ? groupBadges(a.groups) : html`<span class="muted">None</span>`}</td>
       <td>${a.verified ? 'Yes' : html`<span class="muted">No</span>`}</td>
-      <td class="acts"><button class="linkish" data-edit="${a.id}">Change</button></td></tr>`)}`)
+      <td class="acts"><button class="linkish" data-edit="${a.id}">Change</button>${a.id !== ctx.user.uid ? html` <button class="linkish" data-ban="${a.id}">Ban</button>` : ''}</td></tr>`)}`)
       : String(html`<tr><td colspan="4" class="muted">No artists match.</td></tr>`);
     $$('[data-edit]', pane).forEach(b => b.onclick = () => groupsModal(ctx, artists.find(a => a.id === b.dataset.edit), () => ctx.go(`#/admin?tab=artists&group=${pick}&r=${Date.now()}`)));
+    $$('[data-ban]', pane).forEach(b => b.onclick = () => { const a = artists.find(x => x.id === b.dataset.ban); banModal(ctx, { uid: a.id, name: a.name, isArtist: true }, () => ctx.go('#/admin?tab=bans')); });
     $$('[data-quick]', pane).forEach(c => c.onchange = async () => {
       const a = artists.find(x => x.id === c.dataset.quick);
       const groups = c.checked ? [...new Set([...(a.groups || []), pick])] : (a.groups || []).filter(g => g !== pick);
@@ -222,5 +240,32 @@ async function forumTab(ctx, pane) {
   $$('[data-delp]', pane).forEach(b => b.onclick = async () => {
     if (!await confirmBox('Delete this post and its replies?', 'Delete post', true)) return;
     busy(b, async () => { await ctx.api.deletePost(b.dataset.delp); reload(); });
+  });
+}
+
+async function bansTab(ctx, pane) {
+  const bans = await ctx.api.listBans();
+  if (ctx.stale()) return;
+  pane.innerHTML = String(html`
+    <form class="card form" id="banEmail"><h2 class="h2 flush">Ban by email</h2>
+      <p class="muted">For fans or anyone without an artist page. Ban artists from the Artists tab or their page.</p>
+      <div class="grid2">${field('Email', html`<input name="email" type="email" required maxlength="200">`)}${field('Reason (they’ll see this)', html`<input name="reason" maxlength="500">`)}</div>
+      <div class="row end"><button class="btn danger">Ban</button></div></form>
+    <h2 class="h2">Banned (${bans.length})</h2>
+    ${bans.length ? html`<ul class="plain doorlist">${bans.map(b => html`<li class="card row between">
+      <span><b>${b.name || b.email || b.uid}</b>${b.email && b.name ? html` <span class="muted">${b.email}</span>` : ''}<br><span class="small muted">${b.reason ? `${b.reason}. ` : ''}Banned ${timeAgo(b.at)}${b.hidden ? '. Profile hidden.' : '.'}</span></span>
+      <button class="btn ghost sm" data-unban="${b.id}">Lift ban</button></li>`)}</ul>` : empty('No one is banned.')}`);
+  $('#banEmail').onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const email = e.target.email.value.trim();
+      if (!await confirmBox(`Ban ${email}? Any account with this email loses access, and new sign-ups with it are blocked.`, 'Ban', true)) return;
+      await ctx.api.banUser({ email, reason: e.target.reason.value.trim() });
+      toast(`${email} is banned.`, 'good'); ctx.go('#/admin?tab=bans&r=' + Date.now());
+    });
+  };
+  $$('[data-unban]', pane).forEach(b => b.onclick = async () => {
+    if (!await confirmBox('Lift this ban? They’ll be able to use Nightdrive again, and a hidden profile comes back.', 'Lift ban')) return;
+    busy(b, async () => { await ctx.api.unbanUser(b.dataset.unban); toast('Ban lifted.', 'good'); ctx.go('#/admin?tab=bans&r=' + Date.now()); });
   });
 }

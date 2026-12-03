@@ -64,7 +64,7 @@ export const api = {
   saveUser: s(async data => { const id = need(); db.store.set(`users/${id}`, { ...(db.read(`users/${id}`) || {}), ...data }); listeners.forEach(cb => cb(user())); }),
 
   getArtist: async id => one(`artists/${id}`),
-  listArtists: async () => all('artists').sort((a, b) => a.name.localeCompare(b.name)),
+  listArtists: async () => all('artists', a => !a.hidden).sort((a, b) => a.name.localeCompare(b.name)),
   saveArtist: s(async data => { const id = need(); db.store.set(`artists/${id}`, { ...(db.read(`artists/${id}`) || {}), ...strip(data) }); }),
 
   getStudio: async id => one(`studios/${id}`),
@@ -75,7 +75,7 @@ export const api = {
   deleteRoom: s(async id => { db.store.delete(`rooms/${id}`); }),
   getBusy: async (roomId, date) => db.read(`busy/${roomId}_${date}`)?.slots || [],
 
-  listUpcomingShows: async () => all('shows', x => toMs(x.startsAt) > Date.now() - 6 * 3600e3 && x.status !== 'cancelled').sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
+  listUpcomingShows: async () => all('shows', x => toMs(x.startsAt) > Date.now() - 6 * 3600e3 && x.status !== 'cancelled' && !x.hidden).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   getShow: async id => one(`shows/${id}`),
   showsByArtist: async id => all('shows', x => x.artistId === id).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   saveShow: s(async sh => {
@@ -177,6 +177,12 @@ export const api = {
   myLineupInvites: async id => all('lineup', l => l.artistId === id && l.status === 'invited'),
   performingAt: async id => all('lineup', l => l.artistId === id && l.status === 'accepted'),
   setOtherArtists: s(async (showId, names) => { const sh = db.read(`shows/${showId}`); if (sh.artistId !== need()) throw new Error('Only the show’s host can change the lineup.'); db.store.set(`shows/${showId}`, { ...sh, otherArtists: names }); }),
+
+  // ---------- bans (site admins) ----------
+  banUser: s(async opts => server.banUser(user(), opts)),
+  unbanUser: s(async key => server.unbanUser(user(), { key })),
+  listBans: async () => all('bans').sort((a, b) => toMs(b.at) - toMs(a.at)),
+  myBan: async id => one(`bans/${id}`),
 
   // ---------- forum ----------
   listPosts: async () => all('posts').sort((a, b) => b.createdAt - a.createdAt),

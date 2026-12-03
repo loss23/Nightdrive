@@ -23,6 +23,8 @@ const ACTIONS = {
   createGroup: (h, u, d) => h.createGroup(u, d),
   createGroupInvite: (h, u, d) => h.createGroupInvite(u, d),
   joinGroup: (h, u, d) => h.joinGroup(u, d),
+  banUser: (h, u, d) => h.banUser(u, d),
+  unbanUser: (h, u, d) => h.unbanUser(u, d),
 };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
 
@@ -100,6 +102,7 @@ export async function handleRequest(req, env, deps) {
     try {
       const user = await app.verify((req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, ''));
       const data = await req.json().catch(() => ({}));
+      await app.handlers.assertNotBanned(user);
       return json(await action(app.handlers, user, data || {}) ?? {}, 200, cors);
     } catch (e) {
       if (STATUS[e.code]) return json({ error: { code: e.code, message: e.message } }, STATUS[e.code], cors);

@@ -357,3 +357,33 @@ test('groups: any artist creates one and owns it; join links add members; group 
   assert.match((await h.connectOnboard(artist, { groupId })).url, /onboard/);
   await assert.rejects(h.connectOnboard(kilo, { groupId }), /group’s admins/);
 });
+
+test('bans: admin-only; block the account and its email; hide profile and shows; unban restores', async () => {
+  const { db, h } = setup();
+  db.put('users/art1', { email: 'Nova@Example.com', name: 'Nova' });
+  db.put('admins/adm', { name: 'Admin' });
+  const admin = { uid: 'adm', email: 'boss@x.dev' };
+  await assert.rejects(h.banUser(fan, { uid: 'art1' }), /Only admins/);
+  await assert.rejects(h.banUser(admin, { uid: 'adm' }), /ban yourself/);
+  const { key } = await h.banUser(admin, { uid: 'art1', reason: 'Fake shows', hide: true });
+  assert.equal(key, 'art1');
+  assert.equal(db.read('bans/art1').email, 'nova@example.com');
+  assert.ok(db.read('bannedEmails/nova@example.com'));
+  assert.equal(db.read('artists/art1').hidden, true);
+  assert.equal(db.read('shows/s1').hidden, true);
+  await assert.rejects(h.assertNotBanned({ uid: 'art1' }), /suspended/);
+  await assert.rejects(h.assertNotBanned({ uid: 'new-account', email: 'NOVA@example.com' }), /suspended/); // same email, new account
+  await h.assertNotBanned(fan);
+  // email-only ban
+  const e = await h.banUser(admin, { email: 'spammer@x.dev', reason: 'Spam' });
+  assert.equal(e.key, 'email:spammer@x.dev');
+  await assert.rejects(h.assertNotBanned({ uid: 'zz', email: 'spammer@x.dev' }), /suspended/);
+  await assert.rejects(h.banUser(admin, { email: 'nope' }), /doesn’t look right/);
+  // unban
+  await h.unbanUser(admin, { key: 'art1' });
+  assert.equal(db.read('bans/art1'), undefined);
+  assert.equal(db.read('bannedEmails/nova@example.com'), undefined);
+  assert.equal(db.read('artists/art1').hidden, false);
+  assert.equal(db.read('shows/s1').hidden, false);
+  await h.assertNotBanned({ uid: 'art1', email: 'nova@example.com' });
+});

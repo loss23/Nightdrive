@@ -59,7 +59,7 @@ export const api = {
   saveUser: guard(async data => setDoc(doc(db, 'users', need()), data, { merge: true })),
 
   getArtist: id => one(`artists/${id}`),
-  listArtists: async () => (await many(query(collection(db, 'artists'), limit(500)))).sort((a, b) => a.name.localeCompare(b.name)),
+  listArtists: async () => (await many(query(collection(db, 'artists'), limit(500)))).filter(a => !a.hidden).sort((a, b) => a.name.localeCompare(b.name)),
   saveArtist: guard(async data => setDoc(doc(db, 'artists', need()), strip(data), { merge: true })),
 
   getStudio: id => one(`studios/${id}`),
@@ -74,7 +74,7 @@ export const api = {
   deleteRoom: guard(id => deleteDoc(doc(db, 'rooms', id))),
   getBusy: async (roomId, date) => (await one(`busy/${roomId}_${date}`))?.slots || [],
 
-  listUpcomingShows: async () => (await many(query(collection(db, 'shows'), where('startsAt', '>=', Timestamp.fromMillis(Date.now() - 6 * 3600e3)), orderBy('startsAt'), limit(400)))).filter(s => s.status !== 'cancelled'),
+  listUpcomingShows: async () => (await many(query(collection(db, 'shows'), where('startsAt', '>=', Timestamp.fromMillis(Date.now() - 6 * 3600e3)), orderBy('startsAt'), limit(400)))).filter(s => s.status !== 'cancelled' && !s.hidden),
   getShow: id => one(`shows/${id}`),
   showsByArtist: async id => (await many(query(collection(db, 'shows'), where('artistId', '==', id), limit(300)))).sort(byStart),
   saveShow: guard(async sh => {
@@ -187,6 +187,12 @@ export const api = {
   myLineupInvites: async uid => { try { return await many(query(collection(db, 'lineup'), where('artistId', '==', uid), where('status', '==', 'invited'))); } catch { return []; } },
   performingAt: async artistId => many(query(collection(db, 'lineup'), where('artistId', '==', artistId), where('status', '==', 'accepted'))),
   setOtherArtists: guard((showId, names) => updateDoc(doc(db, 'shows', showId), { otherArtists: names })),
+
+  // ---------- bans (site admins) ----------
+  banUser: opts => call('banUser')(opts),
+  unbanUser: key => call('unbanUser')({ key }),
+  listBans: async () => (await many(collection(db, 'bans'))).sort((a, b) => toMs(b.at) - toMs(a.at)),
+  myBan: async uid => { try { return await one(`bans/${uid}`); } catch { return null; } },
 
   // ---------- forum ----------
   listPosts: async () => many(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(300))),

@@ -26,13 +26,13 @@ enableTilt();
 
 // Shared state every view can read: who is signed in and which profiles they have.
 export const ctx = {
-  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [], lineupInvites: 0,
+  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [], lineupInvites: 0, ban: null,
   get roles() { return this.profile?.roles || []; },
   async refresh() {
     const u = api.user;
     this.user = u;
     if (u) {
-      [this.profile, this.artist, this.studio, this.isAdmin] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.isAdmin(u.uid)]);
+      [this.profile, this.artist, this.studio, this.isAdmin, this.ban] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.isAdmin(u.uid), api.myBan(u.uid)]);
       // show-day tickets (saved on the phone for bad signal) and door teams
       const [tix, teams] = await Promise.all([
         api.myTickets().then(t => tonight.cacheTickets(u.uid, t)).catch(() => tonight.cachedTickets(u.uid)),
@@ -41,7 +41,7 @@ export const ctx = {
       this.soonTickets = tonight.soonTickets(tix);
       this.doorTeams = teams;
       this.lineupInvites = this.artist ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
-    } else { this.profile = this.artist = this.studio = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; }
+    } else { this.profile = this.artist = this.studio = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
     this.groupMap = Object.fromEntries(this.groups.map(g => [g.id, g]));
     setGroupMap(this.groupMap);
@@ -149,6 +149,15 @@ async function route() {
   document.body.classList.remove('nav-open');
   $('.menu-btn').setAttribute('aria-expanded', 'false');
   renderNav();
+  // a suspended account sees why, and can still read the terms or sign out
+  if (ctx.ban && path !== '/terms') {
+    main.innerHTML = html`<section class="page narrow"><h1 class="poster tight">Account suspended</h1>
+      <div class="card"><p>This account can’t use Nightdrive right now.${ctx.ban.reason ? html` Reason: ${ctx.ban.reason}` : ''}</p>
+      <p class="muted">If you think this is a mistake, email <a href="mailto:Remunerativerecords@gmail.com">Remunerativerecords@gmail.com</a>. You can still read the <a href="#/terms">Terms of Use</a>.</p>
+      <div class="row"><button class="btn ghost" id="banOut">Sign out</button></div></div></section>`;
+    $('#banOut').onclick = async () => { await api.signOut(); location.hash = '#/'; };
+    return;
+  }
   for (const [re, view] of routes) {
     const m = path.match(re);
     if (!m) continue;

@@ -107,13 +107,13 @@ export async function post(ctx, params, id) {
       ${p.budget || p.link ? html`<dl class="facts">${p.budget ? html`<div><dt>Budget or price</dt><dd>${p.budget}</dd></div>` : ''}${p.link ? html`<div><dt>Link</dt><dd><a href="${p.link}" target="_blank" rel="noopener nofollow">${p.link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)}</a></dd></div>` : ''}</dl>` : ''}
       ${mine || admin ? html`<div class="row">
         ${mine ? html`<a class="btn ghost sm" href="#/forum/new?edit=${p.id}">Edit</a><button class="btn ghost sm" id="toggleDone">${p.status === 'closed' ? 'Reopen' : 'Mark as done'}</button>` : ''}
-        ${admin ? html`<button class="btn ghost sm" id="pin">${p.pinned ? 'Unpin' : 'Pin to top'}</button>` : ''}
+        ${admin ? html`<button class="btn ghost sm" id="pin">${p.pinned ? 'Unpin' : 'Pin to top'}</button>${!mine ? html`<button class="btn ghost sm" data-banu="${p.authorId}" data-bann="${p.authorName || ''}">Ban author</button>` : ''}` : ''}
         <button class="btn danger sm" id="delPost">Delete post</button></div>` : ''}
     </article>
     <h2 class="h2">${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}</h2>
     <ul class="replies">${replies.map(r => html`<li class="reply ${r.authorId === p.authorId ? 'op' : ''}">
       <p class="byline">${avatar(r.authorName)}<b>${r.authorName || 'Someone'}</b>${r.authorId === p.authorId ? html`<span class="chip">Poster</span>` : ''}<span class="muted">${timeAgo(r.at)}</span>
-        ${r.authorId === ctx.user.uid || admin ? html`<button class="linkish" data-delr="${r.id}">Delete</button>` : ''}</p>
+        ${r.authorId === ctx.user.uid || admin ? html`<button class="linkish" data-delr="${r.id}">Delete</button>` : ''}${admin && r.authorId !== ctx.user.uid ? html`<button class="linkish" data-banu="${r.authorId}" data-bann="${r.authorName || ''}">Ban</button>` : ''}</p>
       <p class="prose">${r.body}</p></li>`)}</ul>
     ${canPost(ctx) ? html`<form class="card form" id="replyForm">
         ${field('Reply', html`<textarea name="body" required rows="4" maxlength="3000"></textarea>`)}
@@ -136,6 +136,10 @@ export async function post(ctx, params, id) {
   $('#delPost')?.addEventListener('click', async e => {
     if (!await confirmBox('Delete this post? Replies go with it.', 'Delete post', true)) return;
     busy(e.target, async () => { await ctx.api.deletePost(id); toast('Post deleted.'); ctx.go('#/forum'); });
+  });
+  $$('[data-banu]').forEach(b => b.onclick = async () => {
+    const { banModal } = await import('./admin.js');
+    banModal(ctx, { uid: b.dataset.banu, name: b.dataset.bann, isArtist: !!(await ctx.api.getArtist(b.dataset.banu)) }, reload);
   });
   $$('[data-delr]').forEach(b => b.onclick = async () => {
     if (!await confirmBox('Delete this reply?', 'Delete reply', true)) return;

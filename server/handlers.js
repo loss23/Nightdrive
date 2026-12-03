@@ -596,6 +596,54 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { groupId: gid };
   }
 
+  // ---------- bans (site admins) ----------
+  const emailKey = e => String(e || '').trim().toLowerCase();
+  // every signed-in action checks this first (app.js), so a banned account can't buy, sell or change anything
+  async function assertNotBanned(user) {
+    const hit = (await get(`bans/${user.uid}`)) || (user.email ? await get(`bannedEmails/${emailKey(user.email)}`) : null);
+    if (hit) fail('permission-denied', 'This account is suspended. If you think this is a mistake, email Remunerativerecords@gmail.com.');
+  }
+
+  async function setHidden(uid, hidden) {
+    if (!(await get(`artists/${uid}`))) return;
+    await db.doc(`artists/${uid}`).update({ hidden });
+    const shows = await db.collection('shows').where('artistId', '==', uid).get();
+    for (const d of shows.docs) await db.doc(`shows/${d.id}`).update({ hidden });
+  }
+
+  async function banUser(user, { uid = '', email = '', reason = '', hide = false }) {
+    await requireAdmin(user);
+    uid = String(uid || '').trim();
+    const target = uid ? await get(`users/${uid}`) : null, artist = uid ? await get(`artists/${uid}`) : null;
+    email = emailKey(email || target?.email || '');
+    if (!uid && !email) fail('invalid-argument', 'Give an account or an email address to ban.');
+    if (uid === user.uid || (email && email === emailKey(user.email))) fail('invalid-argument', 'You can’t ban yourself.');
+    if (email && !/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(email)) fail('invalid-argument', 'That email address doesn’t look right.');
+    const key = uid || `email:${email}`;
+    await db.doc(`bans/${key}`).set({
+      uid, email, name: artist?.name || target?.name || '', reason: String(reason || '').slice(0, 500), by: user.uid, hidden: !!hide, at: ts(),
+    });
+    if (email) await db.doc(`bannedEmails/${email}`).set({ key, at: ts() });
+    if (uid) {
+      // a banned person loses admin and door-team access, and leaves group admin lists
+      if (await get(`admins/${uid}`)) await db.doc(`admins/${uid}`).delete();
+      const teams = await db.collection('doorStaff').where('uid', '==', uid).get();
+      for (const d of teams.docs) await db.doc(`doorStaff/${d.id}`).delete();
+      if (hide) await setHidden(uid, true);
+    }
+    return { key };
+  }
+
+  async function unbanUser(user, { key }) {
+    await requireAdmin(user);
+    const b = await get(`bans/${key}`);
+    if (!b) fail('not-found', 'That ban is already gone.');
+    await db.doc(`bans/${key}`).delete();
+    if (b.email) await db.doc(`bannedEmails/${b.email}`).delete();
+    if (b.uid && b.hidden) await setHidden(b.uid, false);
+    return { ok: true };
+  }
+
   // ---------- admins ----------
   // The first admin: someone signed in with an email from the server's ADMIN_EMAILS list. After that,
   // admins add other admins in the app (firestore.rules lets admins write admins/{uid}).
@@ -615,5 +663,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { admin: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser };
 }

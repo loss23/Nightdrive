@@ -188,3 +188,17 @@ test('API: tickets, timestamps copied from shows, door check-in', async () => {
   assert.deepEqual(st.json, { hasAccount: true, ready: true });
   assert.equal((await get('artists/newbie')).payoutsReady, true);
 });
+
+test('a banned account (or its email on a new account) is refused at the API', async () => {
+  const { cloud, db, call } = await boot();
+  await seed(db);
+  await db.doc('bans/u1').set({ uid: 'u1', reason: 'test' });
+  await db.doc('bannedEmails/spam@x.dev').set({ key: 'email:spam@x.dev' });
+  const r = await call('/api/checkout', { token: await cloud.idToken({ sub: 'u1' }), body: { kind: 'ticket', showId: 's1', qty: 1 } });
+  assert.equal(r.status, 403);
+  assert.match(r.json.error.message, /suspended/);
+  const e = await call('/api/checkout', { token: await cloud.idToken({ sub: 'u2', email: 'Spam@x.dev' }), body: { kind: 'ticket', showId: 's1', qty: 1 } });
+  assert.equal(e.status, 403);
+  const ok = await call('/api/checkout', { token: await cloud.idToken({ sub: 'u3' }), body: { kind: 'wat' } });
+  assert.equal(ok.status, 400); // not banned: reaches the action
+});
