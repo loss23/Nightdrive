@@ -203,7 +203,7 @@ export async function show(ctx, params, id) {
       <div class="tear big" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></div>
       <div class="bigbody">
         ${s.hostGroup ? html`<a class="sartist" href="${hostHref(s)}">${hostName(s)}</a><span class="postedby">Group event</span>`
-          : s.hostKind === 'organizer' ? html`<span class="postedby">Presented by</span> <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${groupBadges(s.groups, ctx, s.artistName, true)}`
+          : s.hostKind === 'organizer' ? html`<span class="postedby">Presented by</span> <a class="sartist" href="#/coordinator/${s.artistId}">${s.artistName}</a>${groupBadges(s.groups, ctx, s.artistName, true)}`
           : html`<a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName, true)}`}
         <h1 class="poster tight">${s.title}</h1>
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}

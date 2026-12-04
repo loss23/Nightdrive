@@ -5,6 +5,9 @@ import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFe
 import { scanPanel, doorTab } from './door.js';
 
 const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
+// event coordinators: the desk is about events; no studio sessions tab
+const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['profile', 'Profile']];
+const W = ctx => isCoordinator(ctx.artist) ? { show: 'event', Show: 'Event', shows: 'events', Shows: 'Events', addShow: 'Add an event' } : { show: 'show', Show: 'Show', shows: 'shows', Shows: 'Shows', addShow: 'Add a show' };
 
 export async function dash(ctx, params) {
   if (!ctx.requireUser()) return;
@@ -15,9 +18,9 @@ export async function dash(ctx, params) {
   if (ctx.stale()) return;
   const a = ctx.artist;
   ctx.main.innerHTML = String(html`<section class="page">
-    <div class="deskhead"><h1 class="poster tight">${a.name}</h1><a class="linkish" href="#/artist/${ctx.user.uid}">Public page</a></div>
+    <div class="deskhead"><h1 class="poster tight">${a.name}</h1>${isCoordinator(a) ? html`<span class="chip">Event coordinator</span>` : ''}<a class="linkish" href="#/${isCoordinator(a) ? 'coordinator' : 'artist'}/${ctx.user.uid}">Public page</a></div>
     ${!a.payoutsReady ? html`<p class="note">To sell tickets and merch, <a href="#/payouts">set up payouts</a>.</p>` : ''}
-    ${['guests', 'checkin'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=door${params.show ? `&show=${params.show}` : ''}">Back to the door page</a>` : tabs(TABS, tab, '#/dash')}
+    ${['guests', 'checkin'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=door${params.show ? `&show=${params.show}` : ''}">Back to the door page</a>` : tabs(isCoordinator(a) ? CO_TABS : TABS, tab, '#/dash')}
     <div id="tab">${body.html}</div>
   </section>`);
   body.wire?.(ctx.main);
@@ -43,11 +46,11 @@ async function stats(ctx) {
       <div><dt>Tickets sold</dt><dd>${sold}</dd></div>
       <div><dt>Ticket sales</dt><dd>${money(gross)}</dd></div>
       <div><dt>Merch sales</dt><dd>${money(merchGross)}</dd></div>
-      <div><dt>Showed up</dt><dd>${fmt.pct(pastIn, pastSold)}</dd><span class="hint">of ticket holders at past shows</span></div>
+      <div><dt>Showed up</dt><dd>${fmt.pct(pastIn, pastSold)}</dd><span class="hint">of ticket holders at past ${W(ctx).shows}</span></div>
     </dl>
     <p class="hint">Sales are before fees: Nightdrive keeps ${sellerPct('ticket', ctx.feeBreak)}% of tickets and ${sellerPct('merch', ctx.feeBreak)}% of merch, and Stripe charges its card fee (<a href="#/payouts">fee details</a>). ${toShip ? html`<a href="#/dash?tab=merch">${toShip} merch order${toShip > 1 ? 's' : ''} to ship.</a>` : ''}</p>
-    <h2 class="h2">By show</h2>
-    ${rows.length ? html`<div class="tblwrap"><table class="tbl stats"><thead><tr><th>Date</th><th>Show</th><th class="num">Page views</th><th>Tickets sold</th><th class="num">Checked in</th><th class="num">Sales</th></tr></thead><tbody>
+    <h2 class="h2">By ${W(ctx).show}</h2>
+    ${rows.length ? html`<div class="tblwrap"><table class="tbl stats"><thead><tr><th>Date</th><th>${W(ctx).Show}</th><th class="num">Page views</th><th>Tickets sold</th><th class="num">Checked in</th><th class="num">Sales</th></tr></thead><tbody>
       ${rows.map(s => {
         const pct = s.capacity ? Math.min(100, Math.round(100 * (s.sold || 0) / s.capacity)) : null;
         const isPast = past.includes(s);
@@ -55,31 +58,34 @@ async function stats(ctx) {
         <td class="num">${s.views ?? '—'}</td>
         <td><span class="bar" style="--p:${pct ?? 0}%"><span>${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</span></span>${pct != null ? html`<span class="small muted">${pct}% sold${s.views ? `, ${fmt.pct((s.sold || 0) - (s.comps || 0), s.views)} of viewers bought` : ''}</span>` : ''}${s.comps ? html`<span class="small vipnote">${s.comps} on the guest list</span>` : ''}</td>
         <td class="num">${isPast || s.checkedIn ? `${s.checkedIn || 0}${s.sold ? ` (${fmt.pct(s.checkedIn || 0, s.sold)})` : ''}` : '—'}</td><td class="num">${money(s.gross || 0)}</td></tr>`;
-      })}</tbody></table></div>` : empty('Stats show up once you add a show.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>`)}
+      })}</tbody></table></div>` : empty(`Stats show up once you add ${isCoordinator(ctx.artist) ? 'an event' : 'a show'}.`, html`<a class="btn" href="#/dash?tab=shows&new=1">${W(ctx).addShow}</a>`)}
   ` };
 }
 
 // ---------- shows ----------
 async function shows(ctx, params) {
-  const [list, invites] = await Promise.all([ctx.api.showsByArtist(ctx.user.uid), ctx.api.myLineupInvites(ctx.user.uid)]);
+  const co = isCoordinator(ctx.artist), w = W(ctx);
+  // coordinators aren't booked to perform, so no invitations; they see each event's lineup instead
+  const [list, invites] = await Promise.all([ctx.api.showsByArtist(ctx.user.uid), co ? [] : ctx.api.myLineupInvites(ctx.user.uid)]);
   const now = Date.now();
   const openInv = invites.filter(i => toMs(i.startsAt) > now - 6 * 3600e3).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
   const up = list.filter(s => toMs(s.startsAt) >= now - 6 * 3600e3), past = list.filter(s => !up.includes(s)).reverse();
+  const lineups = co ? Object.fromEntries(await Promise.all(up.map(async s => [s.id, (await ctx.api.lineupForShow(s.id).catch(() => [])).filter(l => l.status === 'accepted').length + (s.otherArtists || []).length]))) : {};
   let editing = params.edit ? list.find(s => s.id === params.edit) : params.new ? prefill(params) : null;
   // #/dash?tab=shows&edit=<id>&photo=https://… puts a flyer into the edit form
   if (params.edit && editing && /^https:\/\/\S+$/.test(params.photo || '')) editing = { ...editing, photoURL: params.photo.slice(0, 600), flyerFromLink: true };
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
-    <td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
+    ${co && up.includes(s) ? html`<td><a href="#/show/${s.id}#lineup">${lineups[s.id] ? `${lineups[s.id]} artist${lineups[s.id] === 1 ? '' : 's'}` : 'Book artists'}</a></td>` : co ? html`<td></td>` : ''}<td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
     <td class="acts"><a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=door&show=${s.id}">Door</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
   return {
     html: html`
       ${openInv.length && !editing ? html`<section class="card invites"><h2 class="h2 flush">Invitations to perform (${openInv.length})</h2>
         <ul class="plain">${openInv.map(i => html`<li class="row between"><span><b>${i.hostName}</b> invited you to <a href="#/show/${i.showId}">${i.showTitle}</a><br><span class="small muted">${fmt.date(i.startsAt)}, ${fmt.time(i.startsAt)}</span></span>
           <span class="row"><button class="btn sm" data-acc="${i.id}">Accept</button><button class="btn ghost sm" data-dec="${i.id}">Decline</button></span></li>`)}</ul></section>` : ''}
-      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">Add a show</a></div>`}
-      <h2 class="h2">Upcoming</h2>
-      ${up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>Show</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
-      ${past.length ? html`<h2 class="h2">Past</h2><div class="tblwrap"><table class="tbl"><tbody>${past.map(row)}</tbody></table></div>` : ''}`,
+      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">${w.addShow}</a></div>`}
+      <h2 class="h2">Upcoming${co ? ' events' : ''}</h2>
+      ${up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>${w.Show}</th>${co ? html`<th>Lineup</th>` : ''}<th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
+      ${past.length ? html`<h2 class="h2">Past${co ? ' events' : ''}</h2><div class="tblwrap"><table class="tbl"><tbody>${past.map(row)}</tbody></table></div>` : ''}`,
     wire(root) {
       $$('[data-acc],[data-dec]', root).forEach(b => b.onclick = () => busy(b, async () => {
         const accept = !!b.dataset.acc;
@@ -125,11 +131,11 @@ function prefill(p) {
 function showForm(s, ctx) {
   const d = s.startsAt ? new Date(toMs(s.startsAt)) : null;
   return html`<form class="card form" id="showForm">
-    <h2 class="h2">${s.id ? 'Edit show' : 'New show'}</h2>
+    <h2 class="h2">${s.id ? `Edit ${W(ctx).show}` : `New ${W(ctx).show}`}</h2>
     ${!s.id && s.title ? html`<p class="note">This form was filled in from a link. Check the details, then press Add show.</p>` : ''}
     ${s.flyerFromLink ? html`<p class="note">A flyer was added from a link. Press Save changes to keep it.</p>` : ''}
     ${photoInput('photoURL', s.photoURL)}<p class="hint flyer-hint">Flyer (optional): shown on the show page.</p>
-    ${field('Show title', html`<input name="title" required maxlength="80" value="${s.title || ''}" placeholder="Release night">`)}
+    ${field(isCoordinator(ctx.artist) ? 'Event name' : 'Show title', html`<input name="title" required maxlength="80" value="${s.title || ''}" placeholder="${isCoordinator(ctx.artist) ? 'Friday Night Showcase' : 'Release night'}">`)}${isCoordinator(ctx.artist) && !s.id ? html`<p class="hint">After you add the event, open it to book artists for the lineup.</p>` : ''}
     ${(() => { const mine = (ctx.artist.groups || []).filter(g => ctx.groupMap[g]); return mine.length ? field('Hosted by', html`<select name="hostGroup">
         <option value="">${ctx.artist.name} (you)</option>${mine.map(g => html`<option value="${g}" ${s.hostGroup === g ? 'selected' : ''}>${ctx.groupMap[g].name}${ctx.groupMap[g].fullName ? ` (${ctx.groupMap[g].fullName})` : ''}</option>`)}</select>`,
         'Group shows appear under the group’s name. Ticket money still goes to your payout account.') : ''; })()}
@@ -149,7 +155,7 @@ function showForm(s, ctx) {
       ${field('Age requirement', html`<select name="ages">${[['', 'All ages'], ['18+', '18 and over'], ['21+', '21 and over']].map(([k, l]) => html`<option value="${k}" ${(s.ages || '') === k ? 'selected' : ''}>${l}</option>`)}</select>`, 'Fans see this before they buy.')}
     </div>
     ${field('Details for fans', html`<textarea name="desc" rows="3" maxlength="2000">${s.desc || ''}</textarea>`, 'Doors time, openers, anything fans should know.')}
-    <div class="row end"><a class="btn ghost" href="#/dash?tab=shows">Close</a><button class="btn">${s.id ? 'Save changes' : 'Add show'}</button></div>
+    <div class="row end"><a class="btn ghost" href="#/dash?tab=shows">Close</a><button class="btn">${s.id ? 'Save changes' : isCoordinator(ctx.artist) ? 'Add event' : 'Add show'}</button></div>
   </form>`;
 }
 function wireShowForm(ctx, s, root) {

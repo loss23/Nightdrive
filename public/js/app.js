@@ -47,7 +47,7 @@ export const ctx = {
       this.soonTickets = tonight.soonTickets(tix);
       this.doorTeams = teams;
       this.feeBreak = this.artist || this.studio ? await api.feeBreak(u.uid).catch(() => null) : null;
-      this.lineupInvites = this.artist ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
+      this.lineupInvites = this.artist && this.artist.kind !== 'organizer' ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
     } else { this.profile = this.artist = this.studio = this.artistDoc = this.studioDoc = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; this.feeBreak = null; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
     this.groupMap = Object.fromEntries(this.groups.map(g => [g.id, g]));
@@ -63,6 +63,8 @@ const routes = [
   [/^\/show\/([^/]+)$/, discover.show],
   [/^\/artists$/, people.list],
   [/^\/artist\/([^/]+)$/, people.artist],
+  [/^\/coordinator\/([^/]+)$/, people.coordinator],
+  [/^\/coordinators$/, people.coordinators],
   [/^\/cart$/, people.cart],
   [/^\/studios$/, studios.list],
   [/^\/studio\/([^/]+)$/, studios.studio],

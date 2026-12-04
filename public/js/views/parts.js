@@ -29,7 +29,8 @@ export const agesBadge = (ages, cls = '') => ['18+', '21+'].includes(ages) ? htm
 
 // Who a show is billed as: the group hosting it, or the artist.
 export const hostName = s => s.hostName || s.artistName;
-export const hostHref = s => s.hostGroup ? `#/group/${s.hostGroup}` : `#/artist/${s.artistId}`;
+export const hostHref = s => s.hostGroup ? `#/group/${s.hostGroup}` : s.hostKind === 'organizer' ? `#/coordinator/${s.artistId}` : `#/artist/${s.artistId}`;
+export const profileHref = a => `#/${a?.kind === 'organizer' ? 'coordinator' : 'artist'}/${a.id}`;
 
 export function stub(s, { dist = null, mine = false, hideArtist = false } = {}) {
   const left = s.capacity ? s.capacity - (s.sold || 0) : null;

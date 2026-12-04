@@ -23,6 +23,7 @@ const ROLES = [
     'Book the lineup: invite artists on Nightdrive and list performers who aren’t.',
     'Run a door team that scans tickets, and see sales and views for every event.',
     'Get paid out through Stripe, and sell merch if you have it.',
+    'Have your own page, separate from artists, where fans follow your events.',
   ]],
   ['studios', 'For studios', 'Show what you offer and fill your calendar.', [
     'Make a studio profile with your rooms, photos, gear and rates.',
@@ -51,7 +52,7 @@ export function about(ctx) {
     <p>Artists, event coordinators and groups set their own prices and get paid directly through Stripe. Nightdrive keeps a small fee on paid sales, and free tickets cost nothing. Every rate is in the <a href="#/terms#t-sellers">Terms</a>.</p>
 
     <h2 class="h2" id="groups">Groups and event organizers</h2>
-    <p>Labels, collectives and promoters can run a group on Nightdrive. A group can host shows under its own name, sell its own merch, have members and fans, and get paid into its own account. RMP is one of them.</p>
+    <p>Find the people putting on shows on the <a href="#/coordinators">event coordinators</a> page. Labels, collectives and promoters can also run a group on Nightdrive. A group can host shows under its own name, sell its own merch, have members and fans, and get paid into its own account. RMP is one of them.</p>
 
     <div class="row about-cta">
       <a class="btn" href="#/">Find shows</a>

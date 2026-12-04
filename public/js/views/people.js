@@ -14,21 +14,21 @@ export async function list(ctx, params) {
   const member = (a, g) => inGroup(a, g) || (g === 'rmp' && isRmp(a.name));
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Artists</h1>${ctx.artist ? html`<a class="btn ghost" href="#/groups/new">Start a group</a>` : ''}</div>
-    <p class="lede">Local and independent artists and the event coordinators who book them. Follow the ones you like to see their shows first.</p>
+    <p class="lede">Local and independent artists. Follow the ones you like to see their shows first. Looking for who puts on shows? See <a href="#/coordinators">event coordinators</a>.</p>
     <div class="filters">
       <input class="search" id="q" type="search" placeholder="Search by name, genre or neighborhood" aria-label="Search artists" value="${params.q || ''}">
       <div class="seg" role="radiogroup" aria-label="Which artists">
-        <button role="radio" aria-checked="${!pick}" data-grp="">Everyone</button><button role="radio" aria-checked="${pick === 'coord'}" data-grp="coord">Event coordinators</button>${groupsList.map(g => html`<button role="radio" aria-checked="${pick === g.id}" data-grp="${g.id}">${g.name}${g.id === 'rmp' ? ' roster' : ''}</button>`)}
+        <button role="radio" aria-checked="${!pick}" data-grp="">Everyone</button>${groupsList.map(g => html`<button role="radio" aria-checked="${pick === g.id}" data-grp="${g.id}">${g.name}${g.id === 'rmp' ? ' roster' : ''}</button>`)}
       </div>
     </div>
     <ul class="roster" id="roster"></ul>
   </section>`);
   const draw = () => {
     const q = $('#q').value.trim().toLowerCase();
-    const hits = artists.filter(a => (!pick || (pick === 'coord' ? a.kind === 'organizer' : member(a, pick))) && (!q || [a.name, a.genre, a.hood, a.city].join(' ').toLowerCase().includes(q)))
+    const hits = artists.filter(a => a.kind !== 'organizer' && (!pick || member(a, pick)) && (!q || [a.name, a.genre, a.hood, a.city].join(' ').toLowerCase().includes(q)))
       .sort((a, b) => member(b, 'rmp') - member(a, 'rmp') || !!b.verified - !!a.verified);
     $('#roster').innerHTML = hits.length ? String(html`${hits.map(a => html`<li><a href="#/artist/${a.id}" class="${member(a, 'rmp') ? 'is-rmp' : ''}">${avatar(a.name, a.photoURL)}<span><b>${a.name}${verifiedMark(a)}${rmpBadge(a.name)}${groupBadges(a.groups, ctx, a.name)}</b><span class="muted">${[a.kind === 'organizer' ? 'Event coordinator' : '', a.genre, a.hood || a.city].filter(Boolean).join(', ')}</span></span></a></li>`)}`)
-      : String(html`<li class="empty">${pick === 'coord' ? html`No event coordinators on Nightdrive yet.` : pick && pick !== 'rmp' ? html`No artists are in this group yet.` : pick ? html`No RMP artists have Nightdrive profiles yet. Roster artists sign up as artists using the same name as on <a href="${RMP.site}#artists" target="_blank" rel="noopener">the RMP site</a>.` : `No artists match “${q}”.`}</li>`);
+      : String(html`<li class="empty">${pick && pick !== 'rmp' ? html`No artists are in this group yet.` : pick ? html`No RMP artists have Nightdrive profiles yet. Roster artists sign up as artists using the same name as on <a href="${RMP.site}#artists" target="_blank" rel="noopener">the RMP site</a>.` : `No artists match “${q}”.`}</li>`);
   };
   $('#q').oninput = draw;
   $$('[data-grp]').forEach(b => b.onclick = () => { pick = b.dataset.grp; $$('[data-grp]').forEach(x => x.setAttribute('aria-checked', String(x === b))); draw(); });
@@ -80,9 +80,90 @@ async function shopifyMerch(cfg, a /* { name } */) {
   await cart.restore(); drawCart();
 }
 
+// ---------- event coordinators ----------
+export async function coordinators(ctx) {
+  const list = (await ctx.api.listArtists()).filter(a => a.kind === 'organizer').sort((a, b) => !!b.verified - !!a.verified || a.name.localeCompare(b.name));
+  if (ctx.stale()) return;
+  ctx.main.innerHTML = String(html`<section class="page">
+    <h1 class="poster tight">Event coordinators</h1>
+    <p class="lede">The people and companies putting on shows. Follow them to see their events first.</p>
+    <div class="filters"><input class="search" id="q" type="search" placeholder="Search by name, kind of event or city" aria-label="Search event coordinators"></div>
+    <ul class="roster" id="roster"></ul>
+  </section>`);
+  const draw = () => {
+    const q = $('#q').value.trim().toLowerCase();
+    const hits = list.filter(a => !q || [a.name, a.genre, a.hood, a.city].join(' ').toLowerCase().includes(q));
+    $('#roster').innerHTML = hits.length ? String(html`${hits.map(a => html`<li><a href="#/coordinator/${a.id}">${avatar(a.name, a.photoURL)}<span><b>${a.name}${verifiedMark(a)}</b><span class="muted small">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}</span></span></a></li>`)}`)
+      : String(html`<li class="empty">${list.length ? 'No one matches that search.' : 'No event coordinators on Nightdrive yet.'}</li>`);
+  };
+  $('#q').oninput = draw;
+  draw();
+}
+
+// A coordinator's public page: their events and the artists they book, not music.
+export async function coordinator(ctx, params, id) {
+  const a = await ctx.api.getArtist(id);
+  if (!a) throw new Error('This event coordinator doesn’t have a profile.');
+  if (a.kind !== 'organizer') return artist(ctx, params, id);
+  if ((a.hidden || a.retired) && !ctx.isAdmin && ctx.user?.uid !== id) throw new Error('This page isn’t available.');
+  const [shows, merch, followers] = await Promise.all([ctx.api.showsByArtist(id), ctx.api.listMerch(id), ctx.api.followerCount(id)]);
+  const now = Date.now();
+  const live = shows.filter(s => s.status !== 'cancelled' && !s.hidden);
+  const upcoming = live.filter(s => toMs(s.startsAt) > now - 6 * 3600e3);
+  const past = live.filter(s => !upcoming.includes(s)).reverse();
+  // everyone they've booked, newest events first
+  const lineups = await Promise.all([...upcoming, ...past.slice(0, 12)].map(s => ctx.api.lineupForShow(s.id).catch(() => [])));
+  if (ctx.stale()) return;
+  const booked = new Map();
+  lineups.flat().filter(l => l.status === 'accepted').forEach(l => booked.set(l.artistId, l.artistName));
+  const otherNames = [...new Set([...upcoming, ...past.slice(0, 12)].flatMap(s => s.otherArtists || []))];
+  const forSale = merch.filter(m => m.active !== false);
+  const own = ctx.user?.uid === id;
+  const links = String(a.links || '').split(/[\s,]+/).filter(l => /^https?:\/\//.test(l)).map(l => { try { return new URL(l); } catch { return null; } }).filter(Boolean);
+  const stat = (n, one, many) => html`<li><b>${n}</b> ${n === 1 ? one : many}</li>`;
+  ctx.main.innerHTML = String(html`<section class="page artistpage coordpage">
+    <header class="profile">
+      ${avatar(a.name, a.photoURL, 'xl')}
+      <div>
+        <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
+        <p class="ameta">${['Event coordinator', a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}</p>
+        <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming event', 'upcoming events')}${past.length ? stat(past.length, 'past event', 'past events') : ''}</ul>
+        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
+      </div>
+    </header>
+
+    ${a.bio || links.length ? html`<section class="about" aria-label="About ${a.name}">
+      ${a.bio ? html`<p class="prose">${a.bio}</p>` : ''}
+      ${links.length ? html`<p class="links">${links.map(u => html`<a class="pill" href="${u.href}" target="_blank" rel="noopener">${linkName(u)}</a>`)}</p>` : ''}
+    </section>` : own ? html`<p class="note">Add a bio and links in <a href="#/dash?tab=profile">your profile</a>.</p>` : ''}
+
+    <h2 class="h2">Upcoming events</h2>
+    ${upcoming.length ? stubList(upcoming, { hideArtist: true })
+      : empty(own ? 'You have no upcoming events.' : 'No events on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add an event</a>` : '')}
+
+    ${booked.size || otherNames.length ? html`<h2 class="h2">Artists they’ve booked</h2>
+      <p class="links">${[...booked].map(([aid, n]) => html`<a class="pill" href="#/artist/${aid}">${n}</a>`)}${otherNames.map(n => html`<span class="pill">${n}</span>`)}</p>` : ''}
+
+    ${past.length ? html`<h2 class="h2">Past events</h2><ul class="plain pastlist">${past.slice(0, 8).map(s => html`<li><a href="#/show/${s.id}">${s.title}</a> <span class="muted small">${new Date(toMs(s.startsAt)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}, ${s.venue}</span></li>`)}</ul>` : ''}
+
+    ${forSale.length || own ? merchSection({ items: forSale, shop: a.shopify?.domain && a.shopify?.token ? a.shopify : null, own, ownHint: html`<a class="btn" href="#/dash?tab=merch">Add merch</a>` }) : ''}
+  </section>`);
+  if (forSale.length || own) wireMerch(ctx, { items: forSale, shop: a.shopify?.domain && a.shopify?.token ? a.shopify : null, name: a.name });
+  $('#adminBan')?.addEventListener('click', () => banModal(ctx, { uid: a.id, name: a.name, isArtist: true }, () => ctx.go('#/admin?tab=bans')));
+  $('#shareArtist').onclick = async () => {
+    const url = location.href.split('?')[0];
+    if (navigator.share) { try { await navigator.share({ title: a.name, text: `${a.name} on Nightdrive`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { prompt('Copy this link:', url); }
+  };
+  followButton(ctx, a, $('#follow'));
+  $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/coordinator/${id}?r=${Date.now()}`)));
+  $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });
+}
+
 export async function artist(ctx, params, id) {
   const a = await ctx.api.getArtist(id);
   if (!a) throw new Error('This artist doesn’t have a profile.');
+  if (a.kind === 'organizer') return coordinator(ctx, params, id);
   if (a.hidden && !ctx.isAdmin) throw new Error('This artist page isn’t available.');
   const [shows, merch, followers, gigs] = await Promise.all([ctx.api.showsByArtist(id), ctx.api.listMerch(id), ctx.api.followerCount(id), ctx.api.performingAt(id).catch(() => [])]);
   // shows this artist is on the lineup for (another artist or group hosts them)
