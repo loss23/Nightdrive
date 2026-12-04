@@ -1,7 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
-import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref } from './parts.js';
+import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow } from './parts.js';
 import { parallax } from '../cosmos.js';
 import { isRmp } from '../brand.js';
 import { viewContent, addPixel } from '../meta.js';
@@ -224,6 +224,7 @@ export async function show(ctx, params, id) {
         <section class="lineup" id="lineup" aria-label="Artists performing"></section>
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <div class="row">
+          <button class="btn ghost" id="shareShow">Share</button>
           <button class="btn ghost" id="ics">Add to calendar</button>
           ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : html`<span id="follow"></span>`}
           ${canPics ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
@@ -247,6 +248,7 @@ export async function show(ctx, params, id) {
     </div>
   </article>`);
 
+  $('#shareShow').onclick = () => shareShow({ ...s, id });
   $('#ics').onclick = () => icsFile(s);
   lineup(ctx, s, own && !past && s.status !== 'cancelled');
   gallery(ctx, s, canPics).then(() => {

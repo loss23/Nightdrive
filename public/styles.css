@@ -996,3 +996,10 @@ code.secret { font-size: 13px; background: var(--well); border: 1px solid var(--
 .howto summary { cursor: pointer; font-weight: 700; }
 .howto pre.code { background: var(--well); border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
 .small.bad { color: var(--bad); }
+
+/* Share a show: QR code with the Nightdrive logo */
+.sharebox { max-width: 420px; }
+.shareqr { background: #fff; border-radius: 16px; padding: 10px; width: min(300px, 100%); margin: 14px auto; box-shadow: 0 0 0 1px var(--edge), 0 18px 40px -20px rgba(255, 79, 163, .5); }
+.shareqr svg { display: block; width: 100%; height: auto; }
+.sharebox #shareUrl { font-size: 14px; }
+.row.wrap { flex-wrap: wrap; }

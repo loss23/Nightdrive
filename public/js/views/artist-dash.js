@@ -1,7 +1,7 @@
 // Artist desk: shows (with guest lists and door check-in per show), stats, merch + orders, studio sessions, profile.
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer, cityAutocomplete } from '../ui.js';
 import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
-import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFeeHints, sellerPct, breakNote } from './parts.js';
+import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFeeHints, sellerPct, breakNote, shareShow } from './parts.js';
 import { scanPanel, doorTab } from './door.js';
 
 const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
@@ -77,7 +77,7 @@ async function shows(ctx, params) {
   if (params.edit && editing && /^https:\/\/\S+$/.test(params.photo || '')) editing = { ...editing, photoURL: params.photo.slice(0, 600), flyerFromLink: true };
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
     ${co && up.includes(s) ? html`<td><a href="#/show/${s.id}#lineup">${lineups[s.id] ? `${lineups[s.id]} artist${lineups[s.id] === 1 ? '' : 's'}` : 'Book artists'}</a></td>` : co ? html`<td></td>` : ''}<td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
-    <td class="acts"><a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=door&show=${s.id}">Door</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
+    <td class="acts"><button class="linkish" data-share="${s.id}">Share</button> <a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=door&show=${s.id}">Door</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
   return {
     html: html`
       ${openInv.length && !editing ? html`<section class="card invites"><h2 class="h2 flush">Invitations to perform (${openInv.length})</h2>
@@ -96,6 +96,7 @@ async function shows(ctx, params) {
         ctx.go('#/dash?tab=shows&r=' + Date.now());
       }));
       wireShowForm(ctx, editing, root);
+      $$('[data-share]', root).forEach(b => b.onclick = () => shareShow(list.find(x => x.id === b.dataset.share)));
       $$('[data-cancel]', root).forEach(b => b.onclick = async () => {
         const s = list.find(x => x.id === b.dataset.cancel);
         if (!s.sold) {

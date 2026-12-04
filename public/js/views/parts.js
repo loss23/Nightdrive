@@ -1,5 +1,5 @@
 // Pieces shared across views.
-import { html, fmt, money, toast, busy, $ } from '../ui.js';
+import { html, raw, fmt, money, toast, busy, modal, $ } from '../ui.js';
 import { toMs, FEES, FEE_KEYS, feePct, feeFor, stripeFeeEstimate, netEstimate, STRIPE_PCT, STRIPE_FIXED } from '../logic.js';
 import { isRmp } from '../brand.js';
 
@@ -159,3 +159,41 @@ export function wireFeeHints(root) {
 // coordOnly: a coordinator who isn't also a studio, whose menus are trimmed to events, artists and shows.
 export const isCoord = ctx => ctx.artist?.kind === 'organizer';
 export const coordOnly = ctx => isCoord(ctx) && !ctx.studio;
+
+// ---------- share a show ----------
+// A QR code with the Nightdrive logo for flyers and screens, plus copy and share buttons.
+export const showLink = id => `${location.origin}${location.pathname}#/show/${id}`;
+export async function shareShow(s) {
+  const { qrSvg } = await import('../qr.js');
+  const url = showLink(s.id);
+  const svg = qrSvg(url, { logo: true, label: `QR code for ${s.title}` });
+  const when = new Date(toMs(s.startsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const d = modal(html`<div class="sharebox">
+    <h2 class="h2 flush">Share this show</h2>
+    <p class="muted">${s.title}<br>${when}${s.venue ? `, ${s.venue}` : ''}</p>
+    <div class="shareqr">${raw(svg)}</div>
+    <p class="hint">Point a phone camera at the code to open the show. Put it on flyers, posters or a screen at the venue.</p>
+    <label class="field"><span class="lbl">Link</span><input id="shareUrl" readonly value="${url}"></label>
+    <div class="row wrap">
+      <button class="btn" id="copyLink">Copy link</button>
+      ${navigator.share ? html`<button class="btn ghost" id="nativeShare">Share…</button>` : ''}
+      <button class="btn ghost" id="dlQr">Download QR code</button>
+      <button class="btn ghost" data-close>Done</button>
+    </div></div>`);
+  d.querySelector('#shareUrl').onfocus = e => e.target.select();
+  d.querySelector('#copyLink').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { d.querySelector('#shareUrl').select(); } };
+  d.querySelector('#nativeShare')?.addEventListener('click', async () => { try { await navigator.share({ title: s.title, text: `${s.title}, ${when}`, url }); } catch { /* cancelled */ } });
+  d.querySelector('#dlQr').onclick = async () => {
+    // a big PNG, ready to print: the code on white with room around it
+    const img = new Image();
+    img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    await img.decode();
+    const c = document.createElement('canvas'); c.width = c.height = 1200;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 1200, 1200); g.drawImage(img, 0, 0, 1200, 1200);
+    URL.revokeObjectURL(img.src);
+    const a = document.createElement('a');
+    a.href = c.toDataURL('image/png');
+    a.download = `${String(s.title).replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'show'}-qr.png`;
+    document.body.append(a); a.click(); a.remove();
+  };
+}

@@ -1,12 +1,15 @@
-// Small QR code generator (byte mode, error correction level M, versions 1–4: up to 62 bytes).
-// Plenty for ticket codes, with no outside library. Based on the structure of Project Nayuki's
-// reference implementation (MIT).
+// Small QR code generator (byte mode, versions 1–10, error correction level M or H).
+// Level M for ticket codes; level H for show links with the Nightdrive logo over the middle (H still
+// reads with up to 30% of the code covered). No outside library. Based on the structure of
+// Project Nayuki's reference implementation (MIT).
 
-const TOTAL = [0, 26, 44, 70, 100];      // codewords per version
-const ECC_PER_BLOCK = [0, 10, 16, 26, 18];
-const BLOCKS = [0, 1, 1, 1, 2];
-const ALIGN = [null, [], [6, 18], [6, 22], [6, 26]];
-const REMAINDER_BITS = [0, 0, 7, 7, 7];
+const TOTAL = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346]; // codewords per version
+const ECC = { M: [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26], H: [0, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28] }; // per block
+const BLOCKS = { M: [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5], H: [0, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8] };
+const FORMAT_BITS = { M: 0, H: 2 };
+const ALIGN = [null, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+const REMAINDER_BITS = [0, 0, 7, 7, 7, 7, 7, 0, 0, 0, 0];
+const MAX_VER = 10;
 
 const gfMul = (x, y) => {
   let z = 0;
@@ -31,30 +34,38 @@ function rsRemainder(data, div) {
   return r;
 }
 
-export function qrMatrix(text) {
+export function qrMatrix(text, { ecc = 'M' } = {}) {
   const bytes = [...new TextEncoder().encode(String(text))];
+  const lenBits = v => (v < 10 ? 8 : 16);
+  const cap = v => TOTAL[v] - BLOCKS[ecc][v] * ECC[ecc][v];
   let ver = 1;
-  while (ver <= 4 && bytes.length + 2 > TOTAL[ver] - BLOCKS[ver] * ECC_PER_BLOCK[ver]) ver++;
-  if (ver > 4) throw new Error('Text too long for this QR generator.');
-  const dataCap = TOTAL[ver] - BLOCKS[ver] * ECC_PER_BLOCK[ver];
+  while (ver <= MAX_VER && 4 + lenBits(ver) + bytes.length * 8 > cap(ver) * 8) ver++;
+  if (ver > MAX_VER) throw new Error('Text too long for this QR generator.');
+  const dataCap = cap(ver);
 
-  // bit stream: mode (byte = 0100), length (8 bits), data, terminator, padding
+  // bit stream: mode (byte = 0100), length, data, terminator, padding
   const bits = [];
   const put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
-  put(4, 4); put(bytes.length, 8); bytes.forEach(b => put(b, 8));
+  put(4, 4); put(bytes.length, lenBits(ver)); bytes.forEach(b => put(b, 8));
   put(0, Math.min(4, dataCap * 8 - bits.length));
   put(0, (8 - bits.length % 8) % 8);
   for (let p = 0xEC; bits.length < dataCap * 8; p ^= 0xEC ^ 0x11) put(p, 8);
   const data = [];
   for (let i = 0; i < bits.length; i += 8) data.push(bits.slice(i, i + 8).reduce((a, b) => a << 1 | b, 0));
 
-  // error correction, interleaved (all blocks are the same size for versions 1–4 at level M)
-  const nb = BLOCKS[ver], per = dataCap / nb, div = rsDivisor(ECC_PER_BLOCK[ver]);
-  const blocks = Array.from({ length: nb }, (_, b) => data.slice(b * per, (b + 1) * per));
-  const eccs = blocks.map(b => rsRemainder(b, div));
+  // error correction per block (some versions have short and long blocks), then interleave
+  const nb = BLOCKS[ecc][ver], eccLen = ECC[ecc][ver], div = rsDivisor(eccLen);
+  const numShort = nb - TOTAL[ver] % nb, shortLen = Math.floor(TOTAL[ver] / nb);
+  const blocks = [];
+  for (let i = 0, k = 0; i < nb; i++) {
+    const dat = data.slice(k, k + shortLen - eccLen + (i < numShort ? 0 : 1));
+    k += dat.length;
+    const e = rsRemainder(dat, div);
+    if (i < numShort) dat.push(0);
+    blocks.push(dat.concat(e));
+  }
   const code = [];
-  for (let i = 0; i < per; i++) blocks.forEach(b => code.push(b[i]));
-  for (let i = 0; i < ECC_PER_BLOCK[ver]; i++) eccs.forEach(e => code.push(e[i]));
+  for (let i = 0; i < blocks[0].length; i++) blocks.forEach((b, j) => { if (i !== shortLen - eccLen || j >= numShort) code.push(b[i]); });
 
   const size = ver * 4 + 17;
   const grid = Array.from({ length: size }, () => new Array(size).fill(false));
@@ -74,8 +85,15 @@ export function qrMatrix(text) {
     if ((i === 0 && j === 0) || (i === 0 && j === al.length - 1) || (i === al.length - 1 && j === 0)) return;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) setF(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
   }));
+  // version information (versions 7 and up)
+  if (ver >= 7) {
+    let rem = ver;
+    for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1F25);
+    const vb = (ver << 12) | rem;
+    for (let i = 0; i < 18; i++) { const on = ((vb >>> i) & 1) !== 0, a = size - 11 + i % 3, b = Math.floor(i / 3); setF(a, b, on); setF(b, a, on); }
+  }
   const drawFormat = mask => {
-    const d = (0 << 3) | mask; // level M = 0b00
+    const d = (FORMAT_BITS[ecc] << 3) | mask;
     let rem = d;
     for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
     const b = ((d << 10) | rem) ^ 0x5412, bit = i => ((b >>> i) & 1) !== 0;
@@ -132,12 +150,21 @@ export function qrMatrix(text) {
 }
 
 // SVG with a 4-module quiet zone. Dark modules use currentColor-free fixed colors so scanners read it.
-export function qrSvg(text, { dark = '#120826', light = '#FFFFFF', label = 'Ticket QR code' } = {}) {
-  const g = qrMatrix(text), n = g.length + 8;
+// logo: true puts the Nightdrive mark in the middle (and uses level H so it still scans).
+export function qrSvg(text, { dark = '#120826', light = '#FFFFFF', label = 'Ticket QR code', logo = false } = {}) {
+  const g = qrMatrix(text, { ecc: logo ? 'H' : 'M' }), n = g.length + 8;
+  // the logo tile covers about 22% of the width (5% of the area), well inside what level H recovers
+  const box = logo ? Math.round(g.length * 0.22) | 1 : 0, lo = (n - box) / 2;
+  const covered = (x, y) => logo && x + 4 >= lo - 0.5 && x + 4 < lo + box + 0.5 && y + 4 >= lo - 0.5 && y + 4 < lo + box + 0.5;
   let d = '';
-  g.forEach((row, y) => row.forEach((on, x) => { if (on) d += `M${x + 4} ${y + 4}h1v1h-1z`; }));
-  return `<svg class="qr" viewBox="0 0 ${n} ${n}" role="img" aria-label="${label}" shape-rendering="crispEdges"><rect width="${n}" height="${n}" fill="${light}"/><path d="${d}" fill="${dark}"/></svg>`;
+  g.forEach((row, y) => row.forEach((on, x) => { if (on && !covered(x, y)) d += `M${x + 4} ${y + 4}h1v1h-1z`; }));
+  const mark = logo ? `<g transform="translate(${lo} ${lo})"><rect x="-0.6" y="-0.6" width="${box + 1.2}" height="${box + 1.2}" rx="${box * 0.24}" fill="${light}"/><rect width="${box}" height="${box}" rx="${box * 0.2}" fill="#04030a"/><g transform="translate(${box * 0.16} ${box * 0.16}) scale(${box * 0.0068})">${MARK}</g></g>` : '';
+  return `<svg class="qr" viewBox="0 0 ${n} ${n}" role="img" aria-label="${label}" xmlns="http://www.w3.org/2000/svg"><defs>${logo ? MARK_DEFS : ''}</defs><rect width="${n}" height="${n}" fill="${light}"/><path d="${d}" fill="${dark}" shape-rendering="crispEdges"/>${mark}</svg>`;
 }
+// the Nightdrive N (same drawing as icons/nightdrive.svg), in a 100×100 box
+const MARK_DEFS = '<linearGradient id="ndqg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc46b"/><stop offset=".34" stop-color="#ff8a3d"/><stop offset=".68" stop-color="#ff4fa3"/><stop offset="1" stop-color="#a875ff"/></linearGradient>'
+  + '<mask id="ndqm" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><rect width="100" height="100" fill="#fff"/><circle cx="13.5" cy="50" r="7" fill="#000"/><circle cx="86.5" cy="50" r="7" fill="#000"/><line x1="29.5" y1="18" x2="70.5" y2="82" stroke="#000" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="5.5 4.5"/></mask>';
+const MARK = '<g mask="url(#ndqm)" fill="url(#ndqg)" stroke="url(#ndqg)" stroke-width="5" stroke-linejoin="round"><path d="M16 12H36V88H16Z M64 12H84V88H64Z M16 12H36L84 88H64Z"/></g>';
 
 // What goes inside a ticket's QR, and how the door scanner reads it back.
 export const ticketPayload = code => `NDT:${code}`;
