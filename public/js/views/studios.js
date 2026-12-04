@@ -88,7 +88,7 @@ export async function studio(ctx, params, id) {
   const paintSummary = () => {
     const q = bookingQuote(st.room, st.hours);
     const err = checkBookingRequest({ studio: s, room: st.room, date: st.date, start: st.start, hours: st.hours });
-    const canBook = ctx.artist && !own && s.payoutsReady;
+    const canBook = ctx.artist && ctx.artist.kind !== 'organizer' && !own && s.payoutsReady;
     $('#summary').innerHTML = String(html`<div class="quote">
       <p><b>${st.room.name}</b>, ${fmt.dayOf(st.date)}, ${hourLabel(st.start)}–${hourLabel(st.start + st.hours)}</p>
       <dl class="sums"><div><dt>Session total</dt><dd>${money(q.total)}</dd></div><div><dt>Deposit now (${q.depositPct}%)</dt><dd><b>${money(q.deposit)}</b></dd></div><div><dt>Pay at the studio</dt><dd>${money(q.total - q.deposit)}</dd></div></dl>
@@ -96,6 +96,7 @@ export async function studio(ctx, params, id) {
         : !ctx.user ? html`<a class="btn" href="#/signin" id="signfirst">Sign in to book</a>`
         : own ? html`<p class="muted">This is your studio.</p>`
         : !ctx.artist ? html`<p class="note"><a href="#/welcome">Add an artist profile</a> to book.</p>`
+        : ctx.artist.kind === 'organizer' ? html`<p class="note">Studio booking is for artists.</p>`
         : !s.payoutsReady ? html`<p class="note">This studio isn’t taking online bookings yet.</p>`
         : html`<button class="btn" id="pay">Pay ${money(q.deposit)} deposit</button>`}
       ${canBook && !err ? html`<p class="hint">Your time is held for 30 minutes while you pay. Cancel 48 hours or more before the session for a full deposit refund.</p>` : ''}

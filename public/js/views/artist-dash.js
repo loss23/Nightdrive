@@ -6,13 +6,14 @@ import { scanPanel, doorTab } from './door.js';
 
 const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
 // event coordinators: the desk is about events; no studio sessions tab
-const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['stats', 'Stats'], ['data', 'Sales data'], ['merch', 'Merch'], ['profile', 'Profile']];
+const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['stats', 'Stats'], ['data', 'Sales data'], ['profile', 'Profile']];
 const W = ctx => isCoordinator(ctx.artist) ? { show: 'event', Show: 'Event', shows: 'events', Shows: 'Events', addShow: 'Add an event' } : { show: 'show', Show: 'Show', shows: 'shows', Shows: 'Shows', addShow: 'Add a show' };
 
 export async function dash(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
-  const tab = params.tab || 'shows';
+  // coordinators' desk is events only: merch and studio sessions are artist tools
+  const tab = isCoordinator(ctx.artist) && ['merch', 'sessions'].includes(params.tab) ? 'shows' : params.tab || 'shows';
   const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData }[tab] || shows;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
@@ -45,10 +46,10 @@ async function stats(ctx) {
       <div><dt>Followers</dt><dd>${followers}</dd></div>
       <div><dt>Tickets sold</dt><dd>${sold}</dd></div>
       <div><dt>Ticket sales</dt><dd>${money(gross)}</dd></div>
-      <div><dt>Merch sales</dt><dd>${money(merchGross)}</dd></div>
+      ${isCoordinator(ctx.artist) ? '' : html`<div><dt>Merch sales</dt><dd>${money(merchGross)}</dd></div>`}
       <div><dt>Showed up</dt><dd>${fmt.pct(pastIn, pastSold)}</dd><span class="hint">of ticket holders at past ${W(ctx).shows}</span></div>
     </dl>
-    <p class="hint">Sales are before fees: Nightdrive keeps ${sellerPct('ticket', ctx.feeBreak)}% of tickets and ${sellerPct('merch', ctx.feeBreak)}% of merch, and Stripe charges its card fee (<a href="#/payouts">fee details</a>). ${toShip ? html`<a href="#/dash?tab=merch">${toShip} merch order${toShip > 1 ? 's' : ''} to ship.</a>` : ''}</p>
+    <p class="hint">Sales are before fees: Nightdrive keeps ${sellerPct('ticket', ctx.feeBreak)}% of tickets${isCoordinator(ctx.artist) ? '' : html` and ${sellerPct('merch', ctx.feeBreak)}% of merch`}, and Stripe charges its card fee (<a href="#/payouts">fee details</a>). ${toShip ? html`<a href="#/dash?tab=merch">${toShip} merch order${toShip > 1 ? 's' : ''} to ship.</a>` : ''}</p>
     <h2 class="h2">By ${W(ctx).show}</h2>
     ${rows.length ? html`<div class="tblwrap"><table class="tbl stats"><thead><tr><th>Date</th><th>${W(ctx).Show}</th><th class="num">Page views</th><th>Tickets sold</th><th class="num">Checked in</th><th class="num">Sales</th></tr></thead><tbody>
       ${rows.map(s => {

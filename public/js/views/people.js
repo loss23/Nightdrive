@@ -1,7 +1,7 @@
 // Artists directory, artist page (follow, shows, merch) and the merch cart.
 import { html, $, $$, money, toast, busy, avatar, confirmBox, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs } from '../logic.js';
-import { stubList, followButton, empty, rmpBadge, groupBadges, verifiedMark, inGroup } from './parts.js';
+import { stubList, followButton, empty, rmpBadge, groupBadges, verifiedMark, inGroup, isCoord } from './parts.js';
 import { groupsModal, banModal } from './admin.js';
 import { isRmp, RMP } from '../brand.js';
 import { addToCart } from '../meta.js';
@@ -13,7 +13,7 @@ export async function list(ctx, params) {
   let pick = params.group || (params.rmp === '1' ? 'rmp' : '');
   const member = (a, g) => inGroup(a, g) || (g === 'rmp' && isRmp(a.name));
   ctx.main.innerHTML = String(html`<section class="page">
-    <div class="deskhead"><h1 class="poster tight">Artists</h1>${ctx.artist ? html`<a class="btn ghost" href="#/groups/new">Start a group</a>` : ''}</div>
+    <div class="deskhead"><h1 class="poster tight">Artists</h1>${ctx.artist && !isCoord(ctx) ? html`<a class="btn ghost" href="#/groups/new">Start a group</a>` : ''}</div>
     <p class="lede">Local and independent artists. Follow the ones you like to see their shows first. Looking for who puts on shows? See <a href="#/coordinators">event coordinators</a>.</p>
     <div class="filters">
       <input class="search" id="q" type="search" placeholder="Search by name, genre or neighborhood" aria-label="Search artists" value="${params.q || ''}">
@@ -106,7 +106,7 @@ export async function coordinator(ctx, params, id) {
   if (!a) throw new Error('This event coordinator doesn’t have a profile.');
   if (a.kind !== 'organizer') return artist(ctx, params, id);
   if ((a.hidden || a.retired) && !ctx.isAdmin && ctx.user?.uid !== id) throw new Error('This page isn’t available.');
-  const [shows, merch, followers] = await Promise.all([ctx.api.showsByArtist(id), ctx.api.listMerch(id), ctx.api.followerCount(id)]);
+  const [shows, followers] = await Promise.all([ctx.api.showsByArtist(id), ctx.api.followerCount(id)]);
   const now = Date.now();
   const live = shows.filter(s => s.status !== 'cancelled' && !s.hidden);
   const upcoming = live.filter(s => toMs(s.startsAt) > now - 6 * 3600e3);
@@ -117,7 +117,6 @@ export async function coordinator(ctx, params, id) {
   const booked = new Map();
   lineups.flat().filter(l => l.status === 'accepted').forEach(l => booked.set(l.artistId, l.artistName));
   const otherNames = [...new Set([...upcoming, ...past.slice(0, 12)].flatMap(s => s.otherArtists || []))];
-  const forSale = merch.filter(m => m.active !== false);
   const own = ctx.user?.uid === id;
   const links = String(a.links || '').split(/[\s,]+/).filter(l => /^https?:\/\//.test(l)).map(l => { try { return new URL(l); } catch { return null; } }).filter(Boolean);
   const stat = (n, one, many) => html`<li><b>${n}</b> ${n === 1 ? one : many}</li>`;
@@ -146,9 +145,7 @@ export async function coordinator(ctx, params, id) {
 
     ${past.length ? html`<h2 class="h2">Past events</h2><ul class="plain pastlist">${past.slice(0, 8).map(s => html`<li><a href="#/show/${s.id}">${s.title}</a> <span class="muted small">${new Date(toMs(s.startsAt)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}, ${s.venue}</span></li>`)}</ul>` : ''}
 
-    ${forSale.length || own ? merchSection({ items: forSale, shop: a.shopify?.domain && a.shopify?.token ? a.shopify : null, own, ownHint: html`<a class="btn" href="#/dash?tab=merch">Add merch</a>` }) : ''}
   </section>`);
-  if (forSale.length || own) wireMerch(ctx, { items: forSale, shop: a.shopify?.domain && a.shopify?.token ? a.shopify : null, name: a.name });
   $('#adminBan')?.addEventListener('click', () => banModal(ctx, { uid: a.id, name: a.name, isArtist: true }, () => ctx.go('#/admin?tab=bans')));
   $('#shareArtist').onclick = async () => {
     const url = location.href.split('?')[0];

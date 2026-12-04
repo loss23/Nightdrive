@@ -57,7 +57,7 @@ export async function me(ctx, params) {
     <div class="deskhead"><h1 class="poster tight">My stuff</h1>
       <div class="row">${ctx.soonTickets.length ? html`<a class="btn sm" href="#/tonight">Show my ticket</a>` : ''}${ctx.doorTeams.length ? html`<a class="btn ghost sm" href="#/scan">Scan tickets</a>` : ''}${ctx.studio && ctx.artist ? html`<a class="btn ghost sm" href="#/studio-dash">Studio desk</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost sm" href="#/admin">Admin</a>` : ''}<button class="btn ghost sm" id="signout">Sign out</button></div></div>
     ${(() => { const mine = ctx.groups.filter(g => (ctx.artist?.groups || []).includes(g.id) || (g.admins || []).includes(ctx.user.uid));
-      return ctx.artist ? html`<p class="mygroups"><span class="muted">Your groups:</span> ${mine.map(g => html`<a class="pill" href="#/group/${g.id}${(g.admins || []).includes(ctx.user.uid) ? '/manage' : ''}">${g.name}${(g.admins || []).includes(ctx.user.uid) ? ' (manage)' : ''}</a>`)}<a class="pill" href="#/groups/new">+ Start a group</a></p>` : ''; })()}
+      return ctx.artist && (ctx.artist.kind !== 'organizer' || mine.length) ? html`<p class="mygroups"><span class="muted">Your groups:</span> ${mine.map(g => html`<a class="pill" href="#/group/${g.id}${(g.admins || []).includes(ctx.user.uid) ? '/manage' : ''}">${g.name}${(g.admins || []).includes(ctx.user.uid) ? ' (manage)' : ''}</a>`)}${ctx.artist.kind === 'organizer' ? '' : html`<a class="pill" href="#/groups/new">+ Start a group</a>`}</p>` : ''; })()}
     ${tabs([['tickets', `Tickets (${liveT.length})`], ['following', `Following (${follows.length})`], ['merch', `Orders (${orders.length})`], ['account', 'Account']], tab, '#/me')}
     ${body}
   </section>`);

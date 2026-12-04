@@ -19,7 +19,7 @@ import * as tonight from './views/tonight.js';
 import * as legal from './views/legal.js';
 import { about } from './views/about.js';
 import * as gm from './views/groupmanage.js';
-import { setGroupMap } from './views/parts.js';
+import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
 
@@ -94,8 +94,9 @@ const routes = [
 ];
 
 function renderNav() {
-  const links = [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/studios', 'Studios']];
-  if (ctx.user) links.push(['#/forum', 'Forum']);
+  const co = coordOnly(ctx); // coordinators: events, artists and shows only
+  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/studios', 'Studios']];
+  if (ctx.user && !co) links.push(['#/forum', 'Forum']);
   if (ctx.artist) links.push(['#/dash', 'Desk']);
   else if (ctx.studio) links.push(['#/studio-dash', 'Desk']);
   if (ctx.doorTeams.length && !ctx.artist) links.push(['#/scan', 'Scan']);
@@ -123,13 +124,16 @@ const ICONS = {
   scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>',
   forum: '<path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
   me: '<path d="M12 21s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.6-7 10-7 10z"/>',
+  desk: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M8 14h3M8 17h6"/>',
   signin: '<path d="M10 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-8"/><path d="M4 12h11M11 8l4 4-4 4"/>',
 };
 function renderTabbar(cur) {
   // Shows sits in the middle as the main button; on show day the ticket takes the Studios spot, door staff get Scan
   const second = ctx.soonTickets.length ? ['#/tonight', 'Ticket', 'ticket'] : ctx.doorTeams.length && !ctx.artist ? ['#/scan', 'Scan', 'scan'] : ['#/studios', 'Studios', 'studios'];
-  const items = [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ['#/forum', 'Forum', 'forum'],
-    ctx.user ? ['#/me', 'My stuff', 'me'] : ['#/signin', 'Sign in', 'signin']];
+  const items = coordOnly(ctx)
+    ? [['#/artists', 'Artists', 'artists'], ...(ctx.soonTickets.length ? [['#/tonight', 'Ticket', 'ticket']] : []), ['#/', 'Shows', 'shows'], ['#/dash', 'Events', 'desk'], ['#/me', 'My stuff', 'me']]
+    : [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ['#/forum', 'Forum', 'forum'],
+      ctx.user ? ['#/me', 'My stuff', 'me'] : ['#/signin', 'Sign in', 'signin']];
   const on = h => h === '#/' ? cur === '#/' || cur.startsWith('#/show/') : cur === h || cur.startsWith(h + '/') || (h === '#/forum' && cur.startsWith('#/post/')) || (h === '#/artists' && cur.startsWith('#/artist/')) || (h === '#/studios' && cur.startsWith('#/studio/'));
   $('#tabbar').innerHTML = html`${items.map(([h, l, i]) => html`<a href="${h}" class="${i === 'ticket' ? 'hot' : ''} ${i === 'shows' ? 'main' : ''}" ${on(h) ? html`aria-current="page"` : ''}><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${raw(ICONS[i])}</svg></span><span>${l}</span></a>`)}`;
 }

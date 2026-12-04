@@ -154,3 +154,8 @@ export function wireFeeHints(root) {
     draw();
   });
 }
+
+// Event coordinators get an events-only account: no merch, studio booking or starting groups.
+// coordOnly: a coordinator who isn't also a studio, whose menus are trimmed to events, artists and shows.
+export const isCoord = ctx => ctx.artist?.kind === 'organizer';
+export const coordOnly = ctx => isCoord(ctx) && !ctx.studio;

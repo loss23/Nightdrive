@@ -174,7 +174,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   async function bookingCheckout(user, data = {}) {
     let { roomId, date, start, hours } = data;
     const artist = await get(`artists/${user.uid}`);
-    if (!artist) fail('permission-denied', 'Only registered artists can book studio sessions. Add an artist profile first.');
+    if (!artist || artist.kind === 'organizer') fail('permission-denied', 'Only registered artists can book studio sessions. Add an artist profile first.');
     const room = roomId && await get(`rooms/${roomId}`);
     const studio = room && await get(`studios/${room.studioId}`);
     start = Number(start); hours = Number(hours);
@@ -308,6 +308,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     if (q.mixedArtists && !gAcct) fail('failed-precondition', 'These items are sold by different members. Check out one item’s seller at a time.');
     const acct = gAcct || await sellerAccount(q.artistId);
     const artist = await get(`artists/${q.artistId}`), group = q.groupId ? await get(`groups/${q.groupId}`) : null;
+    if (artist?.kind === 'organizer' && !gAcct) fail('failed-precondition', 'This item isn’t for sale.');
     const orderRef = db.collection('orders').doc();
     await orderRef.set({ fanId: user.uid, fanName: user.name || '', artistId: q.artistId, artistName: (gAcct && group?.name) || artist?.name || '', ...(q.groupId ? { groupId: q.groupId, groupAdmins: group?.admins || [] } : {}), lines: q.lines, total: q.total, status: 'pending', createdAt: ts() });
     try {
@@ -613,7 +614,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
 
   async function createGroup(user, { name, fullName = '', description = '', color = '#a875ff' }) {
     const artist = await get(`artists/${user.uid}`);
-    if (!artist) fail('permission-denied', 'Add an artist profile first. Groups are started by artists.');
+    if (!artist || artist.kind === 'organizer') fail('permission-denied', 'Add an artist profile first. Groups are started by artists.');
     name = String(name || '').trim().slice(0, 40);
     if (name.length < 2) fail('invalid-argument', 'Give the group a name.');
     if ((artist.groups || []).length >= 20) fail('failed-precondition', 'You’re already in 20 groups.');

@@ -541,3 +541,12 @@ test('coordinator integrations: own webhook (signed, chosen fields) and own Meta
   assert.notEqual(out, 'refunded');
   assert.equal(db.read('integrations/co1').lastDelivery.ok, false);
 });
+
+test('event coordinators: no studio booking, no starting groups', async () => {
+  const db = makeDb(), stripe = makeStripe();
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: '', now: () => NOW });
+  db.put('artists/co1', { name: 'Lakeside Nights', kind: 'organizer' });
+  db.put('studios/st1', { name: 'Gold Room', ownerId: 'st1', openHour: 10, closeHour: 22, openDays: [0, 1, 2, 3, 4, 5, 6], payoutsReady: true });
+  await assert.rejects(h.checkout({ uid: 'co1' }, { kind: 'booking', roomId: 'r1', date: '2030-01-01', start: 12, hours: 2 }), /Only registered artists/);
+  await assert.rejects(h.createGroup({ uid: 'co1' }, { name: 'Crew' }), /Groups are started by artists/);
+});
