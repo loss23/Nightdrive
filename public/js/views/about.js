@@ -36,7 +36,7 @@ export function about(ctx) {
   ctx.main.innerHTML = String(html`<section class="page narrow about">
     <h1 class="poster">About Nightdrive</h1>
     <p class="lede">Nightdrive brings fans, independent artists, recording studios and event organizers together in one place, so you don’t need a different app for finding shows, buying tickets, promoting your music and booking studio time.</p>
-    <p>It’s made by <a href="https://loss23.github.io/RMPro/" target="_blank" rel="noopener">Remunerative Media Productions</a> (RMP) in Decatur, Alabama, for independent artists and the local scenes around them.</p>
+    <p>It’s made by <a href="https://loss23.github.io/RMPro/" target="_blank" rel="noopener">Remunerative Media Productions</a> (RMP) in Huntsville, Alabama, for independent artists and the local scenes around them.</p>
 
     <div class="about-roles">
       ${ROLES.map(([id, title, sub, items]) => html`<article class="card about-role" id="${id}">
