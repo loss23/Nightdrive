@@ -5,6 +5,7 @@ import { toMs } from '../logic.js';
 import { stubList, tabs, empty, statusChip } from './parts.js';
 import { purchase } from '../meta.js';
 import { rolePicker, wireRoles } from './account.js';
+import { installButton } from '../install.js';
 
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
@@ -50,7 +51,8 @@ export async function me(ctx, params) {
       ${ctx.artist || ctx.studio ? html`<div class="card acct-links"><h2 class="h2 flush">Edit your profiles</h2><ul class="plain linklist">
         ${ctx.artist ? html`<li><a href="#/dash?tab=profile">${co ? 'Event coordinator' : 'Artist'} profile: ${ctx.artist.name}</a></li>` : ''}
         ${ctx.studio ? html`<li><a href="#/studio-dash?tab=profile">Studio profile: ${ctx.studio.name}</a></li>` : ''}
-        <li><a href="#/payouts">Payouts and fees</a></li></ul></div>` : ''}`;
+        <li><a href="#/payouts">Payouts and fees</a></li></ul></div>` : ''}
+      <div class="card acct-links" id="appCard" hidden><h2 class="h2 flush">Get the app</h2><p class="muted">Put Nightdrive on your home screen. It opens like an app, and your tickets work even without signal.</p><button class="btn" id="appInstall">Install the app</button></div>`;
   }
 
   ctx.main.innerHTML = String(html`<section class="page">
@@ -62,7 +64,7 @@ export async function me(ctx, params) {
     ${body}
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
-  if (tab === 'account') wireRoles(ctx, $('#roles'), true);
+  if (tab === 'account') { wireRoles(ctx, $('#roles'), true); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
   $$('.qrbtn').forEach(b => b.onclick = () => {
     const t = tickets.find(x => x.code === b.dataset.code);
     modal(html`<div class="qrbig">

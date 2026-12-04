@@ -1,5 +1,6 @@
 // About Nightdrive: what it is and what fans, artists, studios and groups can do here.
-import { html } from '../ui.js';
+import { html, $ } from '../ui.js';
+import { installButton } from '../install.js';
 
 const ROLES = [
   ['fans', 'For fans', 'Discover the scene and support it.', [
@@ -58,6 +59,8 @@ export function about(ctx) {
       <a class="btn" href="#/">Find shows</a>
       ${ctx.user ? '' : html`<a class="btn ghost" href="#/signin">Make an account</a>`}
       <a class="btn ghost" href="#/studios">Browse studios</a>
+      <button class="btn ghost" id="aboutInstall" hidden>Get the app</button>
     </div>
   </section>`);
+  installButton($('#aboutInstall'));
 }

@@ -25,5 +25,48 @@
       "type": "image/png",
       "purpose": "any maskable"
     }
+  ],
+  "id": "./",
+  "scope": "./",
+  "orientation": "portrait",
+  "categories": [
+    "music",
+    "entertainment",
+    "events"
+  ],
+  "shortcuts": [
+    {
+      "name": "My tickets",
+      "short_name": "Tickets",
+      "url": "./#/tonight",
+      "icons": [
+        {
+          "src": "icons/app-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Find shows",
+      "short_name": "Shows",
+      "url": "./#/",
+      "icons": [
+        {
+          "src": "icons/app-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Scan tickets",
+      "short_name": "Scan",
+      "url": "./#/scan",
+      "icons": [
+        {
+          "src": "icons/app-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
   ]
 }

@@ -17,6 +17,7 @@ import * as groups from './views/groups.js';
 import * as door from './views/door.js';
 import * as tonight from './views/tonight.js';
 import * as legal from './views/legal.js';
+import { registerApp, installButton, canInstall, install } from './install.js';
 import { about } from './views/about.js';
 import * as gm from './views/groupmanage.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
@@ -35,7 +36,10 @@ export const ctx = {
     const u = api.user;
     this.user = u;
     if (u) {
-      [this.profile, this.artistDoc, this.studioDoc, this.isAdmin, this.ban] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.isAdmin(u.uid), api.myBan(u.uid)]);
+      // offline (an installed app with no signal): keep going with what's saved on the phone, so tickets still open
+      try {
+        [this.profile, this.artistDoc, this.studioDoc, this.isAdmin, this.ban] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.isAdmin(u.uid), api.myBan(u.uid)]);
+      } catch (e) { if (navigator.onLine) throw e; this.offline = true; }
       // a profile whose account type was switched off stays saved (retired) so it can come back, but doesn't count
       this.artist = this.artistDoc && !this.artistDoc.retired ? this.artistDoc : null;
       this.studio = this.studioDoc && !this.studioDoc.retired ? this.studioDoc : null;
@@ -206,6 +210,26 @@ $('.menu-btn').addEventListener('click', e => {
   e.currentTarget.setAttribute('aria-expanded', String(open));
 });
 window.addEventListener('hashchange', () => { cosmos.warp(); route(); });
+// installed app: offline support and the Install app button
+registerApp();
+installButton(document.getElementById('installLink'));
+// on phones, offer the app once (from the second visit), until it's installed or dismissed
+function installBar() {
+  const bar = document.getElementById('install-bar');
+  let seen = 0, off = false;
+  try { seen = Number(localStorage.getItem('nd_visits') || 0); off = localStorage.getItem('nd_install_off') === '1'; } catch { /* ignore */ }
+  const show = canInstall() && !off && seen >= 2 && matchMedia('(max-width: 700px)').matches;
+  bar.hidden = !show;
+  if (!show) return;
+  bar.innerHTML = String(html`<div class="ib"><img src="icons/app-192.png" alt="" width="36" height="36"><span><b>Get the Nightdrive app</b><span class="small">Tickets on your home screen, even offline.</span></span><button class="btn sm" id="ibGo">Install</button><button class="ibx" id="ibNo" aria-label="Not now"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>`);
+  document.getElementById('ibGo').onclick = async () => { await install(); bar.hidden = true; };
+  document.getElementById('ibNo').onclick = () => { try { localStorage.setItem('nd_install_off', '1'); } catch { /* ignore */ } bar.hidden = true; };
+}
+try { localStorage.setItem('nd_visits', String(Number(localStorage.getItem('nd_visits') || 0) + 1)); } catch { /* ignore */ }
+document.addEventListener('nd-installable', installBar);
+setTimeout(installBar, 1500);
+window.addEventListener('offline', () => toast('You’re offline. Your tickets still open; other pages need signal.'));
+window.addEventListener('online', () => { toast('Back online.', 'good'); if (ctx.offline) { ctx.offline = false; ctx.refresh().then(route); } });
 window.addEventListener('unhandledrejection', e => { toast(e.reason?.message || 'Something went wrong.', 'bad'); });
 
 api.onAuth(async () => {
