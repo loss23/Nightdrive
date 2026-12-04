@@ -4,10 +4,11 @@ import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
 import { stubList, tabs, empty, statusChip } from './parts.js';
 import { purchase } from '../meta.js';
+import { rolePicker, wireRoles } from './account.js';
 
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
-  const tab = ['tickets', 'following', 'merch'].includes(params.tab) ? params.tab : 'tickets';
+  const tab = ['tickets', 'following', 'merch', 'account'].includes(params.tab) ? params.tab : 'tickets';
   const [follows, tickets, orders, upcoming] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows()]);
   if (ctx.stale()) return;
   const fset = new Set(follows.map(f => f.artistId));
@@ -38,15 +39,30 @@ export async function me(ctx, params) {
         <td>${statusChip(o.status)}${o.tracking ? html`<br><span class="small muted">${o.tracking}</span>` : ''}</td></tr>`)}</tbody></table>`
     : empty('No merch orders yet.');
 
+  if (tab === 'account') {
+    const co = ctx.artist?.kind === 'organizer';
+    body = html`<form class="card form" id="roles">
+        <h2 class="h2 flush">Registered as</h2>
+        <p class="muted">Pick any. Turning one off takes that profile off the site; it’s kept, so turning it back on brings it back.</p>
+        ${rolePicker(new Set(ctx.roles))}
+        <div class="row end"><button class="btn">Save</button></div>
+      </form>
+      ${ctx.artist || ctx.studio ? html`<div class="card acct-links"><h2 class="h2 flush">Edit your profiles</h2><ul class="plain linklist">
+        ${ctx.artist ? html`<li><a href="#/dash?tab=profile">${co ? 'Event coordinator' : 'Artist'} profile: ${ctx.artist.name}</a></li>` : ''}
+        ${ctx.studio ? html`<li><a href="#/studio-dash?tab=profile">Studio profile: ${ctx.studio.name}</a></li>` : ''}
+        <li><a href="#/payouts">Payouts and fees</a></li></ul></div>` : ''}`;
+  }
+
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">My stuff</h1>
       <div class="row">${ctx.soonTickets.length ? html`<a class="btn sm" href="#/tonight">Show my ticket</a>` : ''}${ctx.doorTeams.length ? html`<a class="btn ghost sm" href="#/scan">Scan tickets</a>` : ''}${ctx.studio && ctx.artist ? html`<a class="btn ghost sm" href="#/studio-dash">Studio desk</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost sm" href="#/admin">Admin</a>` : ''}<button class="btn ghost sm" id="signout">Sign out</button></div></div>
     ${(() => { const mine = ctx.groups.filter(g => (ctx.artist?.groups || []).includes(g.id) || (g.admins || []).includes(ctx.user.uid));
       return ctx.artist ? html`<p class="mygroups"><span class="muted">Your groups:</span> ${mine.map(g => html`<a class="pill" href="#/group/${g.id}${(g.admins || []).includes(ctx.user.uid) ? '/manage' : ''}">${g.name}${(g.admins || []).includes(ctx.user.uid) ? ' (manage)' : ''}</a>`)}<a class="pill" href="#/groups/new">+ Start a group</a></p>` : ''; })()}
-    ${tabs([['tickets', `Tickets (${liveT.length})`], ['following', `Following (${follows.length})`], ['merch', `Orders (${orders.length})`]], tab, '#/me')}
+    ${tabs([['tickets', `Tickets (${liveT.length})`], ['following', `Following (${follows.length})`], ['merch', `Orders (${orders.length})`], ['account', 'Account']], tab, '#/me')}
     ${body}
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
+  if (tab === 'account') wireRoles(ctx, $('#roles'), true);
   $$('.qrbtn').forEach(b => b.onclick = () => {
     const t = tickets.find(x => x.code === b.dataset.code);
     modal(html`<div class="qrbig">

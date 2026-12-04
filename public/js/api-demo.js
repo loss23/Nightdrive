@@ -65,11 +65,11 @@ export const api = {
   saveUser: s(async data => { const id = need(); db.store.set(`users/${id}`, { ...(db.read(`users/${id}`) || {}), ...data }); listeners.forEach(cb => cb(user())); }),
 
   getArtist: async id => one(`artists/${id}`),
-  listArtists: async () => all('artists', a => !a.hidden).sort((a, b) => a.name.localeCompare(b.name)),
+  listArtists: async () => all('artists', a => !a.hidden && !a.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveArtist: s(async data => { const id = need(); db.store.set(`artists/${id}`, { ...(db.read(`artists/${id}`) || {}), ...strip(data) }); }),
 
   getStudio: async id => one(`studios/${id}`),
-  listStudios: async () => all('studios').sort((a, b) => a.name.localeCompare(b.name)),
+  listStudios: async () => all('studios', s => !s.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveStudio: s(async data => { const id = need(); db.store.set(`studios/${id}`, { ...(db.read(`studios/${id}`) || {}), ...strip(data), ownerId: id }); }),
   listRooms: async studioId => all('rooms', r => r.studioId === studioId).sort((a, b) => a.rate - b.rate),
   saveRoom: s(async r => { const id = r.id || rid(); db.store.set(`rooms/${id}`, { ...strip(r), studioId: need() }); return id; }),
@@ -78,6 +78,7 @@ export const api = {
 
   listUpcomingShows: async () => all('shows', x => toMs(x.startsAt) > Date.now() - 6 * 3600e3 && x.status !== 'cancelled' && !x.hidden).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   getShow: async id => one(`shows/${id}`),
+  setShowHostKind: s(async (id, hostKind) => { db.store.set(`shows/${id}`, { ...db.read(`shows/${id}`), hostKind }); }),
   showsByArtist: async id => all('shows', x => x.artistId === id).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   saveShow: s(async sh => {
     const me = need(), id = sh.id || rid(), prev = db.read(`shows/${id}`) || { status: 'scheduled', sold: 0, gross: 0, checkedIn: 0 };

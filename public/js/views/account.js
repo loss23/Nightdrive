@@ -1,6 +1,7 @@
 // Sign in, choosing roles, payouts setup, and demo-mode stand-ins for Stripe pages.
 import { html, $, $$, money, toast, busy, geocode, cityAutocomplete, placeFrom } from '../ui.js';
 import { field, feeTable } from './parts.js';
+import { toMs } from '../logic.js';
 import { artistForm, wireArtistForm } from './artist-dash.js';
 import { studioForm, wireStudioForm } from './studio-dash.js';
 
@@ -65,34 +66,72 @@ export async function welcome(ctx, params) {
     <h1 class="poster">${ctx.roles.length ? 'Your roles' : 'Welcome'}</h1>
     <p class="lede">How will you use Nightdrive? Pick any; you can add more later. <a href="#/about">What each one does</a></p>
     <form id="roles">
-      <div class="rolepick">${ROLES.map(([k, l, d]) => html`<label class="role"><input type="checkbox" name="r" value="${k}" ${have.has(k) ? 'checked' : ''}><b>${l}</b><span>${d}</span></label>`)}</div>
+      ${rolePicker(have)}
       <button class="btn">Continue</button>
     </form>
   </section>`);
-  $('#roles').onsubmit = e => {
+  wireRoles(ctx);
+}
+
+// The account-type checkboxes, used at sign-up and in My stuff → Account.
+export const rolePicker = have => html`<div class="rolepick">${ROLES.map(([k, l, d]) => html`<label class="role"><input type="checkbox" name="r" value="${k}" ${have.has(k) ? 'checked' : ''}><b>${l}</b><span>${d}</span></label>`)}</div>`;
+export function wireRoles(ctx, form = $('#roles'), stay = false) {
+  form.onsubmit = e => {
     e.preventDefault();
     const roles = new FormData(e.target).getAll('r');
     if (!roles.length) { toast('Pick at least one.', 'bad'); return; }
     busy(e.submitter, async () => {
-      await ctx.api.saveUser({ roles, name: ctx.user.name || '', email: ctx.user.email || '' });
-      await ctx.refresh();
-      setupSteps(ctx, roles);
+      await applyRoles(ctx, roles);
+      setupSteps(ctx, roles, stay);
     });
   };
 }
 
+// Change what someone is registered as. Turning a type off keeps its profile (marked retired) so it can come back,
+// but not while fans hold tickets to upcoming shows or artists have upcoming sessions booked.
+export async function applyRoles(ctx, roles) {
+  const performs = r => r.includes('artist') || r.includes('organizer');
+  const uid = ctx.user.uid, today = new Date().toISOString().slice(0, 10);
+  if (ctx.artist && !performs(roles)) {
+    const live = (await ctx.api.showsByArtist(uid)).filter(s => s.status === 'scheduled' && toMs(s.startsAt) > Date.now() && (s.sold || 0) > 0);
+    if (live.length) throw new Error(`You have ${live.length === 1 ? 'an upcoming show' : `${live.length} upcoming shows`} with tickets sold. Cancel ${live.length === 1 ? 'it' : 'them'} from your desk (fans are refunded), or wait until ${live.length === 1 ? 'it’s' : 'they’re'} over, before you stop being an ${ctx.artist.kind === 'organizer' ? 'event coordinator' : 'artist'}.`);
+  }
+  if (ctx.studio && !roles.includes('studio')) {
+    const live = (await ctx.api.bookingsAsStudio()).filter(b => b.status === 'confirmed' && b.date >= today);
+    if (live.length) throw new Error(`Your studio has ${live.length === 1 ? 'an upcoming session' : `${live.length} upcoming sessions`} booked. Cancel ${live.length === 1 ? 'it' : 'them'} from your desk, or wait until ${live.length === 1 ? 'it’s' : 'they’re'} done, before you stop being a studio.`);
+  }
+  await ctx.api.saveUser({ roles, name: ctx.profile?.name || ctx.user.name || '', email: ctx.user.email || '' });
+  const a = ctx.artistDoc;
+  if (a) {
+    const kind = roles.includes('artist') ? 'artist' : 'organizer';
+    const retired = !performs(roles);
+    if (!!a.retired !== retired || (!retired && (a.kind || 'artist') !== kind)) {
+      await ctx.api.saveArtist(retired ? { retired: true } : { retired: false, kind });
+      // switching between artist and event coordinator: upcoming shows show the right wording
+      if (!retired && (a.kind || 'artist') !== kind) {
+        const hostKind = kind === 'organizer' ? 'organizer' : '';
+        const mine = (await ctx.api.showsByArtist(uid)).filter(s => toMs(s.startsAt) > Date.now() && (s.hostKind || '') !== hostKind);
+        await Promise.all(mine.map(s => ctx.api.setShowHostKind(s.id, hostKind).catch(() => {})));
+      }
+    }
+  }
+  if (ctx.studioDoc && !!ctx.studioDoc.retired !== !roles.includes('studio')) await ctx.api.saveStudio({ retired: !roles.includes('studio') });
+  await ctx.refresh();
+}
+
 // After picking roles, walk through whichever profiles are still missing.
-function setupSteps(ctx, roles) {
+function setupSteps(ctx, roles, stay = false) {
   const steps = [];
   // artists and event coordinators share one profile (artists/{uid}); a coordinator's is marked kind: 'organizer'
   const kind = roles.includes('artist') ? 'artist' : 'organizer';
   if ((roles.includes('artist') || roles.includes('organizer')) && !ctx.artist) steps.push('artist');
   if (roles.includes('studio') && !ctx.studio) steps.push('studio');
-  if (roles.includes('fan') && ctx.profile?.lat == null) steps.push('fan');
+  if (roles.includes('fan') && ctx.profile?.lat == null && !stay) steps.push('fan');
   const next = () => {
     const step = steps.shift();
     const n = roles.length;
     if (!step) {
+      if (stay) { toast('Saved.', 'good'); ctx.go('#/me?tab=account&r=' + Date.now()); return; }
       toast('You’re all set.', 'good');
       ctx.go(after() || (ctx.studio && roles.includes('studio') ? '#/studio-dash?tab=rooms' : ctx.artist && (roles.includes('artist') || roles.includes('organizer')) ? '#/dash' : '#/'));
       return;

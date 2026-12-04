@@ -119,7 +119,7 @@ async function stats(ctx) {
 }
 
 async function profile(ctx) {
-  return { html: studioForm(ctx.studio, 'Save studio'), wire: root => wireStudioForm(ctx, root, () => { toast('Studio saved.', 'good'); ctx.go('#/studio-dash?tab=profile&keep=1'); }) };
+  return { html: html`${studioForm(ctx.studio, 'Save studio')}<p class="hint">Registered as a studio. <a href="#/me?tab=account">Change what you’re registered as</a></p>`, wire: root => wireStudioForm(ctx, root, () => { toast('Studio saved.', 'good'); ctx.go('#/studio-dash?tab=profile&keep=1'); }) };
 }
 
 export function studioForm(s = {}, cta = 'Save') {

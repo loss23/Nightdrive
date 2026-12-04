@@ -59,11 +59,11 @@ export const api = {
   saveUser: guard(async data => setDoc(doc(db, 'users', need()), data, { merge: true })),
 
   getArtist: id => one(`artists/${id}`),
-  listArtists: async () => (await many(query(collection(db, 'artists'), limit(500)))).filter(a => !a.hidden).sort((a, b) => a.name.localeCompare(b.name)),
+  listArtists: async () => (await many(query(collection(db, 'artists'), limit(500)))).filter(a => !a.hidden && !a.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveArtist: guard(async data => setDoc(doc(db, 'artists', need()), strip(data), { merge: true })),
 
   getStudio: id => one(`studios/${id}`),
-  listStudios: async () => (await many(query(collection(db, 'studios'), limit(300)))).sort((a, b) => a.name.localeCompare(b.name)),
+  listStudios: async () => (await many(query(collection(db, 'studios'), limit(300)))).filter(s => !s.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveStudio: guard(async data => setDoc(doc(db, 'studios', need()), { ...strip(data), ownerId: need() }, { merge: true })),
   listRooms: async studioId => (await many(query(collection(db, 'rooms'), where('studioId', '==', studioId)))).sort((a, b) => a.rate - b.rate),
   saveRoom: guard(async r => {
@@ -76,6 +76,7 @@ export const api = {
 
   listUpcomingShows: async () => (await many(query(collection(db, 'shows'), where('startsAt', '>=', Timestamp.fromMillis(Date.now() - 6 * 3600e3)), orderBy('startsAt'), limit(400)))).filter(s => s.status !== 'cancelled' && !s.hidden),
   getShow: id => one(`shows/${id}`),
+  setShowHostKind: (id, hostKind) => updateDoc(doc(db, 'shows', id), { hostKind }),
   showsByArtist: async id => (await many(query(collection(db, 'shows'), where('artistId', '==', id), limit(300)))).sort(byStart),
   saveShow: guard(async sh => {
     const data = { ...strip(sh), artistId: need(), startsAt: Timestamp.fromMillis(toMs(sh.startsAt)) };

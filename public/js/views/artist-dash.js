@@ -404,7 +404,7 @@ async function sessions(ctx) {
 async function profile(ctx) {
   const a = ctx.artist;
   return {
-    html: artistForm(a, 'Save profile'),
+    html: html`${artistForm(a, 'Save profile')}<p class="hint">Registered as ${a.kind === 'organizer' ? 'an event coordinator' : 'an artist'}. <a href="#/me?tab=account">Change what you’re registered as</a></p>`,
     wire: root => wireArtistForm(ctx, root, () => { toast('Profile saved.', 'good'); ctx.go('#/dash?tab=profile&keep=1'); }),
   };
 }

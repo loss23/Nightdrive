@@ -35,7 +35,10 @@ export const ctx = {
     const u = api.user;
     this.user = u;
     if (u) {
-      [this.profile, this.artist, this.studio, this.isAdmin, this.ban] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.isAdmin(u.uid), api.myBan(u.uid)]);
+      [this.profile, this.artistDoc, this.studioDoc, this.isAdmin, this.ban] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.isAdmin(u.uid), api.myBan(u.uid)]);
+      // a profile whose account type was switched off stays saved (retired) so it can come back, but doesn't count
+      this.artist = this.artistDoc && !this.artistDoc.retired ? this.artistDoc : null;
+      this.studio = this.studioDoc && !this.studioDoc.retired ? this.studioDoc : null;
       // show-day tickets (saved on the phone for bad signal) and door teams
       const [tix, teams] = await Promise.all([
         api.myTickets().then(t => tonight.cacheTickets(u.uid, t)).catch(() => tonight.cachedTickets(u.uid)),
@@ -45,7 +48,7 @@ export const ctx = {
       this.doorTeams = teams;
       this.feeBreak = this.artist || this.studio ? await api.feeBreak(u.uid).catch(() => null) : null;
       this.lineupInvites = this.artist ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
-    } else { this.profile = this.artist = this.studio = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; this.feeBreak = null; }
+    } else { this.profile = this.artist = this.studio = this.artistDoc = this.studioDoc = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; this.feeBreak = null; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
     this.groupMap = Object.fromEntries(this.groups.map(g => [g.id, g]));
     setGroupMap(this.groupMap);

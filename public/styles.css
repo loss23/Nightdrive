@@ -982,3 +982,7 @@ h1 .verified { font-size: .5em; }
 .about-role ul { margin: 10px 0 0; padding-left: 1.2em; display: grid; gap: 6px; }
 .about-role .muted { margin: 4px 0 0; }
 .about-cta { flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+
+/* My stuff → Account */
+.acct-links { max-width: 680px; }
+.acct-links .linklist { display: grid; gap: 8px; margin: 10px 0 0; }
