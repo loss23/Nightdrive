@@ -49,7 +49,9 @@ service cloud.firestore {
     function validArtist() {
       return nonEmpty(incoming().name) && optText('bio', 1500) && optText('genre', 60) && optText('city', 80)
         && optText('hood', 80) && optText('photoURL', 300000) && optText('links', 600) && optText('spotify', 200)
-        && (!('shopify' in incoming()) || validShopify(incoming().shopify));
+        && (!('shopify' in incoming()) || validShopify(incoming().shopify))
+        // event coordinators use an artist profile marked kind: 'organizer'
+        && (!('kind' in incoming()) || incoming().kind in ['artist', 'organizer']);
     }
     function validStudio(uid) {
       return nonEmpty(incoming().name) && incoming().ownerId == uid && optText('bio', 1500) && optText('address', 200)
@@ -72,6 +74,7 @@ service cloud.firestore {
         && incoming().price is int && (incoming().price == 0 || (incoming().price >= 100 && incoming().price <= 100000))
         && incoming().capacity is int && incoming().capacity >= 0 && incoming().capacity <= 100000
         && (!('ages' in incoming()) || incoming().ages in ['', '18+', '21+'])
+        && (!('hostKind' in incoming()) || incoming().hostKind in ['', 'organizer'])
         // performers who aren't on Nightdrive, listed by name
         && (!('otherArtists' in incoming()) || (incoming().otherArtists is list && incoming().otherArtists.size() <= 20));
     }

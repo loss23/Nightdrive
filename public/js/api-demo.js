@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode } from './logic.js';
 
-const KEY = 'nightdrive_demo_v8', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v9', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -45,6 +45,7 @@ export const api = {
     { uid: 'demo-fan', label: 'Jay Park', note: 'Fan: follows a few artists, has tickets' },
     { uid: 'demo-artist', label: 'Nova Reyes', note: 'Artist: hosts shows, sells merch, books studios' },
     { uid: 'demo-studio', label: 'Gold Room Studios', note: 'Studio owner: rooms and bookings' },
+    { uid: 'demo-coord', label: 'Lakeside Nights', note: 'Event coordinator: puts on shows with other artists' },
   ],
   async signInAs(id) { uid = id; localStorage.setItem(UKEY, id); this._emit(); },
   async signUpEmail(email, pass, name) {
@@ -259,7 +260,7 @@ function seed() {
   const at = (days, hour) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
   const put = (p, d) => db.put(p, d);
   const people = [
-    ['demo-fan', 'Jay Park', ['fan']], ['demo-artist', 'Nova Reyes', ['fan', 'artist']], ['demo-studio', 'Marisol Gold', ['studio']],
+    ['demo-fan', 'Jay Park', ['fan']], ['demo-artist', 'Nova Reyes', ['fan', 'artist']], ['demo-studio', 'Marisol Gold', ['studio']], ['demo-coord', 'Dana Brooks', ['fan', 'organizer']],
   ];
   for (const [id, name, roles] of people) put(`users/${id}`, { name, email: id + '@demo.nightdrive', roles, city: 'Chicago', lat: C.lat, lng: C.lng });
 
@@ -270,8 +271,9 @@ function seed() {
     ['a-dune', 'DJ Dune', 'House', 'West Loop', 'Chicago house sets that run four hours and never let up.'],
     ['a-wren', 'Wren & The Wire', 'Folk', 'Andersonville', 'Harmony-heavy folk duo with a fiddle and a broken metronome.'],
     ['a-mo', 'Mo Gutierrez', 'Latin jazz', 'Humboldt Park', 'Trumpet-led Latin jazz sextet. Dance floor guaranteed.'],
+    ['demo-coord', 'Lakeside Nights', 'Showcases, block parties', 'South Loop', 'Event coordinator putting on monthly showcases for local artists.'],
   ];
-  for (const [id, name, genre, hood, bio] of artists) put(`artists/${id}`, { name, genre, city: 'Chicago', hood, bio, payoutsReady: true, links: '' });
+  for (const [id, name, genre, hood, bio] of artists) put(`artists/${id}`, { name, genre, city: 'Chicago', hood, bio, payoutsReady: true, links: '', kind: id === 'demo-coord' ? 'organizer' : 'artist' });
   for (const [id] of artists) put(`payouts/${id}`, { stripeAccountId: 'acct_' + id, ready: true });
 
   const venues = [
@@ -291,12 +293,14 @@ function seed() {
     ['sh7', 'demo-artist', 'Nova Reyes: acoustic set', 16, 6, 20, 1500, 90, 22, 0],
     ['sh8', 'a-kilo', 'Beat battle + open mic', 20, 1, 22, 500, 200, 15, 0],
     ['sh-past', 'demo-artist', 'Winter warm-up', -12, 1, 20, 1500, 150, 131, 118],
+    ['sh9', 'demo-coord', 'Lakeside Showcase: December', 8, 2, 20, 1500, 220, 61, 0],
   ];
   const art = Object.fromEntries(artists.map(a => [a[0], a]));
   for (const [id, aid, title, days, v, hour, price, cap, sold, inn] of shows) {
     const [venue, address, lat, lng] = venues[v];
     put(`shows/${id}`, { artistId: aid, artistName: art[aid][1], genre: art[aid][2], title, venue, address, city: address.split(', ').pop(), lat, lng,
-      startsAt: at(days, hour), price, capacity: cap, sold, gross: sold * price, checkedIn: inn, status: 'scheduled',
+      startsAt: at(days, hour), price, capacity: cap, sold, gross: sold * price, checkedIn: inn, status: 'scheduled', hostKind: art[aid][0] === 'demo-coord' ? 'organizer' : '',
+      ...(id === 'sh9' ? { otherArtists: ['The Late Shift'] } : {}),
       desc: 'Doors open an hour before. All ages unless the venue says otherwise.' });
     for (let i = 0; i < Math.round(sold * 2.3); i++) put(`views/${id}_v${i}`, { showId: id, at: Date.now() });
   }
@@ -304,6 +308,8 @@ function seed() {
   put('shows/sh1', { ...db.read('shows/sh1'), comps: 1, gross: 142 * 2000 });
   for (const [id, ages] of [['sh0', '21+'], ['sh3', '18+'], ['sh6', '21+']]) put(`shows/${id}`, { ...db.read(`shows/${id}`), ages });
   put('lineup/sh1_a-kilo', { showId: 'sh1', artistId: 'a-kilo', artistName: 'Kilo Varsity', hostId: 'demo-artist', hostName: 'Nova Reyes', showTitle: 'Static Bloom release night', startsAt: db.read('shows/sh1').startsAt, status: 'accepted', invitedAt: Date.now() });
+  for (const [aid, nm] of [['a-wren', 'Wren & The Wire'], ['a-mo', 'Mo Gutierrez']])
+    put(`lineup/sh9_${aid}`, { showId: 'sh9', artistId: aid, artistName: nm, hostId: 'demo-coord', hostName: 'Lakeside Nights', showTitle: 'Lakeside Showcase: December', startsAt: db.read('shows/sh9').startsAt, status: 'accepted', invitedAt: Date.now() });
   put('lineup/sh2_demo-artist', { showId: 'sh2', artistId: 'demo-artist', artistName: 'Nova Reyes', hostId: 'a-kilo', hostName: 'Kilo Varsity', showTitle: 'Crate Tape live', startsAt: db.read('shows/sh2').startsAt, status: 'invited', invitedAt: Date.now() });
   put('shows/sh1', { ...db.read('shows/sh1'), otherArtists: ['DJ Lumen', 'The Halfmoons'] });
   put('shows/sh8', { ...db.read('shows/sh8'), title: 'RMP showcase: beat battle + open mic', hostGroup: 'rmp', hostName: 'RMP' });

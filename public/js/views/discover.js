@@ -51,7 +51,7 @@ async function lineup(ctx, s, canEdit) {
   const accepted = entries.filter(l => l.status === 'accepted'), pending = entries.filter(l => l.status === 'invited'), declined = entries.filter(l => l.status === 'declined');
   const others = s.otherArtists || [];
   if (!canEdit && !accepted.length && !others.length) { box.remove(); return; }
-  const host = s.hostGroup ? null : { id: s.artistId, name: s.artistName };
+  const host = s.hostGroup || s.hostKind === 'organizer' ? null : { id: s.artistId, name: s.artistName };
   box.innerHTML = String(html`<h2 class="h2">Artists performing</h2>
     <ul class="performers">
       ${host ? html`<li><a href="#/artist/${host.id}">${host.name}</a><span class="ptag">Host</span></li>` : ''}
@@ -66,7 +66,7 @@ async function lineup(ctx, s, canEdit) {
       <p class="hint">Artists on Nightdrive get an invitation in their Artist desk and show here once they accept.</p>
     </div>` : ''}`);
   if (!canEdit) return;
-  const artists = (await ctx.api.listArtists()).filter(a => a.id !== s.artistId && !entries.some(l => l.artistId === a.id));
+  const artists = (await ctx.api.listArtists()).filter(a => a.id !== s.artistId && a.kind !== 'organizer' && !entries.some(l => l.artistId === a.id));
   $('#artistOpts').innerHTML = String(html`${artists.map(a => html`<option value="${a.name}"></option>`)}`);
   const reload = () => lineup(ctx, { ...s }, canEdit);
   $('#invArtist').onsubmit = e => {
@@ -203,6 +203,7 @@ export async function show(ctx, params, id) {
       <div class="tear big" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></div>
       <div class="bigbody">
         ${s.hostGroup ? html`<a class="sartist" href="${hostHref(s)}">${hostName(s)}</a><span class="postedby">Group event</span>`
+          : s.hostKind === 'organizer' ? html`<span class="postedby">Presented by</span> <a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${groupBadges(s.groups, ctx, s.artistName, true)}`
           : html`<a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName, true)}`}
         <h1 class="poster tight">${s.title}</h1>
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}

@@ -10,9 +10,9 @@ export function terms(ctx) {
   const sections = [
     ['about', 'Who we are', html`<p>Nightdrive is run by Remunerative Media Productions (“RMP”, “we”, “us”), based in Alabama. Nightdrive lets fans find shows and buy tickets and merch, lets artists list shows and sell, and lets studios rent rooms. By creating an account or using Nightdrive, you agree to these terms. If you don’t agree, please don’t use Nightdrive.</p>`],
     ['accounts', 'Your account', html`<ul>
-      <li>You must be at least 13 to make an account, and at least 18 (or have a parent’s permission) to buy anything or to sell as an artist or studio.</li>
+      <li>You must be at least 13 to make an account, and at least 18 (or have a parent’s permission) to buy anything or to sell as an artist, event coordinator or studio.</li>
       <li>Give accurate information and keep your sign-in secure. You’re responsible for what happens on your account.</li>
-      <li>Artist and studio profiles must represent you or an act or business you’re allowed to act for.</li>
+      <li>Artist, event coordinator and studio profiles must represent you or an act or business you’re allowed to act for.</li>
     </ul>`],
     ['tickets', 'Tickets', html`<ul>
       <li><b>The artist is the seller.</b> When you buy a ticket, you’re buying it from the artist or group hosting the show, through their own payment account. Nightdrive provides the tools; the artist is responsible for putting on the show.</li>
@@ -32,7 +32,7 @@ export function terms(ctx) {
       <li>If the studio cancels, your deposit is always refunded in full.</li>
       <li>The studio is responsible for the room and its equipment. Treat the space and gear with care; studios may set their own house rules.</li>
     </ul>`],
-    ['sellers', 'For artists and studios: selling and fees', html`<ul>
+    ['sellers', 'For artists, event coordinators and studios: selling and fees', html`<ul>
       <li>Payments are processed by Stripe. To sell, you set up a payout account with Stripe and agree to Stripe’s terms. Money from your sales goes to your Stripe account, and Stripe pays it out to your bank.</li>
       <li>Nightdrive keeps a fee from each sale: ${FEES.ticketPct}% of ticket sales, ${FEES.merchPct}% of merch sales and ${FEES.bookingPct}% of studio deposits. Stripe’s processing fees (usually ${STRIPE_PCT}% + ${STRIPE_FIXED}¢ per payment in the US, set by Stripe) are also taken from your share. Free tickets and guest list tickets have no fee. Your Payouts page shows your rates and what you get on an example sale.</li>
       <li>We may give a seller a lower fee (a price break), for example during a promotion, sometimes until a set date. A price break never raises a fee, and when it ends the standard rates above apply again. We’ll show any price break you have on your Payouts page.</li>

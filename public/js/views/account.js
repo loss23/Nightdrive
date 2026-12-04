@@ -52,6 +52,7 @@ export async function signin(ctx) {
 const ROLES = [
   ['fan', 'Fan', 'Discover local and independent artists, find shows near you, buy tickets and merch.'],
   ['artist', 'Artist', 'Build your profile, promote your music, sell tickets and merch, and book studio time.'],
+  ['organizer', 'Event coordinator', 'Promote and run events: post shows, sell tickets, build lineups and run the door.'],
   ['studio', 'Studio', 'Show off your rooms and gear, and take paid bookings from artists.'],
 ];
 
@@ -83,7 +84,9 @@ export async function welcome(ctx, params) {
 // After picking roles, walk through whichever profiles are still missing.
 function setupSteps(ctx, roles) {
   const steps = [];
-  if (roles.includes('artist') && !ctx.artist) steps.push('artist');
+  // artists and event coordinators share one profile (artists/{uid}); a coordinator's is marked kind: 'organizer'
+  const kind = roles.includes('artist') ? 'artist' : 'organizer';
+  if ((roles.includes('artist') || roles.includes('organizer')) && !ctx.artist) steps.push('artist');
   if (roles.includes('studio') && !ctx.studio) steps.push('studio');
   if (roles.includes('fan') && ctx.profile?.lat == null) steps.push('fan');
   const next = () => {
@@ -91,13 +94,13 @@ function setupSteps(ctx, roles) {
     const n = roles.length;
     if (!step) {
       toast('You’re all set.', 'good');
-      ctx.go(after() || (ctx.studio && roles.includes('studio') ? '#/studio-dash?tab=rooms' : ctx.artist && roles.includes('artist') ? '#/dash' : '#/'));
+      ctx.go(after() || (ctx.studio && roles.includes('studio') ? '#/studio-dash?tab=rooms' : ctx.artist && (roles.includes('artist') || roles.includes('organizer')) ? '#/dash' : '#/'));
       return;
     }
     const title = { artist: 'Your artist profile', studio: 'Your studio', fan: 'Where do you see shows?' }[step];
     const intro = { artist: 'Fans see this on your page. You can add shows and merch next.', studio: 'Artists see this when they book. You’ll add rooms and rates next.', fan: 'We use this to show you shows nearby. It stays private.' }[step];
     ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster">${title}</h1><p class="lede">${intro}</p>
-      ${step === 'artist' ? artistForm({ name: ctx.user.name }, 'Save and continue') : step === 'studio' ? studioForm({}, 'Save and continue')
+      ${step === 'artist' ? artistForm({ name: ctx.user.name, kind }, 'Save and continue') : step === 'studio' ? studioForm({}, 'Save and continue')
       : html`<form class="card form" id="cityf">${field('City or neighborhood', html`<input name="q" required placeholder="e.g. Atlanta, GA">`)}<div class="row end"><button type="button" class="btn ghost" id="skip">Skip</button><button class="btn">Save and continue</button></div></form>`}
       </section>`);
     window.scrollTo(0, 0);
@@ -130,7 +133,8 @@ export async function payouts(ctx, params) {
   try { info = await ctx.api.payoutInfo(); } catch (e) { info = { error: e.message }; }
   if (ctx.stale()) return;
   if (info.ready) await ctx.refresh();
-  const who = ctx.studio && ctx.artist ? 'artist and studio' : ctx.studio ? 'studio' : 'artist';
+  const sellerWord = ctx.artist?.kind === 'organizer' ? 'event' : 'artist';
+  const who = ctx.studio && ctx.artist ? `${sellerWord} and studio` : ctx.studio ? 'studio' : sellerWord;
   ctx.main.innerHTML = String(html`<section class="page narrow">
     <h1 class="poster">Payouts</h1>
     ${info.error ? html`<p class="alert">${info.error}</p>` : ''}

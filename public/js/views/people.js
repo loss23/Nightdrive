@@ -14,21 +14,21 @@ export async function list(ctx, params) {
   const member = (a, g) => inGroup(a, g) || (g === 'rmp' && isRmp(a.name));
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Artists</h1>${ctx.artist ? html`<a class="btn ghost" href="#/groups/new">Start a group</a>` : ''}</div>
-    <p class="lede">Local and independent artists. Follow the ones you like to see their shows first.</p>
+    <p class="lede">Local and independent artists and the event coordinators who book them. Follow the ones you like to see their shows first.</p>
     <div class="filters">
       <input class="search" id="q" type="search" placeholder="Search by name, genre or neighborhood" aria-label="Search artists" value="${params.q || ''}">
       <div class="seg" role="radiogroup" aria-label="Which artists">
-        <button role="radio" aria-checked="${!pick}" data-grp="">Everyone</button>${groupsList.map(g => html`<button role="radio" aria-checked="${pick === g.id}" data-grp="${g.id}">${g.name}${g.id === 'rmp' ? ' roster' : ''}</button>`)}
+        <button role="radio" aria-checked="${!pick}" data-grp="">Everyone</button><button role="radio" aria-checked="${pick === 'coord'}" data-grp="coord">Event coordinators</button>${groupsList.map(g => html`<button role="radio" aria-checked="${pick === g.id}" data-grp="${g.id}">${g.name}${g.id === 'rmp' ? ' roster' : ''}</button>`)}
       </div>
     </div>
     <ul class="roster" id="roster"></ul>
   </section>`);
   const draw = () => {
     const q = $('#q').value.trim().toLowerCase();
-    const hits = artists.filter(a => (!pick || member(a, pick)) && (!q || [a.name, a.genre, a.hood, a.city].join(' ').toLowerCase().includes(q)))
+    const hits = artists.filter(a => (!pick || (pick === 'coord' ? a.kind === 'organizer' : member(a, pick))) && (!q || [a.name, a.genre, a.hood, a.city].join(' ').toLowerCase().includes(q)))
       .sort((a, b) => member(b, 'rmp') - member(a, 'rmp') || !!b.verified - !!a.verified);
-    $('#roster').innerHTML = hits.length ? String(html`${hits.map(a => html`<li><a href="#/artist/${a.id}" class="${member(a, 'rmp') ? 'is-rmp' : ''}">${avatar(a.name, a.photoURL)}<span><b>${a.name}${verifiedMark(a)}${rmpBadge(a.name)}${groupBadges(a.groups, ctx, a.name)}</b><span class="muted">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}</span></span></a></li>`)}`)
-      : String(html`<li class="empty">${pick && pick !== 'rmp' ? html`No artists are in this group yet.` : pick ? html`No RMP artists have Nightdrive profiles yet. Roster artists sign up as artists using the same name as on <a href="${RMP.site}#artists" target="_blank" rel="noopener">the RMP site</a>.` : `No artists match “${q}”.`}</li>`);
+    $('#roster').innerHTML = hits.length ? String(html`${hits.map(a => html`<li><a href="#/artist/${a.id}" class="${member(a, 'rmp') ? 'is-rmp' : ''}">${avatar(a.name, a.photoURL)}<span><b>${a.name}${verifiedMark(a)}${rmpBadge(a.name)}${groupBadges(a.groups, ctx, a.name)}</b><span class="muted">${[a.kind === 'organizer' ? 'Event coordinator' : '', a.genre, a.hood || a.city].filter(Boolean).join(', ')}</span></span></a></li>`)}`)
+      : String(html`<li class="empty">${pick === 'coord' ? html`No event coordinators on Nightdrive yet.` : pick && pick !== 'rmp' ? html`No artists are in this group yet.` : pick ? html`No RMP artists have Nightdrive profiles yet. Roster artists sign up as artists using the same name as on <a href="${RMP.site}#artists" target="_blank" rel="noopener">the RMP site</a>.` : `No artists match “${q}”.`}</li>`);
   };
   $('#q').oninput = draw;
   $$('[data-grp]').forEach(b => b.onclick = () => { pick = b.dataset.grp; $$('[data-grp]').forEach(x => x.setAttribute('aria-checked', String(x === b))); draw(); });
@@ -103,7 +103,7 @@ export async function artist(ctx, params, id) {
       ${avatar(a.name, a.photoURL, 'xl')}
       <div>
         <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
-        <p class="ameta">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}${isRmp(a.name) ? html`<a class="rmpbadge" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP</a>` : ''}</p>
+        <p class="ameta">${[a.kind === 'organizer' ? 'Event coordinator' : '', a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}${isRmp(a.name) ? html`<a class="rmpbadge" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP</a>` : ''}</p>
         <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming show', 'upcoming shows')}${played ? stat(played, 'show played', 'shows played') : ''}</ul>
         <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
       </div>

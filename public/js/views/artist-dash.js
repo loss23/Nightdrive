@@ -166,7 +166,7 @@ function wireShowForm(ctx, s, root) {
       if (price && price < 100) throw new Error('Paid tickets must be at least $1.');
       const startsAt = new Date(`${v.date}T${v.time}`).getTime();
       if (!(startsAt > Date.now())) throw new Error('Pick a date and time in the future.');
-      const data = { id: s.id, title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name };
+      const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
@@ -409,18 +409,21 @@ async function profile(ctx) {
   };
 }
 
+export const isCoordinator = a => a?.kind === 'organizer';
 export function artistForm(a = {}, cta = 'Save') {
+  const co = isCoordinator(a);
   return html`<form class="card form" id="artistForm">
+    <input type="hidden" name="kind" value="${co ? 'organizer' : 'artist'}">
     ${photoInput('photoURL', a.photoURL)}
-    ${field('Artist or band name', html`<input name="name" required maxlength="80" value="${a.name || ''}">`)}
+    ${field(co ? 'Your name or company' : 'Artist or band name', html`<input name="name" required maxlength="80" value="${a.name || ''}">`)}
     <div class="grid2">
-      ${field('Genre', html`<input name="genre" maxlength="60" value="${a.genre || ''}" placeholder="Hip-hop, indie rock…">`)}
+      ${field(co ? 'Kinds of events' : 'Genre', html`<input name="genre" maxlength="60" value="${a.genre || ''}" placeholder="${co ? 'Concerts, showcases, open mics…' : 'Hip-hop, indie rock…'}">`)}
       ${field('Neighborhood or city', html`<input name="hood" maxlength="80" value="${a.hood || a.city || ''}">`)}
     </div>
     ${field('Bio', html`<textarea name="bio" rows="4" maxlength="1500">${a.bio || ''}</textarea>`)}
-    ${field('Spotify', html`<input name="spotify" id="spotifyIn" inputmode="url" maxlength="200" value="${a.spotify || ''}" placeholder="https://open.spotify.com/artist/…">`, 'In Spotify, open your artist page → ⋯ → Share → Copy link to artist. Album, track and playlist links work too.')}
-    <div id="spotifyPreview">${spotifyPlayer(spotifyInfo(a.spotify), `${a.name || 'Artist'} on Spotify`)}</div>
-    ${field('Other links', html`<input name="links" maxlength="600" value="${a.links || ''}" placeholder="https://instagram.com/you https://soundcloud.com/you">`, 'Separate with spaces.')}
+    ${co ? html`<input type="hidden" name="spotify" value="${a.spotify || ''}">` : html`    ${field('Spotify', html`<input name="spotify" id="spotifyIn" inputmode="url" maxlength="200" value="${a.spotify || ''}" placeholder="https://open.spotify.com/artist/…">`, 'In Spotify, open your artist page → ⋯ → Share → Copy link to artist. Album, track and playlist links work too.')}
+    <div id="spotifyPreview">${spotifyPlayer(spotifyInfo(a.spotify), `${a.name || 'Artist'} on Spotify`)}</div>`}
+    ${field('Other links', html`<input name="links" maxlength="600" value="${a.links || ''}" placeholder="${co ? 'https://instagram.com/yourevents https://yoursite.com' : 'https://instagram.com/you https://soundcloud.com/you'}">`, 'Separate with spaces.')}
     <div class="row end"><button class="btn">${cta}</button></div>
   </form>`;
 }
@@ -430,7 +433,7 @@ export function wireArtistForm(ctx, root, done) {
   wirePhotos(root, ctx);
   const f = $('#artistForm', root);
   // live preview of the Spotify player as soon as a valid link is pasted
-  f.spotify.oninput = () => {
+  if (f.spotify.type !== 'hidden') f.spotify.oninput = () => {
     const sp = spotifyInfo(f.spotify.value);
     $('#spotifyPreview', root).innerHTML = String(sp ? (spotifyPlayer(sp, 'Spotify preview') || html`<p class="hint">Spotify user profiles can’t play on the page. Fans will get a Listen on Spotify button.</p>`) : '');
   };
@@ -440,7 +443,7 @@ export function wireArtistForm(ctx, root, done) {
       const v = Object.fromEntries(new FormData(f));
       const sp = v.spotify.trim() ? spotifyInfo(v.spotify) : null;
       if (v.spotify.trim() && !sp) throw new Error('That isn’t a Spotify link. Copy it from Spotify: Share → Copy link.');
-      await ctx.api.saveArtist({ name: v.name.trim(), genre: v.genre.trim(), hood: v.hood.trim(), city: v.hood.trim(), bio: v.bio.trim(), links: v.links.trim(), spotify: sp ? sp.url : '', photoURL: v.photoURL || '' });
+      await ctx.api.saveArtist({ name: v.name.trim(), genre: v.genre.trim(), hood: v.hood.trim(), city: v.hood.trim(), bio: v.bio.trim(), links: v.links.trim(), spotify: sp ? sp.url : '', photoURL: v.photoURL || '', kind: v.kind === 'organizer' ? 'organizer' : 'artist' });
       await ctx.refresh();
       done();
     });

@@ -17,6 +17,13 @@ const ROLES = [
     'Book studio time, run a door team that scans tickets, and see your sales and views.',
     'Join groups with other musicians, like labels and collectives.',
   ]],
+  ['coordinators', 'For event coordinators', 'Put on shows and fill the room.', [
+    'Make a profile for you or your company, with photos and links.',
+    'Post events and sell tickets, with your name shown as the presenter.',
+    'Book the lineup: invite artists on Nightdrive and list performers who aren’t.',
+    'Run a door team that scans tickets, and see sales and views for every event.',
+    'Get paid out through Stripe, and sell merch if you have it.',
+  ]],
   ['studios', 'For studios', 'Show what you offer and fill your calendar.', [
     'Make a studio profile with your rooms, photos, gear and rates.',
     'Take bookings by the hour, with a deposit paid online and the rest at the studio.',
@@ -41,7 +48,7 @@ export function about(ctx) {
 
     <h2 class="h2" id="tickets">Tickets</h2>
     <p>Every show has one page with its date, venue, lineup, age limit and ticket price. Fans pay on a secure Stripe checkout, and the ticket goes straight to their account as a QR code that the artist’s door team scans at the show. If a show is cancelled, buyers are refunded.</p>
-    <p>Artists and groups set their own prices and get paid directly through Stripe. Nightdrive keeps a small fee on paid sales, and free tickets cost nothing. Every rate is in the <a href="#/terms#t-sellers">Terms</a>.</p>
+    <p>Artists, event coordinators and groups set their own prices and get paid directly through Stripe. Nightdrive keeps a small fee on paid sales, and free tickets cost nothing. Every rate is in the <a href="#/terms#t-sellers">Terms</a>.</p>
 
     <h2 class="h2" id="groups">Groups and event organizers</h2>
     <p>Labels, collectives and promoters can run a group on Nightdrive. A group can host shows under its own name, sell its own merch, have members and fans, and get paid into its own account. RMP is one of them.</p>
