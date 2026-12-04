@@ -11,6 +11,7 @@ export async function signin(ctx) {
   const done = () => ctx.go(after() || '#/me');
   ctx.main.innerHTML = String(html`<section class="page narrow">
     <h1 class="poster">Sign in</h1>
+    <p class="lede">One account for finding shows, promoting your music or running a studio. <a href="#/about">About Nightdrive</a></p>
     ${ctx.api.demo ? html`<p class="lede">Pick someone to try it as. Payments are pretend.</p>
       <ul class="personas">${ctx.api.demoPeople().map(p => html`<li><button class="persona" data-uid="${p.uid}" aria-pressed="${ctx.user?.uid === p.uid}"><b>${p.label}</b><span>${p.note}</span></button></li>`)}</ul>
       <h2 class="h2">Or start fresh</h2>
@@ -49,9 +50,9 @@ export async function signin(ctx) {
 }
 
 const ROLES = [
-  ['fan', 'Fan', 'Find shows near you, follow artists, buy tickets and merch.'],
-  ['artist', 'Artist', 'Host shows, sell tickets and merch, book studio time, see your stats.'],
-  ['studio', 'Studio', 'List your rooms and take paid bookings from artists.'],
+  ['fan', 'Fan', 'Discover local and independent artists, find shows near you, buy tickets and merch.'],
+  ['artist', 'Artist', 'Build your profile, promote your music, sell tickets and merch, and book studio time.'],
+  ['studio', 'Studio', 'Show off your rooms and gear, and take paid bookings from artists.'],
 ];
 
 export async function welcome(ctx, params) {
@@ -61,7 +62,7 @@ export async function welcome(ctx, params) {
   if (!have.size) have.add('fan');
   ctx.main.innerHTML = String(html`<section class="page narrow">
     <h1 class="poster">${ctx.roles.length ? 'Your roles' : 'Welcome'}</h1>
-    <p class="lede">How will you use Nightdrive? Pick any.</p>
+    <p class="lede">How will you use Nightdrive? Pick any; you can add more later. <a href="#/about">What each one does</a></p>
     <form id="roles">
       <div class="rolepick">${ROLES.map(([k, l, d]) => html`<label class="role"><input type="checkbox" name="r" value="${k}" ${have.has(k) ? 'checked' : ''}><b>${l}</b><span>${d}</span></label>`)}</div>
       <button class="btn">Continue</button>

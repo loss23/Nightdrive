@@ -14,6 +14,7 @@ export async function list(ctx, params) {
   const member = (a, g) => inGroup(a, g) || (g === 'rmp' && isRmp(a.name));
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Artists</h1>${ctx.artist ? html`<a class="btn ghost" href="#/groups/new">Start a group</a>` : ''}</div>
+    <p class="lede">Local and independent artists. Follow the ones you like to see their shows first.</p>
     <div class="filters">
       <input class="search" id="q" type="search" placeholder="Search by name, genre or neighborhood" aria-label="Search artists" value="${params.q || ''}">
       <div class="seg" role="radiogroup" aria-label="Which artists">

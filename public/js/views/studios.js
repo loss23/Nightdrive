@@ -15,7 +15,7 @@ export async function list(ctx) {
   const rows = studios.map(s => ({ s, d: distanceMiles(loc, s), r: rooms[s.id].filter(r => r.active !== false) })).sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9));
   ctx.main.innerHTML = String(html`<section class="page">
     <h1 class="poster">Studios</h1>
-    <p class="lede">Book a room by the hour.</p>
+    <p class="lede">Recording studios near you. Look through their rooms and gear, and book by the hour.</p>
     <ul class="studios">${rows.map(({ s, d, r }) => html`<li><a href="#/studio/${s.id}">
       ${avatar(s.name, s.photoURL, 'sq')}
       <span class="sinfo"><b>${s.name}</b><span class="muted">${s.address || s.city}${d != null ? `, ${fmt.miles(d)}` : ''}</span>

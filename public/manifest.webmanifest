@@ -1,7 +1,7 @@
 {
   "name": "Nightdrive by RMP",
   "short_name": "Nightdrive",
-  "description": "Find local shows, follow artists and book studio time.",
+  "description": "Find shows and buy tickets, follow independent artists, promote your music and book studio time.",
   "start_url": "./#/",
   "display": "standalone",
   "background_color": "#04030a",

@@ -976,3 +976,9 @@ h1 .verified { font-size: .5em; }
 /* Nightdrive mark in the header */
 .nd-mark { width: 36px; height: 36px; flex: none; filter: drop-shadow(0 0 10px rgba(255, 79, 163, .4)); }
 @media (max-width: 600px) { .nd-mark { width: 32px; height: 32px; } }
+
+/* About page */
+.about-roles { display: grid; gap: 16px; margin: 28px 0 8px; }
+.about-role ul { margin: 10px 0 0; padding-left: 1.2em; display: grid; gap: 6px; }
+.about-role .muted { margin: 4px 0 0; }
+.about-cta { flex-wrap: wrap; gap: 12px; margin-top: 28px; }
