@@ -573,3 +573,21 @@ test('group payout roles: only the owner, people with the payouts role and site 
   await h.checkout({ uid: 'f1', email: 'f@x.com' }, { kind: 'merch', items: [{ merchId: 'm1', qty: 1 }] });
   assert.equal(stripe.calls.sessions.at(-1)._account, acct);
 });
+
+test('ad measurement opt-out: no Meta events at checkout or purchase, for Nightdrive or the coordinator', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [], calls = [];
+  const fx = async (url, init) => { calls.push(url); return { ok: true, status: 200, text: async () => '' }; };
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: '', now: () => NOW, fetch: fx, meta: { pixelId: '123', token: 'tok', send: async b => sent.push(b) } });
+  db.put('artists/co1', { name: 'Lakeside', kind: 'organizer' });
+  db.put('payouts/co1', { stripeAccountId: 'acct_co', ready: true });
+  db.put('integrations/co1', { metaPixelId: '999999999', hasMetaToken: true, webhookUrl: '', webhookEvents: [] });
+  db.put('integrationSecrets/co1', { metaToken: 'x'.repeat(30) });
+  db.put('shows/s1', { artistId: 'co1', hostKind: 'organizer', title: 'Show', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 1000, capacity: 0, sold: 0 });
+  await h.checkout({ uid: 'f1', name: 'Jay', email: 'j@x.com', ip: '1.2.3.4', ua: 'UA' }, { kind: 'ticket', showId: 's1', qty: 1, meta: { optOut: true } });
+  const sess = stripe.calls.sessions.at(-1);
+  assert.equal(sess.metadata.m_no, '1');
+  assert.equal(sess.metadata.m_ip, undefined);
+  await h.handleEvent({ type: 'checkout.session.completed', account: 'acct_co', data: { object: { ...sess, id: 'cs_o', payment_status: 'paid', amount_total: 1000, payment_intent: 'pi_o', customer_details: { email: 'j@x.com' } } } });
+  assert.equal(sent.length, 0);
+  assert.equal(calls.filter(u => u.includes('graph.facebook.com')).length, 0);
+});

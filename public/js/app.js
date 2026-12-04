@@ -86,6 +86,7 @@ const routes = [
   [/^\/admin$/, admin.page],
   [/^\/tonight$/, tonight.page],
   [/^\/terms$/, legal.terms],
+  [/^\/privacy$/, legal.privacy],
   [/^\/about$/, about],
   [/^\/groups\/new$/, gm.create],
   [/^\/group\/([a-z0-9-]+)\/manage$/, gm.manage],

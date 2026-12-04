@@ -26,7 +26,7 @@ export async function signin(ctx) {
         ${field('Password', html`<input name="pass" type="password" required minlength="6" autocomplete="current-password">`)}
         <button class="btn wide" id="go">Sign in</button>
       </form>`}
-    <p class="small muted center agree">By continuing, you agree to the <a href="#/terms">Terms of Use</a>.</p>
+    <p class="small muted center agree">By continuing, you agree to the <a href="#/terms">Terms of Use</a>. See how we handle your information in our <a href="#/privacy">Privacy Policy</a>.</p>
   </section>`);
 
   if (ctx.api.demo) {
@@ -153,7 +153,8 @@ function setupSteps(ctx, roles, stay = false) {
         busy(e.submitter, async () => {
           const g = await placeFrom(e.target.q);
           if (!g) throw new Error('Couldn’t find that place. Try a city name.');
-          await ctx.api.saveUser({ city: g.city, lat: g.lat, lng: g.lng });
+          // saved approximately (about a kilometer), as the Privacy Policy says
+          await ctx.api.saveUser({ city: g.city, lat: Math.round(g.lat * 100) / 100, lng: Math.round(g.lng * 100) / 100 });
           localStorage.setItem('bl_loc', JSON.stringify({ ...g, radius: 25 }));
           await ctx.refresh();
           next();

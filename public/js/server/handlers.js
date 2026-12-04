@@ -184,16 +184,18 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   const clip = (v, n) => String(v || '').slice(0, n);
   function metaCtx(user, data) {
     const m = data.meta || {};
+    // optOut: the buyer turned off ad measurement (Global Privacy Control or the switch in their account)
+    if (m.optOut) return { optOut: true };
     return { eventId: clip(m.eventId, 80), fbp: clip(m.fbp, 200), fbc: clip(m.fbc, 300), url: clip(m.url, 300), ip: clip(user.ip, 60), ua: clip(user.ua, 400) };
   }
   // kept on the Stripe session when a pixel is in use (Nightdrive's, or the event coordinator's, whose page sent it)
-  const metaMeta = c => (meta?.pixelId || c.eventId ? { m_fbp: c.fbp, m_fbc: c.fbc, m_url: c.url, m_ip: c.ip, m_ua: c.ua } : {});
+  const metaMeta = c => (c.optOut ? { m_no: '1' } : meta?.pixelId || c.eventId ? { m_fbp: c.fbp, m_fbc: c.fbc, m_url: c.url, m_ip: c.ip, m_ua: c.ua } : {});
   const SID = '&sid={CHECKOUT_SESSION_ID}';
 
   async function checkout(user, data) {
     const r = data.kind === 'booking' ? await bookingCheckout(user, data) : data.kind === 'ticket' ? await ticketCheckout(user, data)
       : data.kind === 'merch' ? await merchCheckout(user, data) : fail('invalid-argument', 'Unknown checkout type.');
-    if (r?.url && r.value) {
+    if (r?.url && r.value && !data.meta?.optOut) {
       const c = metaCtx(user, data);
       await metaEvent('InitiateCheckout', { ...c, eventId: c.eventId || undefined, email: user.email, uid: user.uid, value: r.value, contentIds: r.contentIds || [], numItems: r.numItems });
     }
@@ -377,7 +379,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         tx.set(marker, { kind: o.metadata?.kind || '', uid: o.metadata?.uid || '', amount: o.amount_total, paymentIntent: o.payment_intent, at: ts() });
         return true;
       });
-      if (first) {
+      if (first && o.metadata?.m_no !== '1') {
         const m = o.metadata || {};
         await metaEvent('Purchase', { eventId: `purchase_${o.id}`, email: o.customer_details?.email || o.customer_email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc,
           url: m.m_url, value: o.amount_total, contentIds: String(m.m_ids || '').split(',').filter(Boolean), numItems: Number(m.m_n) || undefined, contentType: m.kind === 'booking' ? 'service' : 'product' });
@@ -437,7 +439,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
         event: eventInfo(show), order: { session_id: o.id, quantity: qty, amount: o.amount_total / 100, currency: o.currency || 'usd', ticket_codes: codes },
         ...(f.has('buyer_name') || f.has('buyer_email') ? { buyer: { ...(f.has('buyer_name') ? { name: m.name || '' } : {}), ...(f.has('buyer_email') ? { email } : {}) } } : {}),
         ...(f.has('event_totals') ? { totals: totals(show) } : {}),
-      }), { eventId: `purchase_${o.id}`, email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc, url: m.m_url, value: o.amount_total, contentIds: [show.id], numItems: qty });
+      }), m.m_no === '1' ? null : { eventId: `purchase_${o.id}`, email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc, url: m.m_url, value: o.amount_total, contentIds: [show.id], numItems: qty });
     }
     return codes;
   }

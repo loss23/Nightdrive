@@ -170,7 +170,8 @@ export async function home(ctx, params) {
       const g = await placeFrom(e.target.q);
       if (!g) throw new Error('Couldn’t find that place. Try a city name.');
       useLoc(g);
-      if (ctx.user) ctx.api.saveUser({ city: g.city, lat: g.lat, lng: g.lng }).catch(() => {});
+      // saved approximately (about a kilometer), as the Privacy Policy says
+      if (ctx.user) ctx.api.saveUser({ city: g.city, lat: Math.round(g.lat * 100) / 100, lng: Math.round(g.lng * 100) / 100 }).catch(() => {});
     });
   };
   $('#geo').onclick = e => busy(e.currentTarget, async () => useLoc(await myLocation()));

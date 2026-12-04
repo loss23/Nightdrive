@@ -7,7 +7,13 @@ import * as cfg from '../firebase-config.js';
 
 const valid = id => /^\d{6,20}$/.test(String(id || ''));
 const SITE = String(cfg.metaPixelId || '').trim();
-export const on = valid(SITE);
+// Opting out of ad measurement: the browser's Global Privacy Control signal, or the switch in
+// My stuff → Account. Then no pixel loads and the server sends Meta nothing about this person.
+export const gpc = () => navigator.globalPrivacyControl === true;
+export const optedOut = () => { try { return gpc() || localStorage.getItem('nd_ads_off') === '1'; } catch { return gpc(); } };
+export function setAdsOff(off) { try { off ? localStorage.setItem('nd_ads_off', '1') : localStorage.removeItem('nd_ads_off'); } catch { /* ignore */ } }
+const OUT = optedOut();
+export const on = valid(SITE) && !OUT;
 const inited = new Set(); // coordinator pixels loaded so far
 let active = []; // coordinator pixels for the page being shown
 let loaded = false;
@@ -35,6 +41,7 @@ const dollars = cents => Math.round(cents || 0) / 100;
 
 // an event coordinator's own pixel, on their event pages
 export function addPixel(id) {
+  if (OUT) return;
   id = String(id || '').trim();
   if (!valid(id) || id === SITE || active.includes(id)) return;
   load();
@@ -66,6 +73,7 @@ export function addToCart({ id, name, value = 0 }) {
 export function instrument(api) {
   const checkout = api.checkout, signUp = api.signUpEmail;
   api.checkout = async data => {
+    if (OUT) return checkout({ ...data, meta: { optOut: true } }); // tells the server not to send Meta anything either
     if (!any()) return checkout(data);
     const eventId = `ic_${rid()}`;
     const r = await checkout({ ...data, meta: { eventId, fbp: decodeURIComponent(cookie('_fbp')), fbc: fbc(), url: location.href.slice(0, 300) } });
