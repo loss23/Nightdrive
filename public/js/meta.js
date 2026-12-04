@@ -1,24 +1,47 @@
 // Meta Pixel (browser side). Works with the Conversions API in the Worker: both send the same event IDs,
-// so Meta counts each checkout and sale once. Does nothing until metaPixelId is set in firebase-config.js.
+// so Meta counts each checkout and sale once.
+// Two kinds of pixel: Nightdrive's own (metaPixelId in firebase-config.js, on every page) and an event
+// coordinator's (added on their event pages, and carried to the thank-you page for the purchase).
+// Nothing loads until there is a pixel.
 import * as cfg from '../firebase-config.js';
 
-const PIXEL = String(cfg.metaPixelId || '').trim();
-export const on = /^\d{6,20}$/.test(PIXEL);
+const valid = id => /^\d{6,20}$/.test(String(id || ''));
+const SITE = String(cfg.metaPixelId || '').trim();
+export const on = valid(SITE);
+const inited = new Set(); // coordinator pixels loaded so far
+let active = []; // coordinator pixels for the page being shown
+let loaded = false;
 
-if (on) {
+function load() {
+  if (loaded) return;
+  loaded = true;
   /* Meta's standard loader */
   !function (f, b, e, v, n, t, s) {
     if (f.fbq) return; n = f.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); };
     if (!f._fbq) f._fbq = n; n.push = n; n.loaded = !0; n.version = '2.0'; n.queue = [];
     t = b.createElement(e); t.async = !0; t.src = v; s = b.getElementsByTagName(e)[0]; s.parentNode.insertBefore(t, s);
   }(window, document, 'script', 'https://connect.facebook.net/en_US/fbevents.js');
-  window.fbq('init', PIXEL);
 }
+if (on) { load(); window.fbq('init', SITE); }
 
-const fbq = (...a) => { if (on) try { window.fbq(...a); } catch { /* an ad blocker shouldn't break the page */ } };
+const any = () => on || active.length > 0;
+const fbq = (...a) => { try { window.fbq(...a); } catch { /* an ad blocker shouldn't break the page */ } };
+// each event goes to Nightdrive's pixel and only the coordinator pixels of the page being shown
+const send = (name, params, opts) => { if (on) fbq('trackSingle', SITE, name, params, opts); active.forEach(id => fbq('trackSingle', id, name, params, opts)); };
+export function newPage() { active = []; }
 const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
 const cookie = n => (document.cookie.match(new RegExp('(?:^|; )' + n + '=([^;]*)')) || [])[1] || '';
 const dollars = cents => Math.round(cents || 0) / 100;
+
+// an event coordinator's own pixel, on their event pages
+export function addPixel(id) {
+  id = String(id || '').trim();
+  if (!valid(id) || id === SITE || active.includes(id)) return;
+  load();
+  if (!inited.has(id)) { fbq('init', id); inited.add(id); }
+  active.push(id);
+  fbq('trackSingle', id, 'PageView');
+}
 
 // the ad-click id: Meta puts fbclid on links from ads; keep it as the _fbc cookie if the pixel hasn't yet
 function fbc() {
@@ -31,38 +54,40 @@ function fbc() {
   return v;
 }
 
-export function pageView() { fbq('track', 'PageView'); }
+export function pageView() { if (on) fbq('trackSingle', SITE, 'PageView'); }
 export function viewContent({ id, name, value = 0, type = 'product' }) {
-  fbq('track', 'ViewContent', { content_ids: [String(id)], content_name: name, content_type: type, value: dollars(value), currency: 'USD' });
+  send('ViewContent', { content_ids: [String(id)], content_name: name, content_type: type, value: dollars(value), currency: 'USD' });
 }
 export function addToCart({ id, name, value = 0 }) {
-  fbq('track', 'AddToCart', { content_ids: [String(id)], content_name: name, content_type: 'product', value: dollars(value), currency: 'USD' });
+  send('AddToCart', { content_ids: [String(id)], content_name: name, content_type: 'product', value: dollars(value), currency: 'USD' });
 }
 
 // wraps the api so every checkout and sign-up reports itself, wherever the button is
 export function instrument(api) {
-  if (!on) return api;
   const checkout = api.checkout, signUp = api.signUpEmail;
   api.checkout = async data => {
+    if (!any()) return checkout(data);
     const eventId = `ic_${rid()}`;
     const r = await checkout({ ...data, meta: { eventId, fbp: decodeURIComponent(cookie('_fbp')), fbc: fbc(), url: location.href.slice(0, 300) } });
     if (r?.url && r.value) {
-      fbq('track', 'InitiateCheckout', { value: dollars(r.value), currency: 'USD', content_ids: (r.contentIds || []).map(String), num_items: r.numItems, content_type: data.kind === 'booking' ? 'service' : 'product' }, { eventID: eventId });
-      // remembered for the thank-you page, which fires the matching Purchase
-      try { sessionStorage.setItem('nd_meta_buy', JSON.stringify({ kind: data.kind, value: r.value, ids: r.contentIds || [], n: r.numItems })); } catch { /* ignore */ }
+      send('InitiateCheckout', { value: dollars(r.value), currency: 'USD', content_ids: (r.contentIds || []).map(String), num_items: r.numItems, content_type: data.kind === 'booking' ? 'service' : 'product' }, { eventID: eventId });
+      // remembered for the thank-you page, which fires the matching Purchase (to the same pixels)
+      try { sessionStorage.setItem('nd_meta_buy', JSON.stringify({ kind: data.kind, value: r.value, ids: r.contentIds || [], n: r.numItems, pixels: [...active] })); } catch { /* ignore */ }
     }
     return r;
   };
-  if (signUp) api.signUpEmail = async (...a) => { const r = await signUp(...a); fbq('track', 'CompleteRegistration'); return r; };
+  if (signUp) api.signUpEmail = async (...a) => { const r = await signUp(...a); if (on) fbq('trackSingle', SITE, 'CompleteRegistration'); return r; };
   return api;
 }
 
 // thank-you page: one Purchase per Stripe session, same event ID the Worker sends from the webhook
 export function purchase(sid) {
-  if (!on || !sid || sid.includes('{')) return;
-  const key = `nd_meta_p_${sid}`;
-  try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch { /* ignore */ }
+  if (!sid || sid.includes('{')) return;
   let b = {};
-  try { b = JSON.parse(sessionStorage.getItem('nd_meta_buy')) || {}; sessionStorage.removeItem('nd_meta_buy'); } catch { /* ignore */ }
-  fbq('track', 'Purchase', { value: dollars(b.value), currency: 'USD', content_ids: (b.ids || []).map(String), num_items: b.n, content_type: b.kind === 'booking' ? 'service' : 'product' }, { eventID: `purchase_${sid}` });
+  try { b = JSON.parse(sessionStorage.getItem('nd_meta_buy')) || {}; } catch { /* ignore */ }
+  (b.pixels || []).forEach(addPixel);
+  if (!any()) return;
+  const key = `nd_meta_p_${sid}`;
+  try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); sessionStorage.removeItem('nd_meta_buy'); } catch { /* ignore */ }
+  send('Purchase', { value: dollars(b.value), currency: 'USD', content_ids: (b.ids || []).map(String), num_items: b.n, content_type: b.kind === 'booking' ? 'service' : 'product' }, { eventID: `purchase_${sid}` });
 }

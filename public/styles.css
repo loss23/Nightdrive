@@ -986,3 +986,13 @@ h1 .verified { font-size: .5em; }
 /* My stuff → Account */
 .acct-links { max-width: 680px; }
 .acct-links .linklist { display: grid; gap: 8px; margin: 10px 0 0; }
+
+/* Sales data (event coordinators) */
+fieldset.checks { border: 0; margin: 4px 0 14px; padding: 0; display: grid; gap: 8px; }
+fieldset.checks legend { font-weight: 700; margin-bottom: 8px; padding: 0; }
+fieldset.checks .check { font-weight: 500; }
+code.secret { font-size: 13px; background: var(--well); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+.howto { max-width: 680px; }
+.howto summary { cursor: pointer; font-weight: 700; }
+.howto pre.code { background: var(--well); border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
+.small.bad { color: var(--bad); }

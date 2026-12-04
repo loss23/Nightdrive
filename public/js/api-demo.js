@@ -24,7 +24,8 @@ const stripe = {
   checkout: { sessions: { create: async o => { const id = 'cs_' + rid(); db.put(`demo_sessions/${id}`, { ...o, id, uid }); return { id, url: `#/demo-pay/${id}` }; } } },
   refunds: { create: async o => { db.put(`demo_refunds/${rid()}`, o); return { id: 're_' + rid() }; } },
 };
-const server = makeHandlers({ db, stripe, FieldValue, appUrl: '', adminEmails: 'demo-artist@demo.nightdrive' });
+// demo: webhooks and Meta calls are pretend, nothing leaves the browser
+const server = makeHandlers({ db, stripe, FieldValue, appUrl: '', adminEmails: 'demo-artist@demo.nightdrive', fetch: async () => ({ ok: true, status: 200, text: async () => '' }) });
 
 const all = (col, pred = () => true) => [...db.store.entries()]
   .filter(([p]) => p.startsWith(col + '/') && p.split('/').length === 2)
@@ -187,6 +188,9 @@ export const api = {
   feeBreak: async key => one(`fees/${key}`),
   listFeeBreaks: async () => all('fees'),
   setFees: s(async data => server.setFees(user(), data)),
+  myIntegrations: async () => one(`integrations/${need()}`),
+  saveIntegrations: s(async data => server.saveIntegrations(user(), data)),
+  testIntegration: s(async () => server.testIntegration(user())),
   listBans: async () => all('bans').sort((a, b) => toMs(b.at) - toMs(a.at)),
   myBan: async id => one(`bans/${id}`),
 

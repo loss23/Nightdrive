@@ -485,3 +485,59 @@ test('price breaks: admins lower a seller’s fee (never raise it), checkout use
   assert.deepEqual(await h.setFees({ uid: 'boss' }, { key: 'art1' }), { cleared: true });
   assert.equal(db.read('fees/art1'), undefined);
 });
+
+test('coordinator integrations: own webhook (signed, chosen fields) and own Meta Pixel on each sale, check-in and cancel', async () => {
+  const db = makeDb(), stripe = makeStripe(), calls = [];
+  const fx = async (url, init) => { calls.push({ url, init, body: JSON.parse(init.body) }); return { ok: true, status: 200, text: async () => '' }; };
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://app.test', now: () => NOW, fetch: fx });
+  db.put('artists/co1', { name: 'Lakeside Nights', kind: 'organizer' });
+  db.put('artists/art1', { name: 'Nova' });
+  db.put('payouts/co1', { stripeAccountId: 'acct_co', ready: true });
+  db.put('shows/s1', { artistId: 'co1', artistName: 'Lakeside Nights', hostKind: 'organizer', title: 'Showcase', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 1500, capacity: 100, sold: 0 });
+  const co = { uid: 'co1', email: 'c@x.com' };
+  await assert.rejects(h.saveIntegrations({ uid: 'art1' }, { webhookUrl: 'https://hooks.example.com/x' }), /event coordinators/);
+  await assert.rejects(h.saveIntegrations(co, { webhookUrl: 'http://hooks.example.com/x' }), /https/);
+  await assert.rejects(h.saveIntegrations(co, { webhookUrl: 'https://127.0.0.1/x' }), /public address/);
+  await assert.rejects(h.saveIntegrations(co, { metaPixelId: 'abc' }), /Pixel ID/);
+  const saved = await h.saveIntegrations(co, { metaPixelId: '1234567890', metaToken: 'EAAB' + 'x'.repeat(40), webhookUrl: 'https://hooks.example.com/x',
+    webhookEvents: ['ticket.purchased', 'ticket.checked_in', 'event.cancelled', 'bogus'], webhookFields: ['buyer_name', 'event_totals'] });
+  assert.match(saved.webhookSecret, /^ndsec_/);
+  assert.equal(db.read('integrations/co1').hasMetaToken, true);
+  assert.equal(db.read('integrations/co1').metaToken, undefined); // the token lives only in integrationSecrets
+  assert.deepEqual(db.read('integrations/co1').webhookEvents, ['ticket.purchased', 'ticket.checked_in', 'event.cancelled']);
+  assert.equal(db.read('artists/co1').metaPixelId, '1234567890');
+  // a sale
+  await h.checkout({ uid: 'f1', name: 'Jay', email: 'jay@x.com' }, { kind: 'ticket', showId: 's1', qty: 2 });
+  const sess = stripe.calls.sessions.at(-1);
+  await h.handleEvent({ type: 'checkout.session.completed', account: 'acct_co', data: { object: { ...sess, id: sess.id || 'cs_9', payment_status: 'paid', amount_total: 3000, currency: 'usd', payment_intent: 'pi_9', customer_details: { email: 'jay@x.com' } } } });
+  const hook = calls.find(c => c.url === 'https://hooks.example.com/x' && c.body.type === 'ticket.purchased');
+  assert.ok(hook);
+  assert.equal(hook.body.data.order.quantity, 2);
+  assert.equal(hook.body.data.order.amount, 30);
+  assert.equal(hook.body.data.buyer.name, 'Jay');
+  assert.equal(hook.body.data.buyer.email, undefined); // not chosen
+  assert.equal(hook.body.data.totals.tickets_sold, 2);
+  const [, t, v1] = hook.init.headers['X-Nightdrive-Signature'].match(/^t=(\d+),v1=([0-9a-f]{64})$/);
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(saved.webhookSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const want = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${t}.${hook.init.body}`)))].map(x => x.toString(16).padStart(2, '0')).join('');
+  assert.equal(v1, want);
+  const metaCall = calls.find(c => c.url.startsWith('https://graph.facebook.com/v21.0/1234567890/events'));
+  assert.ok(metaCall);
+  assert.equal(metaCall.body.data[0].event_name, 'Purchase');
+  assert.equal(metaCall.body.data[0].event_id, `purchase_${sess.id || 'cs_9'}`);
+  assert.equal(db.read('integrations/co1').lastDelivery.ok, true);
+  // check-in and cancel
+  const tk = (await db.collection('tickets').where('showId', '==', 's1').get()).docs[0];
+  await h.checkIn(co, { code: tk.id, showId: 's1' });
+  assert.ok(calls.some(c => c.body.type === 'ticket.checked_in' && c.body.data.ticket_code === tk.id));
+  await h.cancelShow(co, { showId: 's1' });
+  assert.ok(calls.some(c => c.body.type === 'event.cancelled'));
+  // a broken webhook never breaks a sale
+  const h2 = makeHandlers({ db, stripe, FieldValue, appUrl: '', now: () => NOW, fetch: async () => { throw new Error('down'); } });
+  db.put('shows/s2', { artistId: 'co1', hostKind: 'organizer', title: 'Two', venue: 'Hall', startsAt: NOW + 6 * 86400e3, price: 1000, capacity: 0, sold: 0 });
+  await h2.checkout({ uid: 'f2', name: 'Al', email: 'a@x.com' }, { kind: 'ticket', showId: 's2', qty: 1 });
+  const s2 = stripe.calls.sessions.at(-1);
+  const out = await h2.handleEvent({ type: 'checkout.session.completed', account: 'acct_co', data: { object: { ...s2, id: 'cs_10', payment_status: 'paid', amount_total: 1000, payment_intent: 'pi_10' } } });
+  assert.notEqual(out, 'refunded');
+  assert.equal(db.read('integrations/co1').lastDelivery.ok, false);
+});

@@ -175,6 +175,7 @@ async function route() {
     ctx.stale = () => my !== seq;
     // views either return html or render into ctx.main themselves (and wire up events)
     main.innerHTML = '<p class="loading">Loading…</p>';
+    meta.newPage(); // coordinator pixels only see their own event pages
     try {
       const out = await view(ctx, params, ...m.slice(1));
       if (my !== seq) return;

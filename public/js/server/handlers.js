@@ -6,7 +6,7 @@ import * as L from '../logic.js';
 
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
 
-export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', listAuthUsers = null, meta = null }) {
+export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', listAuthUsers = null, meta = null, fetch: fx = globalThis.fetch }) {
   const inc = n => FieldValue.increment(n);
   const ts = () => FieldValue.serverTimestamp();
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
@@ -135,8 +135,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(v).trim().toLowerCase()));
     return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
   };
-  async function metaEvent(name, { eventId, email, uid, ip, ua, fbp, fbc, url, value, contentIds = [], numItems, contentType = 'product' }) {
-    if (!meta?.pixelId || !meta?.token || !meta.send) return;
+  async function metaEvent(name, { eventId, email, uid, ip, ua, fbp, fbc, url, value, contentIds = [], numItems, contentType = 'product' }, target = meta) {
+    if (!target?.pixelId || !target?.token || !target.send) return;
     try {
       const user_data = {};
       if (email) user_data.em = [await sha(email)];
@@ -148,7 +148,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       const ev = { event_name: name, event_time: Math.floor(now() / 1000), event_id: eventId, action_source: 'website',
         event_source_url: url || appUrl || undefined, user_data,
         custom_data: { currency: 'usd', value: Math.round(value || 0) / 100, content_type: contentType, content_ids: contentIds.map(String), ...(numItems ? { num_items: numItems } : {}) } };
-      await meta.send({ data: [ev], ...(meta.testCode ? { test_event_code: meta.testCode } : {}) });
+      await target.send({ data: [ev], ...(target.testCode ? { test_event_code: target.testCode } : {}) });
     } catch (e) { console.warn('Meta Conversions API:', e.message); }
   }
   // what the browser told us at checkout, kept on the Stripe session for the purchase event later
@@ -157,7 +157,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     const m = data.meta || {};
     return { eventId: clip(m.eventId, 80), fbp: clip(m.fbp, 200), fbc: clip(m.fbc, 300), url: clip(m.url, 300), ip: clip(user.ip, 60), ua: clip(user.ua, 400) };
   }
-  const metaMeta = c => (meta?.pixelId ? { m_fbp: c.fbp, m_fbc: c.fbc, m_url: c.url, m_ip: c.ip, m_ua: c.ua } : {});
+  // kept on the Stripe session when a pixel is in use (Nightdrive's, or the event coordinator's, whose page sent it)
+  const metaMeta = c => (meta?.pixelId || c.eventId ? { m_fbp: c.fbp, m_fbc: c.fbc, m_url: c.url, m_ip: c.ip, m_ua: c.ua } : {});
   const SID = '&sid={CHECKOUT_SESSION_ID}';
 
   async function checkout(user, data) {
@@ -395,6 +396,15 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     const unit = Math.round(o.amount_total / qty);
     const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
+    const show = await get(`shows/${o.metadata.showId}`);
+    if (show?.hostKind === 'organizer') {
+      const m = o.metadata || {}, email = o.customer_details?.email || o.customer_email || '';
+      await deliver(show.artistId, 'ticket.purchased', async f => ({
+        event: eventInfo(show), order: { session_id: o.id, quantity: qty, amount: o.amount_total / 100, currency: o.currency || 'usd', ticket_codes: codes },
+        ...(f.has('buyer_name') || f.has('buyer_email') ? { buyer: { ...(f.has('buyer_name') ? { name: m.name || '' } : {}), ...(f.has('buyer_email') ? { email } : {}) } } : {}),
+        ...(f.has('event_totals') ? { totals: totals(show) } : {}),
+      }), { eventId: `purchase_${o.id}`, email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc, url: m.m_url, value: o.amount_total, contentIds: [show.id], numItems: qty });
+    }
     return codes;
   }
 
@@ -453,7 +463,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     if (show.artistId !== user.uid && !(await canScan(user.uid, show.artistId, showId)))
       fail('permission-denied', 'You’re not on the door team for this show. Ask the artist for a door link.');
     const tRef = db.doc(`tickets/${code}`);
-    return db.runTransaction(async tx => {
+    const res = await db.runTransaction(async tx => {
       const t = await tx.get(tRef);
       if (!t.exists || t.data().showId !== showId) return { ok: false, reason: 'No ticket with that code for this show.' };
       const tk = t.data();
@@ -463,6 +473,11 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1) });
       return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', checkedIn: (show.checkedIn || 0) + 1 };
     });
+    if (res.ok && show.hostKind === 'organizer') await deliver(show.artistId, 'ticket.checked_in', async f => ({
+      event: eventInfo({ ...show, id: showId }), ticket_code: code, guest_list: !!res.vip,
+      ...(f.has('buyer_name') ? { buyer: { name: res.fanName || '' } } : {}), ...(f.has('event_totals') ? { totals: { ...totals(show), checked_in: res.checkedIn } } : {}),
+    }));
+    return res;
   }
 
   async function cancelShow(user, { showId }) {
@@ -479,6 +494,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       if (t.paymentIntent && !refunded.has(t.paymentIntent)) { await refund(t.paymentIntent, t.stripeAccount || fallbackAcct); refunded.add(t.paymentIntent); }
       await d.ref.update({ status: 'refunded' });
     }
+    if (show.hostKind === 'organizer') await deliver(show.artistId, 'event.cancelled', async () => ({ event: eventInfo({ ...show, id: showId }), refunded_payments: refunded.size, tickets_refunded: tickets.size }));
     return { refundedPayments: refunded.size, tickets: tickets.size };
   }
 
@@ -739,6 +755,101 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { admin: true };
   }
 
+  // ---------- event coordinator integrations ----------
+  // A coordinator can send their own events' sales to their own Meta Pixel / Conversions API, and to a webhook
+  // (Zapier, Make, Google Sheets, their own server). Settings: integrations/{uid} (they can read it);
+  // the Meta token: integrationSecrets/{uid} (server only). Deliveries never block or break a sale.
+  const HOOK_EVENTS = ['ticket.purchased', 'ticket.checked_in', 'event.cancelled'];
+  const HOOK_FIELDS = ['buyer_name', 'buyer_email', 'event_totals'];
+  const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+  const newSecret = () => 'ndsec_' + hex(crypto.getRandomValues(new Uint8Array(24)));
+  const hmac = async (secret, msg) => {
+    const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return hex(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg)));
+  };
+  function okHookUrl(u) {
+    try {
+      const x = new URL(u);
+      if (x.protocol !== 'https:' || x.username || x.password || u.length > 500) return false;
+      const h = x.hostname.toLowerCase();
+      return !(h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^(\d+\.){3}\d+$/.test(h) || h.includes(':'));
+    } catch { return false; }
+  }
+  const withTimeout = (p, ms = 4000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timed out')), ms))]);
+  const graphTarget = (pixelId, token, testCode) => ({ pixelId, token, testCode, send: async body => {
+    const r = await withTimeout(fx(`https://graph.facebook.com/v21.0/${encodeURIComponent(pixelId)}/events?access_token=${encodeURIComponent(token)}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+    if (!r.ok) throw new Error(`Meta returned ${r.status}`);
+  } });
+
+  async function saveIntegrations(user, d = {}) {
+    const a = await get(`artists/${user.uid}`);
+    if (!a || a.kind !== 'organizer') fail('permission-denied', 'Sales tracking is for event coordinators.');
+    const pixel = String(d.metaPixelId || '').trim();
+    if (pixel && !/^\d{6,20}$/.test(pixel)) fail('invalid-argument', 'A Meta Pixel ID is a number, 6 to 20 digits. Find it in Meta Events Manager.');
+    const url = String(d.webhookUrl || '').trim();
+    if (url && !okHookUrl(url)) fail('invalid-argument', 'The web address has to start with https:// and be a public address.');
+    const cur = (await get(`integrations/${user.uid}`)) || {};
+    const sec = (await get(`integrationSecrets/${user.uid}`)) || {};
+    let token = sec.metaToken || '';
+    if (d.metaToken === null || !pixel) token = '';
+    else if (typeof d.metaToken === 'string' && d.metaToken.trim()) {
+      token = d.metaToken.trim();
+      if (token.length < 20 || token.length > 600 || /\s/.test(token)) fail('invalid-argument', 'That doesn’t look like a Conversions API access token. Copy it again from Events Manager.');
+    }
+    let secret = cur.webhookSecret || '';
+    if (!url) secret = ''; else if (!secret || d.rotateSecret) secret = newSecret();
+    await db.doc(`integrationSecrets/${user.uid}`).set({ metaToken: token, updatedAt: ts() });
+    await db.doc(`integrations/${user.uid}`).set({
+      metaPixelId: pixel, hasMetaToken: !!token, metaTestCode: String(d.metaTestCode || '').trim().slice(0, 40),
+      webhookUrl: url, webhookEvents: (d.webhookEvents || []).filter(e => HOOK_EVENTS.includes(e)), webhookFields: (d.webhookFields || []).filter(f => HOOK_FIELDS.includes(f)),
+      webhookSecret: secret, lastDelivery: cur.lastDelivery || null, updatedAt: ts(),
+    });
+    // public, so the coordinator's event pages load their pixel in the browser
+    if ((a.metaPixelId || '') !== pixel) await db.doc(`artists/${user.uid}`).update({ metaPixelId: pixel });
+    return { ok: true, webhookSecret: secret };
+  }
+
+  async function postHook(uid, integ, type, data) {
+    const body = JSON.stringify({ id: `evt_${hex(crypto.getRandomValues(new Uint8Array(10)))}`, type, created: new Date(now()).toISOString(), data });
+    const t = Math.floor(now() / 1000);
+    let status = 0, ok = false;
+    try {
+      const r = await withTimeout(fx(integ.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'Nightdrive-Webhooks/1',
+        'X-Nightdrive-Event': type, 'X-Nightdrive-Signature': `t=${t},v1=${await hmac(integ.webhookSecret, `${t}.${body}`)}` }, body }));
+      status = r.status; ok = r.ok;
+    } catch (e) { status = 0; }
+    await db.doc(`integrations/${uid}`).update({ lastDelivery: { type, status, ok, at: new Date(now()).toISOString() } }).catch(() => {});
+    return { ok, status };
+  }
+
+  const eventInfo = show => ({ id: show.id, title: show.title, starts_at: new Date(L.toMs(show.startsAt)).toISOString(), venue: show.venue || '', city: show.city || '', url: `${appUrl}/#/show/${show.id}` });
+  const totals = show => ({ tickets_sold: show.sold || 0, capacity: show.capacity || 0, gross: (show.gross || 0) / 100, checked_in: show.checkedIn || 0 });
+
+  // send one update for a coordinator's event, to their webhook and (for sales) their Meta Pixel
+  async function deliver(artistId, type, build, metaPurchase) {
+    try {
+      const integ = await get(`integrations/${artistId}`);
+      if (!integ) return;
+      const jobs = [];
+      if (integ.webhookUrl && integ.webhookSecret && (integ.webhookEvents || []).includes(type)) jobs.push(postHook(artistId, integ, type, await build(new Set(integ.webhookFields || []))));
+      if (metaPurchase && integ.metaPixelId && integ.hasMetaToken) {
+        const sec = await get(`integrationSecrets/${artistId}`);
+        if (sec?.metaToken) jobs.push(metaEvent('Purchase', metaPurchase, graphTarget(integ.metaPixelId, sec.metaToken, integ.metaTestCode)));
+      }
+      await Promise.all(jobs);
+    } catch (e) { console.warn('coordinator delivery:', e.message); }
+  }
+
+  async function testIntegration(user) {
+    const integ = await get(`integrations/${user.uid}`);
+    if (!integ?.webhookUrl) fail('failed-precondition', 'Add a web address and save first.');
+    const r = await postHook(user.uid, integ, 'test', { message: 'Test from Nightdrive. Real updates look like this.', event: { id: 'example', title: 'Example event', starts_at: new Date(now() + 7 * 86400e3).toISOString(), venue: 'Example venue', city: '', url: appUrl },
+      order: { session_id: 'cs_test', quantity: 2, amount: 30, currency: 'usd' }, ...(integ.webhookFields?.includes('buyer_name') ? { buyer: { name: 'Sample Buyer', ...(integ.webhookFields.includes('buyer_email') ? { email: 'buyer@example.com' } : {}) } } : integ.webhookFields?.includes('buyer_email') ? { buyer: { email: 'buyer@example.com' } } : {}),
+      ...(integ.webhookFields?.includes('event_totals') ? { totals: { tickets_sold: 42, capacity: 200, gross: 630, checked_in: 0 } } : {}) });
+    return r;
+  }
+
   // ---------- price breaks (admins) ----------
   // key: a seller's uid (artist or studio) or group_{gid}. Empty values mean the standard fee.
   async function setFees(user, { key, ticketPct, merchPct, bookingPct, until, note } = {}) {
@@ -765,5 +876,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { ok: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration };
 }

@@ -53,7 +53,8 @@ service cloud.firestore {
         // event coordinators use an artist profile marked kind: 'organizer'
         && (!('kind' in incoming()) || incoming().kind in ['artist', 'organizer'])
         // a profile whose account type was switched off is kept but marked retired
-        && (!('retired' in incoming()) || incoming().retired is bool);
+        && (!('retired' in incoming()) || incoming().retired is bool)
+        && (!('metaPixelId' in incoming()) || incoming().metaPixelId == '' || (incoming().metaPixelId is string && incoming().metaPixelId.matches('^[0-9]{6,20}$')));
     }
     function validStudio(uid) {
       return nonEmpty(incoming().name) && incoming().ownerId == uid && optText('bio', 1500) && optText('address', 200)
@@ -350,6 +351,16 @@ service cloud.firestore {
         || (resource != null && resource.data.get('gid', null) != null && isGroupAdmin(resource.data.gid));
       allow list: if isAdmin();
       allow write: if false;
+    }
+
+    // event coordinators' sales tracking: settings they can read (set by the server, saveIntegrations);
+    // their Meta access token is server-only
+    match /integrations/{uid} {
+      allow get: if isMe(uid);
+      allow write: if false;
+    }
+    match /integrationSecrets/{uid} {
+      allow read, write: if false;
     }
 
     match /payments/{id} {

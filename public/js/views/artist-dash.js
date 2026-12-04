@@ -6,14 +6,14 @@ import { scanPanel, doorTab } from './door.js';
 
 const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
 // event coordinators: the desk is about events; no studio sessions tab
-const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['profile', 'Profile']];
+const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['stats', 'Stats'], ['data', 'Sales data'], ['merch', 'Merch'], ['profile', 'Profile']];
 const W = ctx => isCoordinator(ctx.artist) ? { show: 'event', Show: 'Event', shows: 'events', Shows: 'Events', addShow: 'Add an event' } : { show: 'show', Show: 'Show', shows: 'shows', Shows: 'Shows', addShow: 'Add a show' };
 
 export async function dash(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
   const tab = params.tab || 'shows';
-  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile }[tab] || shows;
+  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData }[tab] || shows;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
   const a = ctx.artist;
@@ -401,6 +401,88 @@ async function sessions(ctx) {
         const refund = startMs - Date.now() >= 48 * 3600e3;
         if (!await confirmBox(refund ? `Cancel this session? Your ${money(bk.deposit)} deposit will be refunded.` : `Cancel this session? It’s less than 48 hours away, so the ${money(bk.deposit)} deposit isn’t refunded.`, 'Cancel session', true)) return;
         busy(b, async () => { const r = await ctx.api.cancelBooking(bk.id); toast(r.refunded === 'full' ? 'Session cancelled. Deposit refunded.' : 'Session cancelled.'); ctx.go('#/dash?tab=sessions&keep=1'); });
+      });
+    },
+  };
+}
+
+// ---------- sales data (event coordinators) ----------
+// Their own Meta Pixel + Conversions API, a webhook to send each sale wherever they want, and a CSV download.
+const HOOK_EVENTS = [['ticket.purchased', 'A ticket is sold'], ['ticket.checked_in', 'A ticket is scanned at the door'], ['event.cancelled', 'An event is cancelled']];
+const HOOK_FIELDS = [['buyer_name', 'Buyer’s name'], ['buyer_email', 'Buyer’s email'], ['event_totals', 'Running totals for the event: tickets sold, capacity, sales and checked in']];
+const SAMPLE = JSON.stringify({ id: 'evt_3f9c1a…', type: 'ticket.purchased', created: '2026-12-12T02:14:09.000Z', data: {
+  event: { id: 'sh9', title: 'Lakeside Showcase: December', starts_at: '2026-12-13T02:00:00.000Z', venue: 'Thalia Hall', city: 'Chicago', url: 'https://nightdrive.life/#/show/sh9' },
+  order: { session_id: 'cs_live_…', quantity: 2, amount: 30, currency: 'usd', ticket_codes: ['K7Q2-9XPD', 'M3TR-6HVB'] },
+  buyer: { name: 'Jay Park', email: 'jay@example.com' }, totals: { tickets_sold: 63, capacity: 220, gross: 945, checked_in: 0 } } }, null, 2);
+
+async function salesData(ctx) {
+  if (!isCoordinator(ctx.artist)) return { html: empty('Sales tracking is for event coordinators.') };
+  const i = (await ctx.api.myIntegrations()) || {};
+  const evOn = new Set(i.webhookEvents || ['ticket.purchased']), fiOn = new Set(i.webhookFields || ['event_totals']);
+  const last = i.lastDelivery;
+  return {
+    html: html`<form class="card form" id="intForm">
+      <h2 class="h2 flush">Meta Pixel and Conversions API</h2>
+      <p class="muted">Send page views, checkouts and ticket sales for your events to your own Meta ads account, so you can measure and target your Facebook and Instagram ads. Nightdrive sends each sale from the buyer’s browser and from its server with matching IDs, so Meta counts it once.</p>
+      ${field('Pixel ID', html`<input name="metaPixelId" inputmode="numeric" maxlength="20" value="${i.metaPixelId || ''}" placeholder="1234567890123456">`, 'In Meta Events Manager: Data sources, then your pixel (dataset). The ID is the long number.')}
+      ${field('Conversions API access token', html`<input name="metaToken" type="password" autocomplete="off" spellcheck="false" placeholder="${i.hasMetaToken ? 'Saved. Paste a new one to replace it.' : 'Paste the token'}">`, 'In Events Manager: your dataset, Settings, Conversions API, Generate access token. After you save, only Nightdrive’s server can read it.')}
+      ${i.hasMetaToken ? html`<label class="check"><input type="checkbox" name="clearToken"> Remove the saved token</label>` : ''}
+      ${field('Test event code (optional)', html`<input name="metaTestCode" maxlength="40" value="${i.metaTestCode || ''}" placeholder="TEST12345">`, 'From Events Manager, Test events, while you check that sales arrive. Remove it afterwards.')}
+
+      <h2 class="h2">Send sales data to your own tools</h2>
+      <p class="muted">Nightdrive posts an update to a web address you choose, as it happens. It works with Zapier and Make (a “Catch hook” or “Custom webhook”), Google Sheets through Apps Script, or your own server, so the data can land in a spreadsheet, your CRM, Slack or anywhere else.</p>
+      ${field('Web address', html`<input name="webhookUrl" type="url" inputmode="url" maxlength="500" value="${i.webhookUrl || ''}" placeholder="https://hooks.zapier.com/hooks/catch/…">`, 'Must start with https://. Leave empty to turn this off.')}
+      <fieldset class="checks"><legend>Send an update when</legend>${HOOK_EVENTS.map(([k, l]) => html`<label class="check"><input type="checkbox" name="ev" value="${k}" ${evOn.has(k) ? 'checked' : ''}> ${l}</label>`)}</fieldset>
+      <fieldset class="checks"><legend>Include</legend>${HOOK_FIELDS.map(([k, l]) => html`<label class="check"><input type="checkbox" name="fi" value="${k}" ${fiOn.has(k) ? 'checked' : ''}> ${l}</label>`)}
+        <p class="hint">Every update has the event, the order or ticket, and the time. Buyer details are personal information: include them only if you need them, and look after them under your own privacy policy.</p></fieldset>
+      ${i.webhookSecret ? html`<div class="field"><span class="lbl">Signing secret</span><div class="row tight"><code class="secret" id="secret">${i.webhookSecret}</code><button type="button" class="btn ghost sm" id="copySecret">Copy</button></div>
+        <p class="hint">Each update carries an X-Nightdrive-Signature header. Use this secret to check that it came from Nightdrive (details below).</p>
+        <label class="check"><input type="checkbox" name="rotate"> Make a new secret when I save</label></div>` : ''}
+      ${last ? html`<p class="small ${last.ok ? 'muted' : 'bad'}">Last update: ${last.type}, ${fmt.date(last.at)} ${fmt.time(last.at)}, ${last.ok ? `delivered (${last.status})` : last.status ? `your address answered ${last.status}` : 'couldn’t reach your address'}.</p>` : ''}
+      <div class="row end"><button type="button" class="btn ghost" id="testHook" ${i.webhookUrl ? '' : 'disabled'}>Send a test</button><button class="btn">Save</button></div>
+    </form>
+    <details class="card howto"><summary>What an update looks like</summary>
+      <p>Each update is a POST with a JSON body like this (fields you didn’t choose are left out):</p>
+      <pre class="code">${SAMPLE}</pre>
+      <p>To check it’s from Nightdrive: the X-Nightdrive-Signature header looks like <code>t=1765505649,v1=…</code>. Compute an HMAC-SHA256 of <code>t</code>, a dot and the raw body, using your signing secret. It should match <code>v1</code>. Ignore updates whose <code>t</code> is more than a few minutes old.</p>
+      <p>Answer with any 2xx status. Nightdrive tries each update once.</p>
+    </details>
+    <div class="card howto"><h2 class="h2 flush">Download your sales</h2>
+      <p class="muted">Every ticket for your events as a spreadsheet file (CSV): event, date, ticket code, buyer, price, status and when it was bought.</p>
+      <button type="button" class="btn ghost" id="csv">Download sales (CSV)</button></div>`,
+    wire(root) {
+      const f = $('#intForm', root);
+      $('#copySecret', root)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText($('#secret', root).textContent); toast('Secret copied.', 'good'); } catch { /* ignore */ } });
+      f.onsubmit = e => {
+        e.preventDefault();
+        busy(e.submitter, async () => {
+          const fd = new FormData(f);
+          const r = await ctx.api.saveIntegrations({
+            metaPixelId: f.metaPixelId.value.trim(), metaToken: f.clearToken?.checked ? null : f.metaToken.value.trim(), metaTestCode: f.metaTestCode.value.trim(),
+            webhookUrl: f.webhookUrl.value.trim(), webhookEvents: fd.getAll('ev'), webhookFields: fd.getAll('fi'), rotateSecret: !!f.rotate?.checked,
+          });
+          await ctx.refresh();
+          toast(r.webhookSecret && !i.webhookSecret ? 'Saved. Copy your signing secret below to check updates.' : 'Saved.', 'good');
+          ctx.go('#/dash?tab=data&keep=1&r=' + Date.now());
+        });
+      };
+      $('#testHook', root).onclick = e => busy(e.currentTarget, async () => {
+        const r = await ctx.api.testIntegration();
+        toast(r.ok ? `Test delivered. Your address answered ${r.status}.` : r.status ? `Your address answered ${r.status}. Check it’s set to accept POST requests.` : 'Couldn’t reach that address. Check it’s right and public.', r.ok ? 'good' : 'bad');
+      });
+      $('#csv', root).onclick = e => busy(e.currentTarget, async () => {
+        const list = await ctx.api.showsByArtist(ctx.user.uid);
+        const per = await Promise.all(list.map(async s => [s, await ctx.api.ticketsForShow(s.id).catch(() => [])]));
+        const q = v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+        const iso = v => (v ? new Date(toMs(v)).toISOString() : '');
+        const rows = [['Event', 'Event date', 'Venue', 'Ticket code', 'Buyer', 'Type', 'Price', 'Status', 'Bought at', 'Checked in at']];
+        for (const [s, ts] of per) for (const t of ts) rows.push([s.title, iso(s.startsAt), s.venue, t.code || t.id, t.fanName, t.type === 'vip' ? 'Guest list' : 'Paid', ((t.price || 0) / 100).toFixed(2), t.status, iso(t.createdAt), iso(t.usedAt)]);
+        if (rows.length === 1) throw new Error('No tickets sold yet.');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }));
+        a.download = `${ctx.artist.name.replace(/[^\w-]+/g, '-')}-sales-${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.append(a); a.click(); a.remove();
+        toast(`Downloaded ${rows.length - 1} ticket${rows.length === 2 ? '' : 's'}.`, 'good');
       });
     },
   };
