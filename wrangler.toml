@@ -16,9 +16,9 @@ binding = "ASSETS"
 [vars]
 FIREBASE_PROJECT_ID = "nightdrive-9cf12"
 # Where Stripe sends people back after checkout
-APP_URL = "https://loss23.github.io/Nightdrive"
+APP_URL = "https://nightdrive.life"
 # Other sites allowed to call the API, comma separated (localhost is always allowed)
-ALLOWED_ORIGINS = "https://nightdrive.creynolds1126-2006.workers.dev"
+ALLOWED_ORIGINS = "https://www.nightdrive.life,https://loss23.github.io,https://nightdrive.creynolds1126-2006.workers.dev"
 
 # Secrets (set once from the repo root with `npx wrangler secret put NAME`; never commit them):
 #   FIREBASE_SERVICE_ACCOUNT  whole JSON key from Firebase → Project settings → Service accounts
