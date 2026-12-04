@@ -134,11 +134,15 @@ const ICONS = {
 function renderTabbar(cur) {
   // Shows sits in the middle as the main button; on show day the ticket takes the Studios spot, door staff get Scan
   const second = ctx.soonTickets.length ? ['#/tonight', 'Ticket', 'ticket'] : ctx.doorTeams.length && !ctx.artist ? ['#/scan', 'Scan', 'scan'] : ['#/studios', 'Studios', 'studios'];
+  // event coordinators: five even slots with Shows in the middle; Door (scan and check in) next to it,
+  // replaced by their own ticket on a show day they're going to as a fan
   const items = coordOnly(ctx)
-    ? [['#/artists', 'Artists', 'artists'], ...(ctx.soonTickets.length ? [['#/tonight', 'Ticket', 'ticket']] : []), ['#/', 'Shows', 'shows'], ['#/dash', 'Events', 'desk'], ['#/me', 'My stuff', 'me']]
+    ? [['#/artists', 'Artists', 'artists'], ctx.soonTickets.length ? ['#/tonight', 'Ticket', 'ticket'] : ['#/dash?tab=door', 'Door', 'scan'], ['#/', 'Shows', 'shows'], ['#/dash', 'Desk', 'desk'], ['#/me', 'My stuff', 'me']]
     : [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ['#/forum', 'Forum', 'forum'],
       ctx.user ? ['#/me', 'My stuff', 'me'] : ['#/signin', 'Sign in', 'signin']];
-  const on = h => h === '#/' ? cur === '#/' || cur.startsWith('#/show/') : cur === h || cur.startsWith(h + '/') || (h === '#/forum' && cur.startsWith('#/post/')) || (h === '#/artists' && cur.startsWith('#/artist/')) || (h === '#/studios' && cur.startsWith('#/studio/'));
+  const deskTab = new URLSearchParams(location.hash.split('?')[1] || '').get('tab') || '';
+  const doorish = cur === '#/dash' && ['door', 'checkin', 'guests'].includes(deskTab);
+  const on = h => h === '#/dash?tab=door' ? doorish : h === '#/dash' ? cur === '#/dash' && !(doorish && coordOnly(ctx)) : h === '#/' ? cur === '#/' || cur.startsWith('#/show/') : cur === h || cur.startsWith(h + '/') || (h === '#/forum' && cur.startsWith('#/post/')) || (h === '#/artists' && cur.startsWith('#/artist/')) || (h === '#/studios' && cur.startsWith('#/studio/'));
   $('#tabbar').innerHTML = html`${items.map(([h, l, i]) => html`<a href="${h}" class="${i === 'ticket' ? 'hot' : ''} ${i === 'shows' ? 'main' : ''}" ${on(h) ? html`aria-current="page"` : ''}><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${raw(ICONS[i])}</svg></span><span>${l}</span></a>`)}`;
 }
 
