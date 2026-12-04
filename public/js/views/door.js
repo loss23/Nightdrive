@@ -119,12 +119,14 @@ export async function join(ctx, params, token) {
 // Artist desk: Door tab. One show at a time: live counts, every ticket (search by name, check in by hand),
 // who scanned what, and the door staff for that show.
 export async function doorTab(ctx, params) {
+  // event coordinators see “event” where artists see “show”
+  const ev = ctx.artist?.kind === 'organizer', show = ev ? 'event' : 'show', Show = ev ? 'Event' : 'Show';
   const [allShows, invites, staff] = await Promise.all([ctx.api.showsByArtist(ctx.user.uid), ctx.api.listDoorInvites(), ctx.api.listDoorStaff()]);
   const up = upcomingOnly(allShows);
   const cur = up.find(s => s.id === params.show) || up[0];
-  if (!cur) return { html: empty('The door page opens for shows happening today or later.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>`) };
+  if (!cur) return { html: empty(`The door page opens for ${show}s happening today or later.`, html`<a class="btn" href="#/dash?tab=shows&new=1">${ev ? 'Add an event' : 'Add a show'}</a>`) };
   const tickets = await ctx.api.ticketsForShow(cur.id);
-  const showName = id => { const s = allShows.find(x => x.id === id); return s ? `${fmt.date(s.startsAt)}: ${s.title}` : 'A past show'; };
+  const showName = id => { const s = allShows.find(x => x.id === id); return s ? `${fmt.date(s.startsAt)}: ${s.title}` : `A past ${show}`; };
   const team = staff.filter(m => m.all || (m.shows || []).includes(cur.id));
   const links = invites.filter(i => toMs(i.expiresAt) > Date.now() && !(i.maxUses === 1 && i.uses >= 1) && (!i.showId || i.showId === cur.id));
   const who = uid => uid === ctx.user.uid ? 'You' : (staff.find(m => m.uid === uid)?.name || 'Door staff');
@@ -145,10 +147,10 @@ export async function doorTab(ctx, params) {
 
   return {
     html: html`
-      ${up.length > 1 ? html`<label class="field showpick"><span class="lbl">Show</span><select id="dpick">${up.map(s => html`<option value="${s.id}" ${s.id === cur.id ? 'selected' : ''}>${fmt.date(s.startsAt)}: ${s.title}</option>`)}</select></label>` : ''}
+      ${up.length > 1 ? html`<label class="field showpick"><span class="lbl">${Show}</span><select id="dpick">${up.map(s => html`<option value="${s.id}" ${s.id === cur.id ? 'selected' : ''}>${fmt.date(s.startsAt)}: ${s.title}</option>`)}</select></label>` : ''}
       <div class="doorhead">
         <div><h2 class="h2 flush">${cur.title}</h2><p class="muted">${isToday ? 'Tonight' : fmt.date(cur.startsAt)}, ${fmt.time(cur.startsAt)} at ${cur.venue}${cur.ages ? `, ${cur.ages}` : ''}</p></div>
-        <div class="row"><a class="btn" href="#/dash?tab=checkin&show=${cur.id}">Scan tickets</a><a class="btn ghost" href="#/dash?tab=guests&show=${cur.id}">Guest list</a><a class="btn ghost" href="#/dash?tab=shows&edit=${cur.id}">Edit show</a></div>
+        <div class="row"><a class="btn" href="#/dash?tab=checkin&show=${cur.id}">Scan tickets</a><a class="btn ghost" href="#/dash?tab=guests&show=${cur.id}">Guest list</a><a class="btn ghost" href="#/dash?tab=shows&edit=${cur.id}">Edit ${show}</a></div>
       </div>
       <dl class="kpis" id="dstats" aria-live="polite">${statsHtml(tickets)}</dl>
 
@@ -164,17 +166,17 @@ export async function doorTab(ctx, params) {
       </section>
 
       <section class="doorsec">
-        <h2 class="h2">Door staff for this show (${team.length})</h2>
+        <h2 class="h2">Door staff for this ${show} (${team.length})</h2>
         ${team.length ? html`<ul class="plain doorlist">${team.map(m => html`<li class="card row between">
-            <span><b>${m.name || m.email || 'Someone'}</b>${m.label ? html` <span class="muted">${m.label}</span>` : ''}<br><span class="small muted">${m.all ? 'All your shows' : (m.shows || []).map(showName).join(', ')}. Checked in ${tickets.filter(t => t.usedBy === m.uid).length} here.</span></span>
+            <span><b>${m.name || m.email || 'Someone'}</b>${m.label ? html` <span class="muted">${m.label}</span>` : ''}<br><span class="small muted">${m.all ? `All your ${show}s` : (m.shows || []).map(showName).join(', ')}. Checked in ${tickets.filter(t => t.usedBy === m.uid).length} here.</span></span>
             <button class="btn ghost sm" data-rmstaff="${m.id}">Remove</button></li>`)}</ul>`
-          : html`<p class="muted">No one yet. Only you can scan this show.</p>`}
+          : html`<p class="muted">No one yet. Only you can scan this ${show}.</p>`}
         <details class="card invite" ${team.length ? '' : 'open'}>
           <summary>Invite door staff</summary>
           <form class="form" id="doorForm">
             <p class="muted">They sign in from the link, then can check tickets in, and nothing else.</p>
             <div class="grid2">
-              ${field('Shows', html`<select name="showId"><option value="${cur.id}">Just this show</option><option value="">All my shows</option></select>`)}
+              ${field(`${Show}s`, html`<select name="showId"><option value="${cur.id}">Just this ${show}</option><option value="">All my ${show}s</option></select>`)}
               ${field('Who can use it', html`<select name="maxUses"><option value="1">One person</option><option value="0">Anyone with the link</option></select>`)}
               ${field('Link works for', html`<select name="days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option></select>`)}
               ${field('Label (optional)', html`<input name="label" maxlength="60" placeholder="Mike, front door">`)}

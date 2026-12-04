@@ -78,6 +78,31 @@ async function shows(ctx, params) {
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
     ${co && up.includes(s) ? html`<td><a href="#/show/${s.id}#lineup">${lineups[s.id] ? `${lineups[s.id]} artist${lineups[s.id] === 1 ? '' : 's'}` : 'Book artists'}</a></td>` : co ? html`<td></td>` : ''}<td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
     <td class="acts"><button class="linkish" data-share="${s.id}">Share</button> <a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=door&show=${s.id}">Door</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
+  // event coordinators: one card per event, built for phones (and fine on a desk)
+  const evCard = s => {
+    const d = new Date(toMs(s.startsAt)), cancelled = s.status === 'cancelled';
+    const pct = s.capacity ? Math.min(100, Math.round(100 * (s.sold || 0) / s.capacity)) : 0;
+    const n = lineups[s.id] || 0;
+    return html`<li class="card evcard ${cancelled ? 'is-cancelled' : ''}">
+      <div class="evtop">
+        <div class="evdate" aria-hidden="true"><b>${d.getDate()}</b><span>${d.toLocaleDateString('en-US', { month: 'short' })}</span></div>
+        <div class="evname"><a href="#/show/${s.id}">${s.title}</a><span class="small muted">${d.toLocaleDateString('en-US', { weekday: 'short' })} ${fmt.time(s.startsAt)}, ${s.venue}</span></div>
+        ${cancelled ? statusChip('cancelled') : ''}
+      </div>
+      ${s.capacity && !cancelled ? html`<div class="evmeter" role="img" aria-label="${pct}% sold"><span style="width:${pct}%"></span></div>` : ''}
+      <div class="evstats">
+        <span><b>${s.sold || 0}</b>${s.capacity ? ` of ${s.capacity}` : ''} sold</span>
+        <span><b>${s.price ? money(s.gross || 0) : 'Free'}</b>${s.price ? ' in sales' : ''}</span>
+        <a href="#/show/${s.id}#lineup">${n ? `${n} artist${n === 1 ? '' : 's'}` : 'Book artists'}</a>
+      </div>
+      ${cancelled ? '' : html`<div class="evacts">
+        <a class="btn sm" href="#/dash?tab=door&show=${s.id}">Door</a>
+        <button class="btn ghost sm" data-share="${s.id}">Share</button>
+        <a class="btn ghost sm" href="#/dash?tab=shows&edit=${s.id}">Edit</a>
+        <span class="evmore"><a class="linkish small" href="#/show/${s.id}?pics=1">Pictures</a><button class="linkish small" data-cancel="${s.id}">${s.sold ? 'Cancel event' : 'Delete'}</button></span>
+      </div>`}
+    </li>`;
+  };
   return {
     html: html`
       ${openInv.length && !editing ? html`<section class="card invites"><h2 class="h2 flush">Invitations to perform (${openInv.length})</h2>
@@ -85,8 +110,9 @@ async function shows(ctx, params) {
           <span class="row"><button class="btn sm" data-acc="${i.id}">Accept</button><button class="btn ghost sm" data-dec="${i.id}">Decline</button></span></li>`)}</ul></section>` : ''}
       ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">${w.addShow}</a></div>`}
       <h2 class="h2">Upcoming${co ? ' events' : ''}</h2>
-      ${up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>${w.Show}</th>${co ? html`<th>Lineup</th>` : ''}<th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
-      ${past.length ? html`<h2 class="h2">Past${co ? ' events' : ''}</h2><div class="tblwrap"><table class="tbl"><tbody>${past.map(row)}</tbody></table></div>` : ''}`,
+      ${co ? (up.length ? html`<ul class="evlist">${up.map(evCard)}</ul>` : empty('No upcoming events.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add an event</a>`))
+        : up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>${w.Show}</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
+      ${past.length ? html`<h2 class="h2">Past${co ? ' events' : ''}</h2>${co ? html`<ul class="plain evpast">${past.map(s => html`<li><a href="#/show/${s.id}">${s.title}</a><span class="small muted">${fmt.date(s.startsAt)}, ${s.sold || 0} ticket${s.sold === 1 ? '' : 's'}${s.status === 'cancelled' ? ', cancelled' : ''}</span><button class="linkish small" data-share="${s.id}">Share</button></li>`)}</ul>` : html`<div class="tblwrap"><table class="tbl"><tbody>${past.map(row)}</tbody></table></div>`}` : ''}`,
     wire(root) {
       $$('[data-acc],[data-dec]', root).forEach(b => b.onclick = () => busy(b, async () => {
         const accept = !!b.dataset.acc;
@@ -100,11 +126,11 @@ async function shows(ctx, params) {
       $$('[data-cancel]', root).forEach(b => b.onclick = async () => {
         const s = list.find(x => x.id === b.dataset.cancel);
         if (!s.sold) {
-          if (!await confirmBox(`Delete “${s.title}”? No tickets have been sold.`, 'Delete show', true)) return;
-          return busy(b, async () => { await ctx.api.deleteShow(s.id); toast('Show deleted.'); ctx.go('#/dash?tab=shows&keep=1'); });
+          if (!await confirmBox(`Delete “${s.title}”? No tickets have been sold.`, `Delete ${w.show}`, true)) return;
+          return busy(b, async () => { await ctx.api.deleteShow(s.id); toast(`${w.Show} deleted.`); ctx.go('#/dash?tab=shows&keep=1'); });
         }
-        if (!await confirmBox(`Cancel “${s.title}”? All ${s.sold} ticket holders get a full refund, and the show stays listed as cancelled.`, 'Cancel show and refund', true)) return;
-        busy(b, async () => { const r = await ctx.api.cancelShow(s.id); toast(`Show cancelled. ${r.refundedPayments} payment${r.refundedPayments === 1 ? '' : 's'} refunded.`); ctx.go('#/dash?tab=shows&keep=1'); });
+        if (!await confirmBox(`Cancel “${s.title}”? All ${s.sold} ticket holders get a full refund, and the ${w.show} stays listed as cancelled.`, `Cancel ${w.show} and refund`, true)) return;
+        busy(b, async () => { const r = await ctx.api.cancelShow(s.id); toast(`${w.Show} cancelled. ${r.refundedPayments} payment${r.refundedPayments === 1 ? '' : 's'} refunded.`); ctx.go('#/dash?tab=shows&keep=1'); });
       });
     },
   };
@@ -411,7 +437,7 @@ async function sessions(ctx) {
 // ---------- sales data (event coordinators) ----------
 // Their own Meta Pixel + Conversions API, a webhook to send each sale wherever they want, and a CSV download.
 const HOOK_EVENTS = [['ticket.purchased', 'A ticket is sold'], ['ticket.checked_in', 'A ticket is scanned at the door'], ['event.cancelled', 'An event is cancelled']];
-const HOOK_FIELDS = [['buyer_name', 'Buyer’s name'], ['buyer_email', 'Buyer’s email'], ['event_totals', 'Running totals for the event: tickets sold, capacity, sales and checked in']];
+const HOOK_FIELDS = [['buyer_name', 'Buyer’s name'], ['buyer_email', 'Buyer’s email'], ['event_totals', 'Running event totals (sold, capacity, sales, checked in)']];
 const SAMPLE = JSON.stringify({ id: 'evt_3f9c1a…', type: 'ticket.purchased', created: '2026-12-12T02:14:09.000Z', data: {
   event: { id: 'sh9', title: 'Lakeside Showcase: December', starts_at: '2026-12-13T02:00:00.000Z', venue: 'Thalia Hall', city: 'Chicago', url: 'https://nightdrive.life/#/show/sh9' },
   order: { session_id: 'cs_live_…', quantity: 2, amount: 30, currency: 'usd', ticket_codes: ['K7Q2-9XPD', 'M3TR-6HVB'] },
@@ -423,25 +449,29 @@ async function salesData(ctx) {
   const evOn = new Set(i.webhookEvents || ['ticket.purchased']), fiOn = new Set(i.webhookFields || ['event_totals']);
   const last = i.lastDelivery;
   return {
-    html: html`<form class="card form" id="intForm">
+    html: html`<form class="form intform" id="intForm">
+      <section class="card">
       <h2 class="h2 flush">Meta Pixel and Conversions API</h2>
-      <p class="muted">Send page views, checkouts and ticket sales for your events to your own Meta ads account, so you can measure and target your Facebook and Instagram ads. Nightdrive sends each sale from the buyer’s browser and from its server with matching IDs, so Meta counts it once.</p>
+      <p class="muted">Send your events’ page views, checkouts and ticket sales to your own Meta ads account. Each sale is sent from the browser and from Nightdrive’s server, and Meta counts it once.</p>
       ${field('Pixel ID', html`<input name="metaPixelId" inputmode="numeric" maxlength="20" value="${i.metaPixelId || ''}" placeholder="1234567890123456">`, 'In Meta Events Manager: Data sources, then your pixel (dataset). The ID is the long number.')}
       ${field('Conversions API access token', html`<input name="metaToken" type="password" autocomplete="off" spellcheck="false" placeholder="${i.hasMetaToken ? 'Saved. Paste a new one to replace it.' : 'Paste the token'}">`, 'In Events Manager: your dataset, Settings, Conversions API, Generate access token. After you save, only Nightdrive’s server can read it.')}
       ${i.hasMetaToken ? html`<label class="check"><input type="checkbox" name="clearToken"> Remove the saved token</label>` : ''}
       ${field('Test event code (optional)', html`<input name="metaTestCode" maxlength="40" value="${i.metaTestCode || ''}" placeholder="TEST12345">`, 'From Events Manager, Test events, while you check that sales arrive. Remove it afterwards.')}
 
-      <h2 class="h2">Send sales data to your own tools</h2>
-      <p class="muted">Nightdrive posts an update to a web address you choose, as it happens. It works with Zapier and Make (a “Catch hook” or “Custom webhook”), Google Sheets through Apps Script, or your own server, so the data can land in a spreadsheet, your CRM, Slack or anywhere else.</p>
+      </section>
+      <section class="card">
+      <h2 class="h2 flush">Send sales data to your own tools</h2>
+      <p class="muted">Nightdrive posts each update to a web address you choose, as it happens: a Zapier or Make “Catch hook”, Google Sheets through Apps Script, or your own server.</p>
       ${field('Web address', html`<input name="webhookUrl" type="url" inputmode="url" maxlength="500" value="${i.webhookUrl || ''}" placeholder="https://hooks.zapier.com/hooks/catch/…">`, 'Must start with https://. Leave empty to turn this off.')}
       <fieldset class="checks"><legend>Send an update when</legend>${HOOK_EVENTS.map(([k, l]) => html`<label class="check"><input type="checkbox" name="ev" value="${k}" ${evOn.has(k) ? 'checked' : ''}> ${l}</label>`)}</fieldset>
       <fieldset class="checks"><legend>Include</legend>${HOOK_FIELDS.map(([k, l]) => html`<label class="check"><input type="checkbox" name="fi" value="${k}" ${fiOn.has(k) ? 'checked' : ''}> ${l}</label>`)}
-        <p class="hint">Every update has the event, the order or ticket, and the time. Buyer details are personal information: include them only if you need them, and look after them under your own privacy policy.</p></fieldset>
+        <p class="hint">Buyer details are personal information: include them only if you need them, and look after them under your own privacy policy.</p></fieldset>
       ${i.webhookSecret ? html`<div class="field"><span class="lbl">Signing secret</span><div class="row tight"><code class="secret" id="secret">${i.webhookSecret}</code><button type="button" class="btn ghost sm" id="copySecret">Copy</button></div>
         <p class="hint">Each update carries an X-Nightdrive-Signature header. Use this secret to check that it came from Nightdrive (details below).</p>
         <label class="check"><input type="checkbox" name="rotate"> Make a new secret when I save</label></div>` : ''}
       ${last ? html`<p class="small ${last.ok ? 'muted' : 'bad'}">Last update: ${last.type}, ${fmt.date(last.at)} ${fmt.time(last.at)}, ${last.ok ? `delivered (${last.status})` : last.status ? `your address answered ${last.status}` : 'couldn’t reach your address'}.</p>` : ''}
       <div class="row end"><button type="button" class="btn ghost" id="testHook" ${i.webhookUrl ? '' : 'disabled'}>Send a test</button><button class="btn">Save</button></div>
+      </section>
     </form>
     <details class="card howto"><summary>What an update looks like</summary>
       <p>Each update is a POST with a JSON body like this (fields you didn’t choose are left out):</p>
