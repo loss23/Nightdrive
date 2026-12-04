@@ -79,7 +79,6 @@ export async function manage(ctx, params, id) {
   if (!g) throw new Error('This group doesn’t exist.');
   if (!isGroupAdmin(ctx, g)) throw new Error(`Only ${g.name}’s admins can manage it.`);
   const tab = ['profile', 'members', 'orders'].includes(params.tab) ? params.tab : 'profile';
-  const brk = tab === 'profile' ? await ctx.api.feeBreak(`group_${id}`).catch(() => null) : null;
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">${g.name}</h1><a class="linkish" href="#/group/${id}">Group page</a></div>
     ${tabs([['profile', 'Profile'], ['members', 'Members'], ['orders', 'Orders']], tab, `#/group/${id}/manage`)}
@@ -90,6 +89,8 @@ export async function manage(ctx, params, id) {
 }
 
 async function profileTab(ctx, pane, g, params) {
+  // any price break an admin gave this group, for the fee table
+  const brk = await ctx.api.feeBreak(`group_${g.id}`).catch(() => null);
   const fans = await ctx.api.groupFollowerCount(g.id).catch(() => 0);
   pane.innerHTML = String(html`
     <dl class="kpis gkpis"><div><dt>Fans</dt><dd>${fans}</dd><span class="hint">people following ${g.name}</span></div>

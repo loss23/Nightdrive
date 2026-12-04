@@ -352,8 +352,8 @@ async function membersTab(ctx, pane, params) {
   const draw = () => {
     const s = q.toLowerCase();
     const rows = members.filter(test[kind]).filter(m => !s || [m.name, m.email, m.city, m.artist, m.studio].join(' ').toLowerCase().includes(s));
-    $('#mcount').textContent = `${rows.length} of ${members.length} shown`;
-    $('#mrows').innerHTML = rows.length ? String(html`${rows.slice(0, 300).map(m => html`<tr>
+    $('#mcount', pane).textContent = `${rows.length} of ${members.length} shown`;
+    $('#mrows', pane).innerHTML = rows.length ? String(html`${rows.slice(0, 300).map(m => html`<tr>
       <td><span class="who">${avatar(m.name || m.email)}<span><b>${m.name || 'No name'}</b>${m.email ? html`<br><span class="small muted">${m.email}${m.emailVerified === false ? ' (not verified)' : ''}</span>` : ''}${m.city ? html`<br><span class="small muted">${m.city}</span>` : ''}</span></span></td>
       <td>${tags(m)}${m.providers?.length ? html`<br><span class="small muted">${m.providers.join(', ')}</span>` : ''}</td>
       <td>${m.joinedAt ? fmt.date(m.joinedAt) : html`<span class="muted">Unknown</span>`}</td>
@@ -367,7 +367,8 @@ async function membersTab(ctx, pane, params) {
       busy(b, async () => { await ctx.api.unbanUser(b.dataset.unban); toast('Ban lifted.', 'good'); ctx.go(`#/admin?tab=members&kind=${kind}&r=${Date.now()}`); });
     });
   };
-  $('#mq').oninput = e => { q = e.target.value.trim(); draw(); };
-  $('#mk').onchange = e => { kind = e.target.value; draw(); };
+  if (!pane.isConnected) return; // the page was redrawn while members loaded
+  $('#mq', pane).oninput = e => { q = e.target.value.trim(); draw(); };
+  $('#mk', pane).onchange = e => { kind = e.target.value; draw(); };
   draw();
 }

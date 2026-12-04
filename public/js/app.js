@@ -180,12 +180,16 @@ async function route() {
     const m = path.match(re);
     if (!m) continue;
     ctx.main = main;
-    ctx.stale = () => my !== seq;
+    // each page load gets its own "is this still the page on screen?" check: a later load
+    // (sign-in finishing, a quick tap on another link) must not let an earlier one keep drawing
+    const stale = () => my !== seq;
+    ctx.stale = stale;
+    const vctx = new Proxy(ctx, { get: (t, k) => (k === 'stale' ? stale : t[k]), set: (t, k, v) => { t[k] = v; return true; } });
     // views either return html or render into ctx.main themselves (and wire up events)
     main.innerHTML = '<p class="loading">Loading…</p>';
     meta.newPage(); // coordinator pixels only see their own event pages
     try {
-      const out = await view(ctx, params, ...m.slice(1));
+      const out = await view(vctx, params, ...m.slice(1));
       if (my !== seq) return;
       if (out != null) main.innerHTML = String(out);
     } catch (e) {
