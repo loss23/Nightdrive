@@ -88,9 +88,13 @@ export async function manage(ctx, params, id) {
   await ({ profile: profileTab, members: membersTab, orders: ordersTab }[tab])(ctx, pane, g, params);
 }
 
+export const canManagePayouts = (ctx, g) => !!ctx.user && (ctx.isAdmin || g.ownerId === ctx.user.uid || (g.payoutManagers || []).includes(ctx.user.uid));
 async function profileTab(ctx, pane, g, params) {
   // any price break an admin gave this group, for the fee table
   const brk = await ctx.api.feeBreak(`group_${g.id}`).catch(() => null);
+  // only the owner, people with the payouts role and site admins can change the payout account
+  const canPay = canManagePayouts(ctx, g);
+  const ownerName = g.ownerId ? ((await ctx.api.getArtist(g.ownerId).catch(() => null))?.name || 'the group’s owner') : 'Nightdrive’s admins';
   const fans = await ctx.api.groupFollowerCount(g.id).catch(() => 0);
   pane.innerHTML = String(html`
     <dl class="kpis gkpis"><div><dt>Fans</dt><dd>${fans}</dd><span class="hint">people following ${g.name}</span></div>
@@ -107,8 +111,8 @@ async function profileTab(ctx, pane, g, params) {
       </div>
       ${field('Logo (optional)', html`<input name="logo" type="file" accept="image/*">`, g.logoURL ? 'Leave empty to keep the current logo.' : '')}
       <div class="paybox" id="gpay"><b>Payouts</b>
-        <p class="muted" id="gpayText">${g.payoutsReady ? `Tickets for ${g.name} shows and ${g.name} merch are paid into the group’s own account.` : `Not set up. ${g.name} shows and merch are paid to the member who posts them.`}</p>
-        <div class="row"><button type="button" class="btn ${g.payoutsReady ? 'ghost' : ''} sm" id="gpayGo">${g.payoutsReady ? 'Open Stripe dashboard' : 'Set up payouts'}</button>${params.payouts ? html`<button type="button" class="btn ghost sm" id="gpayCheck">Check status</button>` : ''}</div>
+        <p class="muted" id="gpayText">${g.payoutsReady ? `All ${g.name} ticket and merch sales are paid into the group’s own account.` : `Not set up. ${g.name} events and merch can’t be sold until the group’s payout account is ready.`}</p>
+        ${canPay ? html`<div class="row"><button type="button" class="btn ${g.payoutsReady ? 'ghost' : ''} sm" id="gpayGo">${g.payoutsReady ? 'Open Stripe dashboard' : 'Set up payouts'}</button>${params.payouts ? html`<button type="button" class="btn ghost sm" id="gpayCheck">Check status</button>` : ''}</div>` : html`<p class="small muted">Only ${ownerName} and people with the payouts role can change the payout account.</p>`}
         <details class="feebox"><summary>Fees on group sales</summary>${feeTable(['ticket', 'merch'], brk)}</details>
       </div>
       <details class="shopconnect" ${g.shopify?.domain || params.shop ? 'open' : ''}><summary>Shopify store (optional)</summary>
@@ -127,7 +131,7 @@ async function profileTab(ctx, pane, g, params) {
       : st.hasAccount ? 'Stripe is still checking the details, or more information is needed. Continue setup to finish.' : 'Not set up yet.';
     if (st.ready) { $('#gpayGo').textContent = 'Open Stripe dashboard'; $('#gpayGo').classList.add('ghost'); }
   };
-  $('#gpayGo').onclick = e => busy(e.currentTarget, async () => {
+  if ($('#gpayGo')) $('#gpayGo').onclick = e => busy(e.currentTarget, async () => {
     if (!g.payoutsReady && !await confirmBox(`Set up a Stripe payout account for ${g.name}? You’ll enter the group’s business and bank details on Stripe. Once it’s ready, all ${g.name} ticket and merch sales are paid into it.`, 'Continue to Stripe')) return;
     location.href = (await ctx.api.startPayouts({ groupId: g.id })).url;
   });
@@ -164,7 +168,8 @@ async function membersTab(ctx, pane, g, params) {
   const [members, invites] = await Promise.all([ctx.api.groupMembers(g.id), ctx.api.listGroupInvites(g.id).catch(() => [])]);
   const admins = g.admins || [];
   const live = invites.filter(i => toMs(i.expiresAt) > Date.now() && !(i.maxUses === 1 && i.uses >= 1));
-  const role = a => a.id === g.ownerId ? 'Owner' : admins.includes(a.id) ? 'Admin' : 'Member';
+  const pm = g.payoutManagers || [], canAssign = g.ownerId === ctx.user.uid || ctx.isAdmin;
+  const role = a => [a.id === g.ownerId ? 'Owner' : admins.includes(a.id) ? 'Admin' : 'Member', pm.includes(a.id) ? 'manages payouts' : ''].filter(Boolean).join(', ');
   pane.innerHTML = String(html`
     <form class="card form" id="invForm">
       <h2 class="h2 flush">Invite artists</h2>
@@ -183,11 +188,17 @@ async function membersTab(ctx, pane, g, params) {
     <h2 class="h2">Members (${members.length})</h2>
     <ul class="plain doorlist">${members.map(a => html`<li class="card row between">
       <span class="who">${avatar(a.name, a.photoURL)}<span><b><a href="#/artist/${a.id}">${a.name}</a></b><br><span class="small muted">${role(a)}</span></span></span>
-      <span class="row">${a.id === g.ownerId ? ''
+      <span class="row">${canAssign && a.id !== g.ownerId ? html`<button class="btn ghost sm" data-pay="${a.id}" aria-pressed="${pm.includes(a.id)}">${pm.includes(a.id) ? 'Remove payouts role' : 'Give payouts role'}</button>` : ''}${a.id === g.ownerId ? ''
         : admins.includes(a.id) ? html`<button class="btn ghost sm" data-unadmin="${a.id}">Remove admin</button>`
         : html`<button class="btn ghost sm" data-admin="${a.id}">Make admin</button>`}
         ${a.id !== g.ownerId ? html`<button class="btn ghost sm" data-kick="${a.id}">${a.id === ctx.user.uid ? 'Leave' : 'Remove'}</button>` : ''}</span></li>`)}</ul>`);
   const reload = () => ctx.go(`#/group/${g.id}/manage?tab=members&r=${Date.now()}`);
+  $$('[data-pay]', pane).forEach(b => b.onclick = () => busy(b, async () => {
+    const on = pm.includes(b.dataset.pay), who = members.find(m => m.id === b.dataset.pay)?.name || 'They';
+    if (!on && !await confirmBox(`Let ${who} set up and change ${g.name}’s payout account? They’ll be able to choose where the group’s ticket and merch money goes.`, 'Give payouts role')) return;
+    await ctx.api.setPayoutManagers(g.id, on ? pm.filter(x => x !== b.dataset.pay) : [...pm, b.dataset.pay]);
+    toast(on ? 'Payouts role removed.' : `${who} can now manage payouts.`, 'good'); reload();
+  }));
   const share = async token => {
     const url = joinLink(g.id, token);
     if (navigator.share) { try { await navigator.share({ title: `Join ${g.name} on Nightdrive`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }

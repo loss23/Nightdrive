@@ -188,6 +188,7 @@ export const api = {
   feeBreak: async key => one(`fees/${key}`),
   listFeeBreaks: async () => all('fees'),
   setFees: s(async data => server.setFees(user(), data)),
+  setPayoutManagers: s(async (groupId, uids) => server.setPayoutManagers(user(), { groupId, uids })),
   myIntegrations: async () => one(`integrations/${need()}`),
   saveIntegrations: s(async data => server.saveIntegrations(user(), data)),
   testIntegration: s(async () => server.testIntegration(user())),

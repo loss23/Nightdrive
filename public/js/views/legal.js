@@ -38,7 +38,7 @@ export function terms(ctx) {
       <li>We may give a seller a lower fee (a price break), for example during a promotion, sometimes until a set date. A price break never raises a fee, and when it ends the standard rates above apply again. We’ll show any price break you have on your Payouts page.</li>
       <li>When you cancel a show, ticket buyers are refunded in full and our fee on those sales is returned too.</li>
       <li>You’re responsible for your shows, products and sessions: describing them accurately, delivering them, honoring age limits and venue rules, and any taxes on your sales.</li>
-      <li>Shows and merch under a group’s name (like RMP) are paid into the group’s own payout account when it has one, and otherwise to the member who posted them. The fee rates are the same.</li>
+      <li>Shows and merch under a group’s name (like RMP) are paid only into the group’s own payout account, never to the member who posted them. Until the group’s payout account is ready, its paid shows and merch can’t be sold. Only the group’s owner, people the owner gives the payouts role, and Nightdrive’s admins can set up or change a group’s payout account. The fee rates are the same.</li>
       <li>If you connect a Shopify store, those sales happen on Shopify under your store’s terms, and Nightdrive takes no fee on them. Only connect a public Storefront access token, never a private or Admin token.</li>
     </ul>`],
     ['door', 'Door staff', html`<p>Artists can invite people to check tickets in using a door link. Door staff can only check tickets in for the shows they’re invited to. Only share door links with people you trust, and turn off links you no longer need. Artists are responsible for the people they add to their door team.</p>`],

@@ -41,8 +41,37 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return g;
   }
 
+  // Who may set up or change a group's payout account: site admins, the group's owner, and members the
+  // owner gives the payouts role (groups/{gid}.payoutManagers). Other group admins can't.
+  const canManagePayouts = async (uid, g) => {
+    if (!g) return false;
+    if (g.ownerId === uid || await get(`admins/${uid}`)) return true;
+    // the payouts role only counts while they're still in the group
+    return (g.payoutManagers || []).includes(uid) && ((g.admins || []).includes(uid) || ((await get(`artists/${uid}`))?.groups || []).includes(g.id));
+  };
+  async function requirePayoutManager(user, gid) {
+    const g = await get(`groups/${gid}`);
+    if (!g) fail('not-found', 'That group doesn’t exist.');
+    if (!(await canManagePayouts(user.uid, g))) fail('permission-denied', 'Only the group’s owner and people they’ve given the payouts role can change the payout account.');
+    return g;
+  }
+  // the owner (or a site admin) chooses who manages payouts, from the group's members and admins
+  async function setPayoutManagers(user, { groupId, uids = [] } = {}) {
+    const gid = String(groupId || '');
+    const g = await get(`groups/${gid}`);
+    if (!g) fail('not-found', 'That group doesn’t exist.');
+    if (g.ownerId !== user.uid && !(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only the group’s owner can choose who manages payouts.');
+    const list = [...new Set((Array.isArray(uids) ? uids : []).map(String))].slice(0, 10);
+    for (const uid of list) {
+      const a = await get(`artists/${uid}`);
+      if (!(g.admins || []).includes(uid) && !(a?.groups || []).includes(gid)) fail('invalid-argument', 'Only members of the group can manage its payouts.');
+    }
+    await db.doc(`groups/${gid}`).update({ payoutManagers: list });
+    return { ok: true, payoutManagers: list };
+  }
+
   async function groupOnboard(user, gid) {
-    const group = await requireGroupAdmin(user, gid);
+    const group = await requirePayoutManager(user, gid);
     const ref = db.doc(`payouts/group_${gid}`);
     let p = await get(`payouts/group_${gid}`);
     if (!p?.stripeAccountId) {
@@ -248,7 +277,9 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     const q = L.ticketQuote(show, qty, now());
     if (q.error) fail('failed-precondition', q.error);
     if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null }) };
+    // a group's event is paid only into the group's payout account
     const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
+    if (show.hostGroup && !gAcct) fail('failed-precondition', `Tickets go on sale once ${show.hostName || 'the group'} finishes setting up payouts.`);
     const acct = gAcct || await sellerAccount(show.artistId);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
@@ -303,7 +334,9 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     for (const id of ids) { const m = await get(`merch/${id}`); if (m) merch[id] = m; }
     const q = L.merchQuote(items, merch);
     if (q.error) fail('failed-precondition', q.error);
+    // a group's merch is paid only into the group's payout account
     const gAcct = q.groupId ? await groupAccount(q.groupId) : null;
+    if (q.groupId && !gAcct) fail('failed-precondition', `This merch goes on sale once ${(await get(`groups/${q.groupId}`))?.name || 'the group'} finishes setting up payouts.`);
     // group merch from different members can only share a cart once the group has its own payout account
     if (q.mixedArtists && !gAcct) fail('failed-precondition', 'These items are sold by different members. Check out one item’s seller at a time.');
     const acct = gAcct || await sellerAccount(q.artistId);
@@ -488,7 +521,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     await db.doc(`shows/${showId}`).update({ status: 'cancelled', cancelledAt: ts() });
     const tickets = await db.collection('tickets').where('showId', '==', showId).get();
     const refunded = new Set();
-    const fallbackAcct = (await get(`payouts/${show.artistId}`))?.stripeAccountId;
+    const fallbackAcct = show.hostGroup ? (await get(`payouts/group_${show.hostGroup}`))?.stripeAccountId : (await get(`payouts/${show.artistId}`))?.stripeAccountId;
     for (const d of tickets.docs) {
       const t = d.data();
       if (t.status === 'refunded') continue;
@@ -877,5 +910,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { ok: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers };
 }

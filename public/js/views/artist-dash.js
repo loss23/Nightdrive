@@ -140,7 +140,7 @@ function showForm(s, ctx) {
     ${field(isCoordinator(ctx.artist) ? 'Event name' : 'Show title', html`<input name="title" required maxlength="80" value="${s.title || ''}" placeholder="${isCoordinator(ctx.artist) ? 'Friday Night Showcase' : 'Release night'}">`)}${isCoordinator(ctx.artist) && !s.id ? html`<p class="hint">After you add the event, open it to book artists for the lineup.</p>` : ''}
     ${(() => { const mine = (ctx.artist.groups || []).filter(g => ctx.groupMap[g]); return mine.length ? field('Hosted by', html`<select name="hostGroup">
         <option value="">${ctx.artist.name} (you)</option>${mine.map(g => html`<option value="${g}" ${s.hostGroup === g ? 'selected' : ''}>${ctx.groupMap[g].name}${ctx.groupMap[g].fullName ? ` (${ctx.groupMap[g].fullName})` : ''}</option>`)}</select>`,
-        'Group shows appear under the group’s name. Ticket money still goes to your payout account.') : ''; })()}
+        'Group shows appear under the group’s name, and every ticket sale is paid into the group’s payout account. Until the group sets up payouts, its paid shows can’t sell tickets (free shows can).') : ''; })()}
     <div class="grid2">
       ${field('Date', html`<input name="date" type="date" required value="${d ? fmt.ymd(d) : ''}" min="${fmt.ymd(Date.now())}">`)}
       ${field('Start time', html`<input name="time" type="time" required value="${d ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '20:00'}">`)}
@@ -369,7 +369,7 @@ function merchForm(m, ctx) {
     ${photoInput('photoURL', m.photoURL)}
     ${field('Name', html`<input name="name" required maxlength="80" value="${m.name || ''}">`)}
     ${mine.length ? field('Listed for', html`<select name="groupId"><option value="">${ctx.artist.name} (you)</option>${mine.map(g => html`<option value="${g}" ${m.groupId === g ? 'selected' : ''}>${ctx.groupMap[g].name}</option>`)}</select>`,
-      'Group merch shows on the group’s page (and the RMP site for RMP). Sales go to the group’s payout account if it has one, otherwise to yours.') : ''}
+      'Group merch shows on the group’s page (and the RMP site for RMP). Every sale is paid into the group’s payout account; until the group sets up payouts, it can’t be bought.') : ''}
     <div class="grid2">
       ${field('Price ($)', html`<input name="price" required inputmode="decimal" value="${centsToDollars(m.price)}">`)}
       ${field('In stock', html`<input name="stock" type="number" min="0" value="${m.stock ?? ''}" placeholder="Blank = no limit">`)}

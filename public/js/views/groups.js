@@ -34,6 +34,7 @@ export async function page(ctx, params, id) {
     ${members.length ? html`<ul class="roster">${members.map(a => html`<li><a href="#/artist/${a.id}">${avatar(a.name, a.photoURL)}<span><b>${a.name}${verifiedMark(a)}</b><span class="muted">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}</span></span></a></li>`)}</ul>` : empty('No artists in this group yet.')}
     <h2 class="h2">Upcoming shows</h2>
     ${shows.length ? stubList(shows) : empty('No upcoming shows from this group.')}
+    ${forSale.length && !g.payoutsReady ? html`<p class="note">${g.name} merch on Nightdrive goes on sale once the group finishes setting up payouts.</p>` : ''}
     ${merchSection({ items: forSale, shop, own: member || ctx.isAdmin,
       ownHint: html`${member ? html`<a class="btn" href="#/dash?tab=merch&new=1">List merch for ${g.name}</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost" href="#/admin?tab=groups&edit=${id}">Connect a Shopify store</a>` : ''}` })}
   </section>`);

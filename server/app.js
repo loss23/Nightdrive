@@ -26,6 +26,7 @@ const ACTIONS = {
   banUser: (h, u, d) => h.banUser(u, d),
   listMembers: (h, u) => h.listMembers(u),
   setFees: (h, u, d) => h.setFees(u, d),
+  setPayoutManagers: (h, u, d) => h.setPayoutManagers(u, d),
   saveIntegrations: (h, u, d) => h.saveIntegrations(u, d),
   testIntegration: (h, u) => h.testIntegration(u),
   unbanUser: (h, u, d) => h.unbanUser(u, d),

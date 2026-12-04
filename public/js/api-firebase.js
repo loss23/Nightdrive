@@ -201,6 +201,7 @@ export const api = {
   feeBreak: async key => { try { return await one(`fees/${key}`); } catch { return null; } },
   listFeeBreaks: async () => many(collection(db, 'fees')),
   setFees: data => call('setFees')(data),
+  setPayoutManagers: (groupId, uids) => call('setPayoutManagers')({ groupId, uids }),
   // event coordinators' sales tracking
   myIntegrations: async () => { try { return await one(`integrations/${need()}`); } catch { return null; } },
   saveIntegrations: data => call('saveIntegrations')(data),

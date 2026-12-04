@@ -304,7 +304,8 @@ service cloud.firestore {
       allow create: if isAdmin() && validGroup(gid);
       allow update: if (isAdmin() && validGroup(gid))
         || (signedIn() && request.auth.uid in resource.data.get('admins', []) && validGroup(gid)
-            && untouched(['ownerId', 'payoutsReady', 'createdAt'])
+            // who manages payouts is set by the owner through the payment server (setPayoutManagers)
+            && untouched(['ownerId', 'payoutsReady', 'createdAt', 'payoutManagers'])
             && incoming().get('admins', []) is list && incoming().get('admins', []).size() <= 20
             && (resource.data.get('ownerId', '') == '' || resource.data.ownerId in incoming().get('admins', [])));
       allow delete: if isAdmin() || (signedIn() && resource.data.get('ownerId', '') == request.auth.uid);

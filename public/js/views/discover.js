@@ -195,7 +195,9 @@ export async function show(ctx, params, id) {
   const past = toMs(s.startsAt) < Date.now() - 3 * 3600e3;
   const myT = mine.filter(t => t.showId === id && t.status !== 'refunded');
   const own = ctx.user?.uid === s.artistId, canPics = own || ctx.isAdmin;
-  const canBuy = !past && s.status !== 'cancelled' && left !== 0;
+  // a group's paid event sells only once the group's payout account is ready (its money never goes to a member)
+  const waitingOnGroup = !!(s.hostGroup && s.price && !ctx.groupMap[s.hostGroup]?.payoutsReady);
+  const canBuy = !past && s.status !== 'cancelled' && left !== 0 && !waitingOnGroup;
   const maxQty = Math.min(MAX_TICKETS_PER_ORDER, left ?? MAX_TICKETS_PER_ORDER);
   const others = more.filter(x => x.id !== id && toMs(x.startsAt) > Date.now()).slice(0, 4);
   const loc = getLoc(ctx), dist = distanceMiles(loc, s);
@@ -243,7 +245,7 @@ export async function show(ctx, params, id) {
             <button class="btn wide">${s.price ? 'Buy tickets' : 'Get free tickets'}</button>
             <p class="small muted center agree">By ${s.price ? 'buying' : 'getting tickets'}, you agree to the <a href="#/terms">Terms of Use</a>.</p>
           </form>`
-        : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : 'Sold out.'}</p>`}
+        : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : waitingOnGroup ? `Tickets go on sale soon. ${hostName(s)} is finishing its payout setup.` : 'Sold out.'}</p>`}
       </aside>
     </div>
   </article>`);
