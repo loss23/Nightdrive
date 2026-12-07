@@ -85,7 +85,24 @@ service cloud.firestore {
         && (!('otherArtists' in incoming()) || (incoming().otherArtists is list && incoming().otherArtists.size() <= 20))
         // at the door: walk-up price, and whether fans can reserve and pay there
         && (!('doorPrice' in incoming()) || (incoming().doorPrice is int && (incoming().doorPrice == 0 || (incoming().doorPrice >= 100 && incoming().doorPrice <= 100000))))
-        && (!('payAtDoor' in incoming()) || incoming().payAtDoor is bool);
+        && (!('payAtDoor' in incoming()) || incoming().payAtDoor is bool)
+        // ticket types (up to 8), a per-person limit, and when it's announced / on presale / on sale (ms)
+        && (!('tiers' in incoming()) || (incoming().tiers is list && incoming().tiers.size() <= 8))
+        && (!('maxPerPerson' in incoming()) || (incoming().maxPerPerson is int && incoming().maxPerPerson >= 0 && incoming().maxPerPerson <= 50))
+        && (!('publishAt' in incoming()) || incoming().publishAt is int)
+        && (!('onSaleAt' in incoming()) || incoming().onSaleAt is int)
+        && (!('presaleAt' in incoming()) || incoming().presaleAt is int)
+        && (!('presaleMode' in incoming()) || incoming().presaleMode in ['followers', 'code']);
+    }
+    function validGiveaway() {
+      let g = incoming();
+      return g.kind in ['tickets', 'merch'] && g.winners is int && g.winners >= 1 && g.winners <= 20
+        && g.endsAt is int && g.endsAt > request.time.toMillis()
+        && optText('details', 300) && optText('hostName', 80) && optText('photoURL', 300000)
+        && (g.kind == 'merch' ? isText(g.itemName, 80) && g.itemName.size() > 0
+          : (g.qtyEach is int && g.qtyEach >= 1 && g.qtyEach <= 4 && optText('showTitle', 80)
+            && get(/databases/$(database)/documents/shows/$(g.showId)).data.artistId == request.auth.uid))
+        && g.keys().hasOnly(['kind', 'winners', 'endsAt', 'details', 'hostName', 'hostKind', 'photoURL', 'itemName', 'merchId', 'showId', 'showTitle', 'qtyEach', 'hostId', 'status', 'createdAt']);
     }
     function validCreator() {
       return nonEmpty(incoming().name) && optText('bio', 1500) && optText('city', 80) && optText('rates', 300)
@@ -189,9 +206,9 @@ service cloud.firestore {
 
     match /shows/{showId} {
       allow read: if true;
-      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold']);
+      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold']);
       allow update: if (signedIn() && resource.data.artistId == request.auth.uid && validShow() && showGroupsOk() && hostOk()
-          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold'])
+          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold', 'tierSold'])
           && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0)))
         // admins keep a show's group list in step when they change an artist's groups
         || (isAdmin() && onlyChanged(['groups', 'groupChange']) && incoming().groups is list && incoming().groups.size() <= 20)
@@ -376,6 +393,34 @@ service cloud.firestore {
     }
     match /integrationSecrets/{uid} {
       allow read, write: if false;
+    }
+
+    // Presale codes: written and read only by the show's host; the payment server checks them
+    match /showSecrets/{showId} {
+      allow read: if signedIn() && resource.data.artistId == request.auth.uid;
+      allow write: if signedIn() && get(/databases/$(database)/documents/shows/$(showId)).data.artistId == request.auth.uid
+        && request.resource.data.artistId == request.auth.uid && isText(request.resource.data.presaleCode, 30)
+        && request.resource.data.keys().hasOnly(['presaleCode', 'artistId']);
+    }
+    // Giveaways: hosts create and cancel them; the payment server draws winners
+    match /giveaways/{id} {
+      allow read: if true;
+      allow create: if signedIn() && isArtist() && incoming().hostId == request.auth.uid && incoming().status == 'open' && validGiveaway();
+      allow update: if signedIn() && resource.data.hostId == request.auth.uid && resource.data.status == 'open'
+        && onlyChanged(['status']) && incoming().status == 'cancelled';
+      allow delete: if false;
+      // one entry per person (the document id is their uid), while entries are open; seen by them and the host
+      match /entries/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || get(/databases/$(database)/documents/giveaways/$(id)).data.hostId == request.auth.uid);
+        allow create: if signedIn() && request.auth.uid == uid && incoming().uid == uid
+          && get(/databases/$(database)/documents/giveaways/$(id)).data.status == 'open'
+          && get(/databases/$(database)/documents/giveaways/$(id)).data.endsAt > request.time.toMillis()
+          && get(/databases/$(database)/documents/giveaways/$(id)).data.hostId != uid
+          && isText(incoming().name, 80) && incoming().name.size() > 0 && optText('contact', 120)
+          && incoming().keys().hasOnly(['uid', 'name', 'contact', 'at']);
+        allow delete: if signedIn() && request.auth.uid == uid && get(/databases/$(database)/documents/giveaways/$(id)).data.status == 'open';
+        allow update: if false;
+      }
     }
 
     // Media creators (photographers, videographers, content creators): public profiles, edited by their owner

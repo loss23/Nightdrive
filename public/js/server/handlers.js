@@ -272,42 +272,65 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   }
 
   async function ticketCheckout(user, data = {}) {
-    let { showId, qty } = data;
+    let { showId, qty, tier: tierId = '' } = data;
     qty = Number(qty);
     const show = showId && await get(`shows/${showId}`);
     if (!show) fail('not-found', 'That show doesn’t exist.');
+    if (!L.isAnnounced(show, now())) fail('failed-precondition', 'This show hasn’t been announced yet.');
+    await saleGate(user, show, showId, data);
+    if (show.maxPerPerson) {
+      const mine = (await db.collection('tickets').where('fanId', '==', user.uid).get()).docs.filter(d => d.data().showId === showId && d.data().status !== 'refunded').length;
+      if (mine + qty > show.maxPerPerson) fail('failed-precondition', mine ? `This show has a limit of ${show.maxPerPerson} tickets per person, and you have ${mine}.` : `This show has a limit of ${show.maxPerPerson} tickets per person.`);
+    }
     if (data.payAtDoor) {
       // reserve now, pay at the door: tickets hold a spot and carry what's owed
       if (!show.payAtDoor) fail('failed-precondition', 'This show doesn’t take reservations to pay at the door.');
-      const r = L.ticketQuote(show, qty, now(), true);
+      const r = L.ticketQuote(show, qty, now(), true, tierId);
       if (r.error) fail('failed-precondition', r.error);
-      return { reserved: true, due: r.total, codes: await issueTickets({ showId, qty, unit: 0, due: r.unit, user, paymentIntent: null }) };
+      return { reserved: true, due: r.total, codes: await issueTickets({ showId, qty, unit: 0, due: r.unit, user, paymentIntent: null, tier: r.tier }) };
     }
-    const q = L.ticketQuote(show, qty, now());
+    const q = L.ticketQuote(show, qty, now(), false, tierId);
     if (q.error) fail('failed-precondition', q.error);
-    if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null }) };
+    if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: q.tier }) };
     // a group's event is paid only into the group's payout account
     const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
     if (show.hostGroup && !gAcct) fail('failed-precondition', `Tickets go on sale once ${show.hostName || 'the group'} finishes setting up payouts.`);
     const acct = gAcct || await sellerAccount(show.artistId);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
-      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${show.hostName || show.artistName}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
+      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${q.tier.id === L.GA ? show.hostName || show.artistName : q.tier.name}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
       payment_intent_data: {
         application_fee_amount: await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, q.total),
         metadata: { kind: 'ticket', showId },
       },
       customer_email: user.email || undefined,
-      metadata: { kind: 'ticket', showId, qty: String(qty), uid: user.uid, name: (user.name || '').slice(0, 80), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
+      metadata: { kind: 'ticket', showId, qty: String(qty), tier: q.tier.id, uid: user.uid, name: (user.name || '').slice(0, 80), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
       success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
     }, { stripeAccount: acct });
     return { url: session.url, value: q.total, contentIds: [showId], numItems: qty };
   }
 
+  // Presales: before general sale, only followers (or people with the code) can buy; before the presale, nobody.
+  async function saleGate(user, show, showId, data) {
+    const sale = L.saleState(show, now());
+    const when = ms => new Date(ms).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago', timeZoneName: 'short' });
+    if (sale.state === 'soon') fail('failed-precondition', sale.presaleAt ? `The presale starts ${when(sale.presaleAt)}.` : `Tickets go on sale ${when(sale.onSaleAt)}.`);
+    if (sale.state !== 'presale' || show.artistId === user.uid) return;
+    if (sale.mode === 'code') {
+      const sec = await get(`showSecrets/${showId}`);
+      const norm = c => String(c || '').trim().toUpperCase();
+      if (!sec?.presaleCode || norm(data.presaleCode) !== norm(sec.presaleCode)) fail('permission-denied', data.presaleCode ? 'That presale code isn’t right.' : `Enter the presale code. General sale starts ${when(sale.until)}.`);
+    } else {
+      const f = await get(`follows/${user.uid}_${show.artistId}`) || (show.hostGroup ? await get(`follows/${user.uid}_g_${show.hostGroup}`) : null);
+      if (!f) fail('permission-denied', `The presale is for people who follow ${show.hostName || show.artistName}. Follow, then try again, or wait for general sale ${when(sale.until)}.`);
+    }
+  }
+
   // Creates ticket docs inside a transaction so a show can't oversell. Returns codes, or null if sold out.
   // due: owed at the door (pay-at-door reservations). door: sold at the door ({ by, method }), so already checked in.
-  async function issueTickets({ showId, qty, unit, user, paymentIntent, sessionId, stripeAccount, due = 0, door = null }) {
+  // tier: the ticket type ({ id, name, qty }); none for guest list and giveaway tickets. extra: more ticket fields.
+  async function issueTickets({ showId, qty, unit, user, paymentIntent, sessionId, stripeAccount, due = 0, door = null, tier = null, extra = null, noCap = false }) {
     const showRef = db.doc(`shows/${showId}`);
     const codes = [];
     const ok = await db.runTransaction(async tx => {
@@ -316,7 +339,12 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       const show = s.data();
       if (show.status === 'cancelled') return false;
       if (show.capacity && (show.sold || 0) + qty > show.capacity) return false;
-      if (unit === 0 && !door) {
+      // shows without ticket types of their own sell plain tickets (no type on the ticket)
+      const custom = Array.isArray(show.tiers) && show.tiers.length > 0;
+      const t = tier && custom ? L.findTier(show, tier.id) : null;
+      if (tier && custom && !t) return false;
+      if (t && t.qty && ((show.tierSold || {})[t.id] || 0) + qty > t.qty) return false;
+      if (unit === 0 && !door && !noCap) {
         // free shows and reservations: cap at 10 per person
         const mine = await tx.get(db.collection('tickets').where('showId', '==', showId).where('fanId', '==', user.uid));
         if (mine.size + qty > L.MAX_TICKETS_PER_ORDER) fail('failed-precondition', `You already have ${mine.size} tickets for this show.`);
@@ -329,11 +357,13 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
           showTitle: show.title, artistName: show.hostName || show.artistName, venue: show.venue, startsAt: show.startsAt, ages: show.ages || "",
           price: unit, status: door ? 'used' : 'valid', paymentIntent: paymentIntent || null, sessionId: sessionId || null, stripeAccount: stripeAccount || null, createdAt: ts(),
           ...(due ? { due, payAtDoor: true } : {}),
+          ...(t ? { tier: t.id, tierName: t.name } : {}), ...(extra || {}),
           ...(door ? { door: true, paidMethod: door.method, paidAt: ts(), usedAt: ts(), usedBy: door.by } : {}),
         });
       }
       const cash = door?.method === 'cash';
-      tx.update(showRef, { sold: inc(qty), ...(cash ? { doorCash: inc(unit * qty) } : { gross: inc(unit * qty) }), ...(door ? { checkedIn: inc(qty), doorSold: inc(qty) } : {}) });
+      tx.update(showRef, { sold: inc(qty), ...(cash ? { doorCash: inc(unit * qty) } : { gross: inc(unit * qty) }), ...(door ? { checkedIn: inc(qty), doorSold: inc(qty) } : {}),
+        ...(t ? { tierSold: { ...(show.tierSold || {}), [t.id]: ((show.tierSold || {})[t.id] || 0) + qty } } : {}) });
       return true;
     });
     if (!ok) { if (unit === 0) fail('failed-precondition', 'Sold out.'); return null; }
@@ -442,7 +472,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   async function ticketsPaid(o, account) {
     const qty = Number(o.metadata.qty);
     const unit = Math.round(o.amount_total / qty);
-    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account });
+    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA } });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     const show = await get(`shows/${o.metadata.showId}`);
     if (show?.hostKind === 'organizer') {
@@ -522,7 +552,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       if (owes && collect !== 'cash') return { ok: false, needsPay: true, due: tk.due, code, fanName: tk.fanName, reason: `Pay at the door: collect ${L.money(tk.due)}.` };
       tx.update(tRef, { status: 'used', usedAt: ts(), usedBy: user.uid, ...(owes ? { price: tk.due, paidAt: ts(), paidMethod: 'cash' } : {}) });
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1), ...(owes ? { doorCash: inc(tk.due) } : {}) });
-      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', checkedIn: (show.checkedIn || 0) + 1 };
+      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', checkedIn: (show.checkedIn || 0) + 1 };
     });
     if (res.ok && show.hostKind === 'organizer') await deliver(show.artistId, 'ticket.checked_in', async f => ({
       event: eventInfo({ ...show, id: showId }), ticket_code: code, guest_list: !!res.vip,
@@ -542,7 +572,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   // Walk-up sales. Cash: recorded and checked in right away (no Nightdrive fee; the host keeps the cash).
   // Card: a Stripe Checkout the guest opens on their phone from a QR code; tickets are made when it's paid.
   // code: a pay-at-door reservation being paid by card.
-  async function doorSale(user, { showId, qty = 1, method, code = '' } = {}) {
+  async function doorSale(user, { showId, qty = 1, method, code = '', tier: tierId = '' } = {}) {
     const show = await doorShow(user, showId);
     qty = Number(qty);
     let unit, total, tk = null;
@@ -552,13 +582,13 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       if (!tk || tk.showId !== showId || !tk.due || tk.paidAt || tk.status !== 'valid') fail('failed-precondition', 'That reservation is already paid or isn’t for this show.');
       unit = tk.due; total = tk.due; qty = 1;
     } else {
-      const q = L.ticketQuote(show, qty, now(), true);
+      const q = L.ticketQuote(show, qty, now(), true, tierId);
       if (q.error) fail('failed-precondition', q.error);
-      unit = q.unit; total = q.total;
+      unit = q.unit; total = q.total; tierId = q.tier.id;
     }
     if (method === 'cash' || !total) {
       if (code) return checkIn(user, { code, showId, collect: 'cash' });
-      const codes = await issueTickets({ showId, qty, unit, user: { uid: '', name: total ? 'Walk-up (cash)' : 'Walk-up' }, door: { by: user.uid, method: total ? 'cash' : 'free' } });
+      const codes = await issueTickets({ showId, qty, unit, user: { uid: '', name: total ? 'Walk-up (cash)' : 'Walk-up' }, door: { by: user.uid, method: total ? 'cash' : 'free' }, tier: { id: tierId } });
       if (!codes) fail('failed-precondition', 'Sold out.');
       return { ok: true, codes, total, checkedIn: (show.checkedIn || 0) + qty };
     }
@@ -570,7 +600,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       mode: 'payment',
       line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: unit, product_data: { name: `${show.title} · at the door`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
       payment_intent_data: { application_fee_amount: await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, total), metadata: { kind: 'door', showId } },
-      metadata: { kind: 'door', showId, qty: String(qty), code: code || '', by: user.uid, m_no: '1' },
+      metadata: { kind: 'door', showId, qty: String(qty), code: code || '', tier: code ? '' : tierId, by: user.uid, m_no: '1' },
       success_url: `${appUrl}/#/paid?kind=door&id=${showId}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
       expires_at: Math.floor(now() / 1000) + 30 * 60,
@@ -594,7 +624,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       return [m.code];
     }
     const qty = Number(m.qty);
-    const codes = await issueTickets({ showId: m.showId, qty, unit: Math.round(o.amount_total / qty), user: { uid: '', name: 'Walk-up (card)' }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, door: { by: m.by, method: 'card' } });
+    const codes = await issueTickets({ showId: m.showId, qty, unit: Math.round(o.amount_total / qty), user: { uid: '', name: 'Walk-up (card)' }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, door: { by: m.by, method: 'card' }, tier: { id: m.tier || L.GA } });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     return codes;
   }
@@ -1004,6 +1034,33 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { ok: true };
   }
 
+  // ---------- giveaways ----------
+  // Hosts make giveaways (tickets to one of their shows, or a merch item); fans enter from the show or artist page.
+  // Drawing picks winners at random from the entries. Ticket winners get free tickets in My stuff;
+  // merch winners are listed for the host with the contact they entered, to send the prize.
+  async function drawGiveaway(user, { giveawayId, early = false } = {}) {
+    const ref = db.doc(`giveaways/${giveawayId}`);
+    const g = giveawayId && await get(`giveaways/${giveawayId}`);
+    if (!g) fail('not-found', 'Giveaway not found.');
+    if (g.hostId !== user.uid && !(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only the host can draw winners.');
+    if (g.status !== 'open') fail('failed-precondition', g.status === 'drawn' ? 'Winners were already drawn.' : 'This giveaway was cancelled.');
+    if (L.toMs(g.endsAt) > now() && !early) fail('failed-precondition', 'Entries are still open. Draw early, or wait until it closes.');
+    const entries = (await db.collection(`giveaways/${giveawayId}/entries`).get()).docs.map(d => ({ uid: d.id, ...d.data() })).filter(e => e.uid !== g.hostId);
+    // Fisher–Yates shuffle, then take the first few
+    for (let i = entries.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [entries[i], entries[j]] = [entries[j], entries[i]]; }
+    const picked = entries.slice(0, Math.max(1, Math.min(20, Number(g.winners) || 1)));
+    const winners = [];
+    for (const e of picked) {
+      if (g.kind === 'tickets') {
+        const codes = await issueTickets({ showId: g.showId, qty: Math.max(1, Math.min(4, Number(g.qtyEach) || 1)), unit: 0, user: { uid: e.uid, name: e.name || '' }, noCap: true, extra: { type: 'giveaway', giveawayId } }).catch(() => null);
+        if (!codes) break; // sold out: stop here
+      }
+      winners.push({ uid: e.uid, name: e.name || '' });
+    }
+    await ref.update({ status: 'drawn', drawnAt: ts(), winnerList: winners, entryCount: entries.length });
+    return { winners, entries: entries.length };
+  }
+
   // ---------- deleting an account ----------
   // Removes the person's profiles, listings and sign-in. Purchase records (tickets, orders, bookings, payments)
   // stay for tax and refunds, with names replaced. Refused while it would strand someone: upcoming shows with
@@ -1058,6 +1115,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     await drop('doorInvites', 'artistId'); await drop('invites', 'artistId');
     await drop('rooms', 'studioId'); await drop('showPhotos', 'artistId');
     await drop('mediaRequests', 'fromId'); await drop('mediaRequests', 'toId'); await drop('creatorWork', 'creatorId');
+    for (const d of await all('giveaways', 'hostId', uid)) if (d.data().status === 'open') await d.ref.update({ status: 'cancelled' });
+    try { for (const d of (await db.collectionGroup('entries').where('uid', '==', uid).get()).docs) await d.ref.delete(); } catch (e) { console.error('entries cleanup', e.message); }
     for (const d of await all('posts', 'authorId', uid)) await d.ref.update({ authorId: '', authorName: GONE });
     try { for (const d of (await db.collectionGroup('replies').where('authorId', '==', uid).get()).docs) await d.ref.update({ authorId: '', authorName: GONE }); }
     catch (e) { console.error('replies cleanup', e.message); }
@@ -1067,5 +1126,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway };
 }

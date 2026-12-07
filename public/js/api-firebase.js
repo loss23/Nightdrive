@@ -4,7 +4,7 @@ import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signI
 import { getFirestore, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, collection, query, where, orderBy, limit, Timestamp, getCountFromServer, serverTimestamp, writeBatch, increment } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
 import { getAnalytics, isSupported } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-analytics.js';
 import { firebaseConfig, apiUrl } from '../firebase-config.js';
-import { toMs } from './logic.js';
+import { toMs, isAnnounced } from './logic.js';
 
 const app = initializeApp(firebaseConfig);
 isSupported().then(ok => { if (ok && firebaseConfig.measurementId) getAnalytics(app); }).catch(() => {});
@@ -87,7 +87,7 @@ export const api = {
   deleteRoom: guard(id => deleteDoc(doc(db, 'rooms', id))),
   getBusy: async (roomId, date) => (await one(`busy/${roomId}_${date}`))?.slots || [],
 
-  listUpcomingShows: async () => (await many(query(collection(db, 'shows'), where('startsAt', '>=', Timestamp.fromMillis(Date.now() - 6 * 3600e3)), orderBy('startsAt'), limit(400)))).filter(s => s.status !== 'cancelled' && !s.hidden),
+  listUpcomingShows: async () => (await many(query(collection(db, 'shows'), where('startsAt', '>=', Timestamp.fromMillis(Date.now() - 6 * 3600e3)), orderBy('startsAt'), limit(400)))).filter(s => s.status !== 'cancelled' && !s.hidden && (isAnnounced(s) || s.artistId === current?.uid)),
   getShow: id => one(`shows/${id}`),
   setShowHostKind: (id, hostKind) => updateDoc(doc(db, 'shows', id), { hostKind }),
   showsByArtist: async id => (await many(query(collection(db, 'shows'), where('artistId', '==', id), limit(300)))).sort(byStart),
@@ -97,6 +97,20 @@ export const api = {
     return (await addDoc(collection(db, 'shows'), { ...data, status: 'scheduled' })).id;
   }),
   deleteShow: guard(id => deleteDoc(doc(db, 'shows', id))),
+  // presale codes live apart from the show, readable only by the host (the payment server checks them)
+  setPresaleCode: guard((showId, code) => setDoc(doc(db, 'showSecrets', showId), { presaleCode: code, artistId: need() })),
+  getPresaleCode: async showId => { try { return (await one(`showSecrets/${showId}`))?.presaleCode || ''; } catch { return ''; } },
+
+  // giveaways: a host gives away tickets or merch; fans enter (entries/{uid}); the server draws winners
+  giveawaysFor: async (field, id) => (await many(query(collection(db, 'giveaways'), where(field, '==', id), limit(100)))).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  openGiveaways: async () => (await many(query(collection(db, 'giveaways'), where('status', '==', 'open'), limit(200)))).filter(g => toMs(g.endsAt) > Date.now()).sort((a, b) => toMs(a.endsAt) - toMs(b.endsAt)),
+  createGiveaway: guard(async g => (await addDoc(collection(db, 'giveaways'), { ...strip(g), hostId: need(), status: 'open', createdAt: serverTimestamp() })).id),
+  cancelGiveaway: guard(id => updateDoc(doc(db, 'giveaways', id), { status: 'cancelled' })),
+  enterGiveaway: guard((id, e) => setDoc(doc(db, 'giveaways', id, 'entries', need()), { uid: need(), name: e.name, contact: e.contact || '', at: serverTimestamp() })),
+  leaveGiveaway: guard(id => deleteDoc(doc(db, 'giveaways', id, 'entries', need()))),
+  myEntry: async id => { if (!current) return null; try { return await one(`giveaways/${id}/entries/${current.uid}`); } catch { return null; } },
+  giveawayEntries: async id => many(query(collection(db, 'giveaways', id, 'entries'), limit(5000))),
+  drawGiveaway: (giveawayId, early = false) => call('drawGiveaway')({ giveawayId, early }),
   recordView: async id => { if (current) try { await setDoc(doc(db, 'shows', id, 'views', current.uid), { at: serverTimestamp() }); } catch {} },
   countViews: async id => { try { return (await getCountFromServer(collection(db, 'shows', id, 'views'))).data().count; } catch { return null; } },
 

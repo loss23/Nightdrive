@@ -673,3 +673,58 @@ test('pay at the door: reservations, collecting cash or card, walk-up sales', as
   assert.equal(db.read('shows/d1').checkedIn, 7);
   assert.equal(db.read('shows/d1').doorSold, 5);
 });
+
+test('ticket types, per-person limits and presales', async () => {
+  const { db, stripe, h } = setup();
+  db.put('shows/t1', { artistId: 'art1', artistName: 'Nova', title: 'Tiers', venue: 'Hall', startsAt: NOW + 7 * 86400e3, price: 0, capacity: 100, sold: 0,
+    tiers: [{ id: 'vip', name: 'VIP', price: 5000, qty: 2 }, { id: 'floor', name: 'Floor', price: 2000, qty: 0 }, { id: 'rsvp', name: 'Standing (free)', price: 0, qty: 3 }], maxPerPerson: 4 });
+  const r = await h.checkout(fan, { kind: 'ticket', showId: 't1', qty: 2, tier: 'vip' });
+  const s = stripe.calls.sessions.at(-1);
+  assert.equal(s.line_items[0].price_data.unit_amount, 5000);
+  assert.equal(s.metadata.tier, 'vip');
+  await h.handleEvent(paid(s));
+  assert.deepEqual(db.read('shows/t1').tierSold, { vip: 2 });
+  const tk = [...db.store.entries()].find(([k, v]) => k.startsWith('tickets/') && v.showId === 't1')[1];
+  assert.equal(tk.tierName, 'VIP');
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 't1', qty: 1, tier: 'vip' }), /VIP is sold out/);
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 't1', qty: 3, tier: 'floor' }), /limit of 4 tickets per person, and you have 2/);
+  const free = await h.checkout(fan, { kind: 'ticket', showId: 't1', qty: 2, tier: 'rsvp' });
+  assert.equal(free.codes.length, 2);
+  await assert.rejects(h.checkout(artist, { kind: 'ticket', showId: 't1', qty: 1, tier: 'nope' }), /Pick a ticket type/);
+  // presale for followers, then with a code
+  db.put('shows/p1', { artistId: 'art1', artistName: 'Nova', title: 'Pre', venue: 'Hall', startsAt: NOW + 9 * 86400e3, price: 1000, presaleAt: NOW + 3600e3, onSaleAt: NOW + 2 * 86400e3, sold: 0 });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1 }), /presale starts/);
+  db.put('shows/p1', { ...db.read('shows/p1'), presaleAt: NOW - 60e3 });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1 }), /follow Nova/);
+  db.put('follows/fan1_art1', { fanId: 'fan1', artistId: 'art1' });
+  assert.ok((await h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1 })).url);
+  db.put('shows/p1', { ...db.read('shows/p1'), presaleMode: 'code' });
+  db.put('showSecrets/p1', { presaleCode: 'NOVA24' });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1, presaleCode: 'nope' }), /isn’t right/);
+  assert.ok((await h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1, presaleCode: 'nova24' })).url);
+  db.put('shows/p2', { artistId: 'art1', artistName: 'Nova', title: 'Later', venue: 'Hall', startsAt: NOW + 9 * 86400e3, price: 1000, publishAt: NOW + 3600e3, sold: 0 });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p2', qty: 1 }), /hasn’t been announced/);
+});
+
+test('giveaways: draw winners at random; ticket winners get tickets', async () => {
+  const { db, h } = setup();
+  db.put('shows/g1', { artistId: 'art1', artistName: 'Nova', title: 'Win', venue: 'Hall', startsAt: NOW + 7 * 86400e3, price: 2000, capacity: 10, sold: 0 });
+  db.put('giveaways/gw1', { hostId: 'art1', kind: 'tickets', showId: 'g1', winners: 2, qtyEach: 2, endsAt: NOW + 3600e3, status: 'open' });
+  for (const u of ['u1', 'u2', 'u3', 'art1']) db.put(`giveaways/gw1/entries/${u}`, { uid: u, name: u.toUpperCase(), at: NOW });
+  await assert.rejects(h.drawGiveaway(fan, { giveawayId: 'gw1', early: true }), /Only the host/);
+  await assert.rejects(h.drawGiveaway(artist, { giveawayId: 'gw1' }), /still open/);
+  const r = await h.drawGiveaway(artist, { giveawayId: 'gw1', early: true });
+  assert.equal(r.winners.length, 2);
+  assert.equal(r.entries, 3);
+  assert.ok(r.winners.every(w => w.uid !== 'art1'));
+  assert.equal(db.read('shows/g1').sold, 4);
+  assert.equal(db.read('shows/g1').gross || 0, 0);
+  const won = [...db.store.values()].filter(v => v.giveawayId === 'gw1');
+  assert.equal(won.length, 4);
+  assert.ok(won.every(t => t.type === 'giveaway' && t.price === 0));
+  assert.equal(db.read('giveaways/gw1').status, 'drawn');
+  await assert.rejects(h.drawGiveaway(artist, { giveawayId: 'gw1', early: true }), /already drawn/);
+  db.put('giveaways/gw2', { hostId: 'art1', kind: 'merch', itemName: 'Tee', winners: 1, endsAt: NOW - 1, status: 'open' });
+  db.put('giveaways/gw2/entries/u9', { uid: 'u9', name: 'Nine', contact: 'nine@x.dev', at: NOW });
+  assert.deepEqual((await h.drawGiveaway(artist, { giveawayId: 'gw2' })).winners, [{ uid: 'u9', name: 'Nine' }]);
+});

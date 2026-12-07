@@ -1,7 +1,8 @@
 // Fans: shows near me, and the show page with tickets.
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
-import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice } from '../logic.js';
-import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow } from './parts.js';
+import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced } from '../logic.js';
+import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
+import { giveawayCards } from './giveaways.js';
 import { parallax } from '../cosmos.js';
 import { isRmp } from '../brand.js';
 import { viewContent, addPixel } from '../meta.js';
@@ -196,12 +197,27 @@ export async function show(ctx, params, id) {
   const past = toMs(s.startsAt) < Date.now() - 3 * 3600e3;
   const myT = mine.filter(t => t.showId === id && t.status !== 'refunded');
   const own = ctx.user?.uid === s.artistId, canPics = own || ctx.isAdmin;
+  // not announced yet: fans see when it will be, with a countdown
+  if (!isAnnounced(s) && !own && !ctx.isAdmin) {
+    ctx.main.innerHTML = String(html`<section class="page narrow soonpage"><p class="postedby">${hostName(s)}</p><h1 class="poster tight">Something’s coming</h1>
+      <p class="lede">This show will be announced ${shortWhen(s.publishAt)}.</p><div class="countdown" id="cd" role="timer"></div>
+      ${s.hostGroup ? '' : html`<p><span id="follow"></span></p><p class="small muted">Follow to see it in My stuff as soon as it’s out.</p>`}</section>`);
+    liveCountdown($('#cd'), s.publishAt, () => ctx.go(`#/show/${id}?r=${Date.now()}`));
+    if (artist && $('#follow')) followButton(ctx, artist, $('#follow'));
+    return;
+  }
+  // ticket types, and whether tickets are on sale yet (presale, countdown)
+  const tiers = tiersOf(s), custom = (s.tiers || []).length > 0, sale = saleState(s);
+  const firstOpen = tiers.find(t => tierLeft(s, t) !== 0) || tiers[0];
   // a group's paid event sells only once the group's payout account is ready (its money never goes to a member)
   const waitingOnGroup = !!(s.hostGroup && s.price && !ctx.groupMap[s.hostGroup]?.payoutsReady);
-  const canBuy = !past && s.status !== 'cancelled' && left !== 0 && !waitingOnGroup;
-  const maxQty = Math.min(MAX_TICKETS_PER_ORDER, left ?? MAX_TICKETS_PER_ORDER);
+  const allTypesOut = custom && tiers.every(t => tierLeft(s, t) === 0);
+  const capLeft = s.maxPerPerson ? Math.max(0, s.maxPerPerson - myT.length) : MAX_TICKETS_PER_ORDER;
+  const canBuy = !past && s.status !== 'cancelled' && left !== 0 && !allTypesOut && !waitingOnGroup && sale.state !== 'soon' && capLeft > 0;
+  const qtyFor = t => Math.max(1, Math.min(MAX_TICKETS_PER_ORDER, capLeft, left ?? 99, tierLeft(s, t) ?? 99));
+  const maxQty = qtyFor(firstOpen);
   // pay at the door: walk-up price, and reservations paid at the door
-  const door = doorPrice(s), reserve = !!s.payAtDoor && door > 0, advance = s.price > 0;
+  const door = custom ? firstOpen.doorPrice : doorPrice(s), reserve = !!s.payAtDoor && door > 0, advance = (custom ? firstOpen.price : s.price) > 0;
   const others = more.filter(x => x.id !== id && toMs(x.startsAt) > Date.now()).slice(0, 4);
   const loc = getLoc(ctx), dist = distanceMiles(loc, s);
 
@@ -218,7 +234,7 @@ export async function show(ctx, params, id) {
           <div><dt>When</dt><dd>${fmt.long(s.startsAt)}, ${fmt.time(s.startsAt)}</dd></div>
           <div><dt>Where</dt><dd><a href="${mapsLink(s)}" target="_blank" rel="noopener">${s.venue}</a>${s.address ? html`<br><span class="muted">${s.address}</span>` : ''}${dist != null ? html`<br><span class="muted">${fmt.miles(dist)} from ${loc.city}</span>` : ''}</dd></div>
           <div><dt>Ages</dt><dd>${s.ages ? html`${agesBadge(s.ages)} ${s.ages === '21+' ? '21 and over' : '18 and over'}<br><span class="muted">Bring a photo ID.</span>` : 'All ages'}</dd></div>
-          <div><dt>Tickets</dt><dd>${advance ? money(s.price) + (s.doorPrice && s.doorPrice !== s.price ? ' in advance' : ' each') : reserve ? '' : 'Free with RSVP'}${s.doorPrice && s.doorPrice !== s.price ? html`${advance ? html`<br>` : ''}${money(s.doorPrice)} at the door` : ''}${reserve ? html`<br><span class="muted">Reserve now, pay at the door</span>` : ''}${left != null ? html`<br><span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}</dd></div>
+          <div><dt>Tickets</dt><dd>${custom ? html`${tiers.map(t => html`${t.name}: ${t.price ? money(t.price) : 'Free'}${tierLeft(s, t) === 0 ? ' (sold out)' : ''}<br>`)}${left != null ? html`<span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}` : html`${advance ? money(s.price) + (s.doorPrice && s.doorPrice !== s.price ? ' in advance' : ' each') : reserve ? '' : 'Free with RSVP'}${s.doorPrice && s.doorPrice !== s.price ? html`${advance ? html`<br>` : ''}${money(s.doorPrice)} at the door` : ''}${reserve ? html`<br><span class="muted">Reserve now, pay at the door</span>` : ''}${left != null ? html`<br><span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}`}${s.maxPerPerson ? html`<br><span class="muted">Limit ${s.maxPerPerson} per person</span>` : ''}</dd></div>
         </dl>
       </div>
     </div>
@@ -240,8 +256,15 @@ export async function show(ctx, params, id) {
       </div>
       <aside class="buybox" aria-label="Tickets">
         ${myT.length ? html`<div class="have"><p>You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}.</p>${!past ? html`<a class="btn" href="#/tonight?show=${id}">Show my ticket${myT.length > 1 ? 's' : ''}</a>` : ''}</div>` : ''}
+        ${!past && s.status !== 'cancelled' ? (sale.state === 'soon' ? html`<div class="salecd"><p class="lbl">${sale.presaleAt ? 'Presale starts in' : 'Tickets on sale in'}</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${shortWhen(sale.at)}${sale.presaleAt ? html`<br>${s.presaleMode === 'code' ? 'For people with the presale code.' : `For people who follow ${hostName(s)}.`} General sale ${shortWhen(sale.onSaleAt)}.` : ''}</p></div>`
+          : sale.state === 'presale' ? html`<div class="salecd presale"><p class="lbl">Presale now. General sale in</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${sale.mode === 'code' ? 'Enter the presale code to buy now.' : `For people who follow ${hostName(s)}.`}</p></div>`
+          : html`<div class="salecd quiet"><p class="lbl">Show starts in</p><div class="countdown" id="cd" role="timer"></div></div>`) : ''}
+        <div id="gives"></div>
         ${s.ages && canBuy ? html`<p class="agenote">${agesBadge(s.ages)} This show is ${s.ages === '21+' ? '21 and over' : '18 and over'}. You’ll need a photo ID at the door.</p>` : ''}
         ${canBuy ? html`<form id="buy">
+            ${custom ? html`<fieldset class="tierpick"><legend class="lbl">Ticket type</legend>${tiers.map(t => { const tl = tierLeft(s, t); return html`<label class="tieropt ${tl === 0 ? 'out' : ''}"><input type="radio" name="tier" value="${t.id}" ${t.id === firstOpen.id ? 'checked' : ''} ${tl === 0 ? 'disabled' : ''}>
+              <span class="tiername"><b>${t.name}</b>${t.desc ? html`<span class="small muted">${t.desc}</span>` : ''}</span><span class="tierprice">${t.price ? money(t.price) : 'Free'}${tl === 0 ? html`<span class="small">Sold out</span>` : tl != null && tl <= 20 ? html`<span class="small">${tl} left</span>` : ''}</span></label>`; })}</fieldset>` : ''}
+            ${sale.state === 'presale' && sale.mode === 'code' ? html`<label class="field"><span class="lbl">Presale code</span><input name="presaleCode" required autocapitalize="characters" spellcheck="false" autocomplete="off"></label>` : ''}
             <label class="field"><span class="lbl">How many</span>
               <select name="qty">${Array.from({ length: maxQty }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>
             ${advance || !reserve ? html`<p class="total" id="total">${advance ? money(s.price) : 'Free'}</p>
@@ -250,7 +273,7 @@ export async function show(ctx, params, id) {
               <p class="small muted center">Your spot is held. Pay the door team in cash or by card when you arrive.</p>` : ''}
             <p class="small muted center agree">By ${advance ? 'buying' : 'getting tickets'}, you agree to the <a href="#/terms">Terms of Use</a>.</p>
           </form>`
-        : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : waitingOnGroup ? `Tickets go on sale soon. ${hostName(s)} is finishing its payout setup.` : 'Sold out.'}</p>`}
+        : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : waitingOnGroup ? `Tickets go on sale soon. ${hostName(s)} is finishing its payout setup.` : sale.state === 'soon' ? 'Check back when the countdown ends.' : capLeft <= 0 ? `You have the most tickets allowed per person (${s.maxPerPerson}).` : 'Sold out.'}</p>`}
       </aside>
     </div>
   </article>`);
@@ -264,18 +287,28 @@ export async function show(ctx, params, id) {
   $('#picsBtn')?.addEventListener('click', () => { const i = $('#addPics'); if (i) i.click(); else $('#gallery')?.scrollIntoView({ behavior: 'smooth' }); });
   $('#flyerBtn')?.addEventListener('click', () => modal(html`<img class="flyerbig" src="${s.photoURL}" alt="Flyer for ${s.title}"><div class="row end"><button class="btn ghost" data-close>Close</button></div>`, { wide: true }));
   if (artist && $('#follow')) followButton(ctx, artist, $('#follow'));
+  if ($('#cd')) liveCountdown($('#cd'), sale.state === 'soon' ? sale.at : sale.state === 'presale' ? sale.until : s.startsAt, () => sale.state !== 'open' && ctx.go(`#/show/${id}?r=${Date.now()}`));
+  giveawayCards(ctx, $('#gives'), { field: 'showId', id });
   const form = $('#buy');
   if (form) {
-    form.qty.onchange = () => {
-      if ($('#total')) $('#total').textContent = advance ? money(s.price * form.qty.value) : 'Free';
-      if ($('#reserveBtn')) $('#reserveBtn').textContent = `Reserve, pay ${money(door * form.qty.value)} at the door`;
+    const pick = () => custom ? tiers.find(t => t.id === form.tier.value) || firstOpen : firstOpen;
+    const redraw = () => {
+      const t = pick(), max = qtyFor(t), q = Math.min(Number(form.qty.value), max);
+      if (form.qty.options.length !== max) form.qty.innerHTML = Array.from({ length: max }, (_, i) => `<option${i + 1 === q ? ' selected' : ''}>${i + 1}</option>`).join('');
+      const unit = custom ? t.price : s.price, dp = custom ? t.doorPrice : door;
+      if ($('#total')) $('#total').textContent = unit ? money(unit * form.qty.value) : 'Free';
+      const btn = form.querySelector('button[value=buy]'); if (btn) btn.textContent = unit ? 'Buy tickets' : 'Get free tickets';
+      if ($('#reserveBtn')) $('#reserveBtn').textContent = `Reserve, pay ${money(dp * form.qty.value)} at the door`;
     };
+    form.qty.onchange = redraw;
+    form.querySelectorAll('[name=tier]').forEach(r => r.onchange = redraw);
+    if (custom) redraw();
     form.onsubmit = e => {
       e.preventDefault();
       if (!ctx.requireUser()) return;
       busy(e.submitter, async () => {
         const atDoor = e.submitter?.value === 'door';
-        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: Number(form.qty.value), ...(atDoor ? { payAtDoor: true } : {}) });
+        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(atDoor ? { payAtDoor: true } : {}) });
         if (r.reserved) { toast(`Reserved. Pay ${money(r.due)} at the door; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else location.href = r.url;

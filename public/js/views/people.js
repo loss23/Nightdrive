@@ -1,6 +1,7 @@
 // Artists directory, artist page (follow, shows, merch) and the merch cart.
 import { html, $, $$, money, toast, busy, avatar, confirmBox, spotifyInfo, spotifyPlayer } from '../ui.js';
-import { toMs } from '../logic.js';
+import { toMs, isAnnounced } from '../logic.js';
+import { giveawayCards } from './giveaways.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, verifiedMark, inGroup, isCoord, kindLabel, isDj, shareProfile } from './parts.js';
 import { groupsModal, banModal } from './admin.js';
 import { isRmp, RMP } from '../brand.js';
@@ -108,7 +109,7 @@ export async function coordinator(ctx, params, id) {
   if ((a.hidden || a.retired) && !ctx.isAdmin && ctx.user?.uid !== id) throw new Error('This page isn’t available.');
   const [shows, followers] = await Promise.all([ctx.api.showsByArtist(id), ctx.api.followerCount(id)]);
   const now = Date.now();
-  const live = shows.filter(s => s.status !== 'cancelled' && !s.hidden);
+  const live = shows.filter(s => s.status !== 'cancelled' && !s.hidden && (isAnnounced(s) || ctx.user?.uid === id));
   const upcoming = live.filter(s => toMs(s.startsAt) > now - 6 * 3600e3);
   const past = live.filter(s => !upcoming.includes(s)).reverse();
   // everyone they've booked, newest events first
@@ -136,6 +137,7 @@ export async function coordinator(ctx, params, id) {
       ${links.length ? html`<p class="links">${links.map(u => html`<a class="pill" href="${u.href}" target="_blank" rel="noopener">${linkName(u)}</a>`)}</p>` : ''}
     </section>` : own ? html`<p class="note">Add a bio and links in <a href="#/dash?tab=profile">your profile</a>.</p>` : ''}
 
+    <div id="gives" class="givestrip"></div>
     <h2 class="h2">Upcoming events</h2>
     ${upcoming.length ? stubList(upcoming, { hideArtist: true })
       : empty(own ? 'You have no upcoming events.' : 'No events on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add an event</a>` : '')}
@@ -149,6 +151,7 @@ export async function coordinator(ctx, params, id) {
   $('#adminBan')?.addEventListener('click', () => banModal(ctx, { uid: a.id, name: a.name, isArtist: true }, () => ctx.go('#/admin?tab=bans')));
   $('#shareArtist').onclick = () => shareProfile(a, id);
   followButton(ctx, a, $('#follow'));
+  giveawayCards(ctx, $('#gives'), { field: 'hostId', id });
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/coordinator/${id}?r=${Date.now()}`)));
   $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });
 }
@@ -161,9 +164,9 @@ export async function artist(ctx, params, id) {
   const [shows, merch, followers, gigs] = await Promise.all([ctx.api.showsByArtist(id), ctx.api.listMerch(id), ctx.api.followerCount(id), ctx.api.performingAt(id).catch(() => [])]);
   // shows this artist is on the lineup for (another artist or group hosts them)
   const guestShows = (await Promise.all(gigs.filter(l => toMs(l.startsAt) > Date.now() - 6 * 3600e3).map(l => ctx.api.getShow(l.showId).catch(() => null))))
-    .filter(x => x && x.status !== 'cancelled').sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
+    .filter(x => x && x.status !== 'cancelled' && isAnnounced(x)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
   if (ctx.stale()) return;
-  const upcoming = shows.filter(s => toMs(s.startsAt) > Date.now() - 6 * 3600e3 && s.status !== 'cancelled');
+  const upcoming = shows.filter(s => toMs(s.startsAt) > Date.now() - 6 * 3600e3 && s.status !== 'cancelled' && (isAnnounced(s) || ctx.user?.uid === id));
   const played = shows.filter(s => toMs(s.startsAt) <= Date.now() - 6 * 3600e3).length;
   const forSale = merch.filter(m => m.active !== false);
   const own = ctx.user?.uid === id;
@@ -189,6 +192,7 @@ export async function artist(ctx, params, id) {
       ${sp ? html`<div class="listen">${spotifyPlayer(sp, `${a.name} on Spotify`)}</div>` : ''}
     </section>` : own ? html`<p class="note">Add a bio, links and your Spotify in <a href="#/dash?tab=profile">your profile</a>.</p>` : ''}
 
+    <div id="gives" class="givestrip"></div>
     <h2 class="h2">Shows</h2>
     ${guestShows.length ? html`<h3 class="h3 subhead">Also performing at</h3>${stubList(guestShows)}${upcoming.length ? html`<h3 class="h3 subhead">Hosting</h3>` : ''}` : ''}
     ${upcoming.length ? stubList(upcoming, { hideArtist: true })
@@ -201,6 +205,7 @@ export async function artist(ctx, params, id) {
   $('#adminBan')?.addEventListener('click', () => banModal(ctx, { uid: a.id, name: a.name, isArtist: true }, () => ctx.go('#/admin?tab=bans')));
   $('#shareArtist').onclick = () => shareProfile(a, id);
   followButton(ctx, a, $('#follow'));
+  giveawayCards(ctx, $('#gives'), { field: 'hostId', id });
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/artist/${id}?r=${Date.now()}`)));
   $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });
 }

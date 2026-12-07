@@ -2,9 +2,9 @@
 // database saved to localStorage, with a pretend Stripe. Used until firebase-config.js is filled in.
 import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
-import { toMs, ticketCode } from './logic.js';
+import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v10', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v11', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -70,6 +70,17 @@ export const api = {
   listArtists: async () => all('artists', a => !a.hidden && !a.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveArtist: s(async data => { const id = need(); db.store.set(`artists/${id}`, { ...(db.read(`artists/${id}`) || {}), ...strip(data) }); }),
 
+  setPresaleCode: s(async (showId, code) => { db.put(`showSecrets/${showId}`, { presaleCode: code, artistId: need() }); }),
+  getPresaleCode: async showId => db.read(`showSecrets/${showId}`)?.presaleCode || '',
+  giveawaysFor: async (field, id) => all('giveaways', g => g[field] === id).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  openGiveaways: async () => all('giveaways', g => g.status === 'open' && toMs(g.endsAt) > Date.now()).sort((a, b) => toMs(a.endsAt) - toMs(b.endsAt)),
+  createGiveaway: s(async g => { const id = 'gw_' + rid(); db.put(`giveaways/${id}`, { ...strip(g), hostId: need(), status: 'open', createdAt: Date.now() }); return id; }),
+  cancelGiveaway: s(async id => { const g = db.read(`giveaways/${id}`); if (g?.hostId !== need()) throw new Error('Not yours.'); db.put(`giveaways/${id}`, { ...g, status: 'cancelled' }); }),
+  enterGiveaway: s(async (id, e) => { const g = db.read(`giveaways/${id}`); if (!g || g.status !== 'open' || toMs(g.endsAt) < Date.now()) throw new Error('This giveaway is closed.'); if (g.hostId === need()) throw new Error('You can’t enter your own giveaway.'); db.put(`giveaways/${id}/entries/${need()}`, { uid: need(), name: e.name, contact: e.contact || '', at: Date.now() }); }),
+  leaveGiveaway: s(async id => { db.store.delete(`giveaways/${id}/entries/${need()}`); }),
+  myEntry: async id => uid ? db.read(`giveaways/${id}/entries/${uid}`) || null : null,
+  giveawayEntries: async id => [...db.store.entries()].filter(([k]) => k.startsWith(`giveaways/${id}/entries/`)).map(([k, v]) => ({ id: k.split('/').pop(), ...v })),
+  drawGiveaway: s(async (giveawayId, early = false) => server.drawGiveaway(user(), { giveawayId, early })),
   getCreator: async id => one(`creators/${id}`),
   listCreators: async () => all('creators', c => !c.hidden && !c.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveCreator: s(async data => { const id = need(); db.store.set(`creators/${id}`, { ...(db.read(`creators/${id}`) || {}), ...strip(data) }); }),
@@ -89,7 +100,7 @@ export const api = {
   deleteRoom: s(async id => { db.store.delete(`rooms/${id}`); }),
   getBusy: async (roomId, date) => db.read(`busy/${roomId}_${date}`)?.slots || [],
 
-  listUpcomingShows: async () => all('shows', x => toMs(x.startsAt) > Date.now() - 6 * 3600e3 && x.status !== 'cancelled' && !x.hidden).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
+  listUpcomingShows: async () => all('shows', x => toMs(x.startsAt) > Date.now() - 6 * 3600e3 && x.status !== 'cancelled' && !x.hidden && (isAnnounced(x) || x.artistId === uid)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   getShow: async id => one(`shows/${id}`),
   setShowHostKind: s(async (id, hostKind) => { db.store.set(`shows/${id}`, { ...db.read(`shows/${id}`), hostKind }); }),
   showsByArtist: async id => all('shows', x => x.artistId === id).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
@@ -330,6 +341,11 @@ function seed() {
       startsAt: at(days, hour), price, capacity: cap, sold, gross: sold * price, checkedIn: inn, status: 'scheduled', hostKind: art[aid][0] === 'demo-coord' ? 'organizer' : '',
       ...(id === 'sh9' ? { otherArtists: ['The Late Shift'] } : {}),
       ...(id === 'sh0' ? { doorPrice: 1500, payAtDoor: true } : {}),
+      // ticket types, a per-person limit, a presale, and a show that isn't announced yet
+      ...(id === 'sh6' ? { tiers: [{ id: 'vip', name: 'VIP', price: 6000, qty: 40, doorPrice: 0, desc: 'Early entry and the balcony' }, { id: 'floor', name: 'Floor seating', price: 3500, qty: 120, doorPrice: 0, desc: 'Reserved tables up front' }, { id: 'standing', name: 'Standing', price: 2500, qty: 0, doorPrice: 3000, desc: '' }], price: 2500, tierSold: { vip: 38, floor: 50, standing: 32 }, maxPerPerson: 6 } : {}),
+      ...(id === 'sh5' ? { presaleAt: Date.now() - 3600e3, onSaleAt: Date.now() + 26 * 3600e3, presaleMode: 'followers' } : {}),
+      ...(id === 'sh8' ? { onSaleAt: Date.now() + 2 * 86400e3 + 3 * 3600e3 } : {}),
+      ...(id === 'sh7' ? { publishAt: Date.now() + 3 * 86400e3 } : {}),
       desc: 'Doors open an hour before. All ages unless the venue says otherwise.' });
     for (let i = 0; i < Math.round(sold * 2.3); i++) put(`views/${id}_v${i}`, { showId: id, at: Date.now() });
   }
@@ -345,6 +361,9 @@ function seed() {
   put('invites/vipdemocrew01', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Opening act crew', maxGuests: 6, perGuest: 1, claimed: 1, active: true, createdAt: Date.now() - 3600e3 });
   put('invites/vipdemomom0001', { artistId: 'demo-artist', showId: 'sh1', showTitle: 'Static Bloom release night', label: 'Mom', email: 'mom@example.com', maxGuests: 1, perGuest: 2, claimed: 0, active: true, createdAt: Date.now() - 7200e3 });
   { const code = ticketCode(); put(`tickets/${code}`, { code, showId: 'sh1', artistId: 'demo-artist', fanId: 'f9', fanName: 'Remy (drums)', showTitle: 'Static Bloom release night', artistName: 'Nova Reyes', venue: 'The Hideaway', startsAt: at(2, 20), price: 0, status: 'valid', type: 'vip', inviteId: 'vipdemocrew01', inviteLabel: 'Opening act crew', createdAt: Date.now() }); }
+  put('giveaways/gw-demo', { hostId: 'demo-artist', hostName: 'Nova Reyes', kind: 'tickets', showId: 'sh1', showTitle: 'Static Bloom release night', qtyEach: 2, winners: 2, endsAt: Date.now() + 36 * 3600e3, details: 'Two pairs for release night.', status: 'open', createdAt: Date.now() - 7200e3 });
+  put('giveaways/gw-demo-tee', { hostId: 'demo-artist', hostName: 'Nova Reyes', kind: 'merch', itemName: 'Static Bloom tour tee', winners: 1, endsAt: Date.now() + 4 * 86400e3, status: 'open', createdAt: Date.now() - 3600e3 });
+  for (const [u, n] of [['f2', 'Lena M.'], ['f3', 'Theo'], ['f4', 'Priya S.']]) put(`giveaways/gw-demo/entries/${u}`, { uid: u, name: n, contact: '', at: Date.now() });
   tix('sh0', 'demo-fan', 2); tix('sh1', 'demo-fan', 2); tix('sh3', 'demo-fan', 1); tix('sh-past', 'demo-fan', 1);
   for (const a of ['demo-artist', 'a-kilo', 'a-paper']) put(`follows/demo-fan_${a}`, { fanId: 'demo-fan', artistId: a, artistName: art[a][1], at: Date.now() });
   for (let i = 0; i < 412; i++) put(`follows/f${i}_demo-artist`, { fanId: 'f' + i, artistId: 'demo-artist', artistName: 'Nova Reyes', at: Date.now() });

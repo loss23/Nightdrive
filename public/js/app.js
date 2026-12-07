@@ -21,6 +21,7 @@ import { registerApp, installButton, canInstall, install } from './install.js';
 import { about } from './views/about.js';
 import * as gm from './views/groupmanage.js';
 import * as media from './views/media.js';
+import * as gives from './views/giveaways.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
@@ -74,6 +75,7 @@ const routes = [
   [/^\/cart$/, people.cart],
   [/^\/studios$/, studios.list],
   [/^\/media$/, media.list],
+  [/^\/giveaways$/, gives.list],
   [/^\/media\/([^/]+)$/, media.creator],
   [/^\/media-desk$/, media.desk],
   [/^\/studio\/([^/]+)$/, studios.studio],

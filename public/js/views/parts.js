@@ -1,6 +1,6 @@
 // Pieces shared across views.
 import { html, raw, fmt, money, toast, busy, modal, $ } from '../ui.js';
-import { toMs, FEES, FEE_KEYS, feePct, feeFor, stripeFeeEstimate, netEstimate, STRIPE_PCT, STRIPE_FIXED } from '../logic.js';
+import { toMs, FEES, FEE_KEYS, feePct, feeFor, stripeFeeEstimate, netEstimate, STRIPE_PCT, STRIPE_FIXED, priceRange, saleState, isAnnounced } from '../logic.js';
 import { isRmp } from '../brand.js';
 
 // Groups (RMP and any an admin creates). app.js keeps this map current.
@@ -32,17 +32,37 @@ export const hostName = s => s.hostName || s.artistName;
 export const hostHref = s => s.hostGroup ? `#/group/${s.hostGroup}` : s.hostKind === 'organizer' ? `#/coordinator/${s.artistId}` : `#/artist/${s.artistId}`;
 export const profileHref = a => `#/${a?.kind === 'organizer' ? 'coordinator' : 'artist'}/${a.id}`;
 
+export const shortWhen = ms => new Date(toMs(ms)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(':00', '');
+// A live countdown ("2d 4h 10m 5s") that stops when its element leaves the page; onDone runs when it reaches zero.
+export function liveCountdown(el, target, onDone) {
+  if (!el) return;
+  const tick = () => {
+    if (!el.isConnected) return clearInterval(t);
+    let s = Math.max(0, Math.floor((toMs(target) - Date.now()) / 1000));
+    if (!s) { clearInterval(t); el.innerHTML = ''; onDone?.(); return; }
+    const parts = [[Math.floor(s / 86400), 'days'], [Math.floor(s / 3600) % 24, 'hours'], [Math.floor(s / 60) % 60, 'min'], [s % 60, 'sec']];
+    const shown = parts[0][0] ? parts : parts.slice(1);
+    el.innerHTML = String(html`${shown.map(([n, l]) => html`<span class="cdn"><b>${String(n).padStart(2, '0')}</b><span>${l}</span></span>`)}`);
+    el.setAttribute('aria-label', shown.map(([n, l]) => `${n} ${l}`).join(', '));
+  };
+  const t = setInterval(tick, 1000);
+  tick();
+}
+
 export function stub(s, { dist = null, mine = false, hideArtist = false } = {}) {
   const left = s.capacity ? s.capacity - (s.sold || 0) : null;
   const status = s.status === 'cancelled' ? 'Cancelled' : left === 0 ? 'Sold out' : left != null && left <= Math.max(10, s.capacity * 0.1) ? `${left} left` : null;
   const past = toMs(s.startsAt) < Date.now() - 6 * 3600e3;
+  const [lo, hi] = priceRange(s), sale = saleState(s);
+  const priceText = hi === 0 ? 'Free' : lo === hi ? money(lo) : lo === 0 ? `Free to ${money(hi)}` : `From ${money(lo)}`;
+  const saleFlag = past || s.status === 'cancelled' ? '' : !isAnnounced(s) ? `Announced ${shortWhen(s.publishAt)}` : sale.state === 'soon' ? `${sale.presaleAt ? 'Presale' : 'On sale'} ${shortWhen(sale.at)}` : sale.state === 'presale' ? 'Presale now' : '';
   return html`<a class="stub ${status === 'Sold out' || s.status === 'cancelled' || past ? 'dim' : ''}" href="#/show/${s.id}"><span class="sheen" aria-hidden="true"></span>
     <span class="tear" aria-hidden="true"><span class="tday">${fmt.day(s.startsAt)}</span><span class="tnum">${fmt.dnum(s.startsAt)}</span><span class="tmon">${fmt.mon(s.startsAt)}</span></span>
     <span class="sbody">
       ${hideArtist && !s.hostGroup ? '' : html`<span class="sartist">${hideArtist ? `${hostName(s)} event` : hostName(s)}${s.hostGroup ? '' : rmpBadge(s.artistName)}</span>`}
       <span class="stitle">${s.title}</span>
       <span class="smeta">${fmt.time(s.startsAt)} at ${s.venue}${dist != null ? html`<span class="dist">${fmt.miles(dist)}</span>` : ''}</span>
-      <span class="sfoot"><span class="price">${s.price ? money(s.price) : 'Free'}</span>${agesBadge(s.ages)}${status ? html`<span class="flag">${status}</span>` : ''}${mine ? html`<span class="flag ink">Your show</span>` : ''}${past ? html`<span class="flag">Past</span>` : ''}</span>
+      <span class="sfoot"><span class="price">${priceText}</span>${agesBadge(s.ages)}${saleFlag ? html`<span class="flag sale">${saleFlag}</span>` : ''}${status ? html`<span class="flag">${status}</span>` : ''}${mine ? html`<span class="flag ink">Your show</span>` : ''}${past ? html`<span class="flag">Past</span>` : ''}</span>
     </span>
   </a>`;
 }

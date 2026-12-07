@@ -33,6 +33,7 @@ const ACTIONS = {
   deleteAccount: (h, u, d) => h.deleteAccount(u, d),
   doorSale: (h, u, d) => h.doorSale(u, d),
   doorSaleStatus: (h, u, d) => h.doorSaleStatus(u, d),
+  drawGiveaway: (h, u, d) => h.drawGiveaway(u, d),
 };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
 

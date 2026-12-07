@@ -105,10 +105,12 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
 
   async function runQuery(q, transaction) {
     const filters = q.filters.map(([f, op, v]) => ({ fieldFilter: { field: { fieldPath: fieldPath(f) }, op: op === 'array-contains' ? 'ARRAY_CONTAINS' : 'EQUAL', value: encode(v) } }));
-    const structuredQuery = { from: [{ collectionId: q.col, ...(q.group ? { allDescendants: true } : {}) }] };
+    // a subcollection (giveaways/{id}/entries) is queried under its parent document
+    const parts = q.col.split('/'), collectionId = parts.pop(), parent = parts.length ? `/${parts.join('/')}` : '';
+    const structuredQuery = { from: [{ collectionId, ...(q.group ? { allDescendants: true } : {}) }] };
     if (filters.length === 1) structuredQuery.where = filters[0];
     if (filters.length > 1) structuredQuery.where = { compositeFilter: { op: 'AND', filters } };
-    const rows = await req('POST', `${base}:runQuery`, { structuredQuery, ...(transaction ? { transaction } : {}) });
+    const rows = await req('POST', `${base}${parent}:runQuery`, { structuredQuery, ...(transaction ? { transaction } : {}) });
     const docs = rows.filter(r => r.document).map(r => snapFrom(r.document.name.slice(root.length + 1), r.document));
     return { docs, size: docs.length, empty: !docs.length };
   }

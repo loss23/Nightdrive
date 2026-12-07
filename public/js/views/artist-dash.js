@@ -1,12 +1,13 @@
 // Artist desk: shows (with guest lists and door check-in per show), stats, merch + orders, studio sessions, profile.
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer, cityAutocomplete } from '../ui.js';
-import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
+import { toMs, hourLabel, normalizeCode, FEES, MAX_TIERS, MAX_TICKETS_PER_ORDER } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFeeHints, sellerPct, breakNote, shareShow, shareProfile } from './parts.js';
 import { scanPanel, doorTab } from './door.js';
+import { deskTab as giveDesk } from './giveaways.js';
 
-const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
+const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile']];
 // event coordinators: the desk is about events; no studio sessions tab
-const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['stats', 'Stats'], ['data', 'Sales data'], ['profile', 'Profile']];
+const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['stats', 'Stats'], ['giveaways', 'Giveaways'], ['data', 'Sales data'], ['profile', 'Profile']];
 const W = ctx => isCoordinator(ctx.artist) ? { show: 'event', Show: 'Event', shows: 'events', Shows: 'Events', addShow: 'Add an event' } : { show: 'show', Show: 'Show', shows: 'shows', Shows: 'Shows', addShow: 'Add a show' };
 
 export async function dash(ctx, params) {
@@ -14,7 +15,7 @@ export async function dash(ctx, params) {
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
   // coordinators' desk is events only: merch and studio sessions are artist tools
   const tab = isCoordinator(ctx.artist) && ['merch', 'sessions'].includes(params.tab) ? 'shows' : params.tab || 'shows';
-  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData }[tab] || shows;
+  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData, giveaways: giveDesk }[tab] || shows;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
   const a = ctx.artist;
@@ -174,13 +175,31 @@ function showForm(s, ctx) {
     </div>
     ${field('Venue', html`<input name="venue" required maxlength="80" value="${s.venue || ''}">`)}
     ${field('Venue address', html`<input name="address" maxlength="200" value="${s.address || ''}" placeholder="Street, city">`, 'Used to show your show to fans nearby.')}
-    <div class="grid2">
-      ${field('Ticket price ($)', html`<input name="price" inputmode="decimal" value="${centsToDollars(s.price)}" placeholder="0 for free">`, 'Leave at 0 for a free RSVP show.')}
-      ${field('Capacity', html`<input name="capacity" type="number" min="0" value="${s.capacity ?? ''}" placeholder="0 = no limit">`)}
-    </div>
-    ${feeHint('ticket', ctx.feeBreak)}
+    <fieldset class="card doorset"><legend class="lbl">Tickets</legend>
+      <label class="check"><input type="checkbox" name="useTiers" id="useTiers" ${(s.tiers || []).length ? 'checked' : ''}> Sell different ticket types (VIP, floor seating, standing…)</label>
+      <div id="oneTier" ${(s.tiers || []).length ? 'hidden' : ''}>${field('Ticket price ($)', html`<input name="price" inputmode="decimal" value="${centsToDollars(s.price)}" placeholder="0 for free">`, 'Leave at 0 for a free RSVP show.')}</div>
+      <div id="tierBox" ${(s.tiers || []).length ? '' : 'hidden'}>
+        <div id="tierRows">${(s.tiers || []).map(tierRow)}</div>
+        <button type="button" class="btn ghost sm" id="addTier">Add a ticket type</button>
+        <p class="hint">Each type can have its own price and its own number of tickets. A price of 0 makes a free type.</p>
+      </div>
+      <div class="grid2">
+        ${field('Total tickets', html`<input name="capacity" type="number" min="0" value="${s.capacity || ''}" placeholder="No limit">`, 'Stops all sales at this number, across every type.')}
+        ${field('Limit per person', html`<input name="maxPerPerson" type="number" min="0" max="50" value="${s.maxPerPerson || ''}" placeholder="No limit">`, `One order can have up to ${MAX_TICKETS_PER_ORDER}.`)}
+      </div>
+      ${feeHint('ticket', ctx.feeBreak)}
+    </fieldset>
+    <fieldset class="card doorset"><legend class="lbl">Announcement and sales</legend>
+      <div class="grid2">
+        ${field('Announce on', html`<input name="publishAt" type="datetime-local" value="${localInput(s.publishAt)}">`, 'Leave blank to list it now. Until then it’s hidden from fans.')}
+        ${field('General sale starts', html`<input name="onSaleAt" type="datetime-local" value="${localInput(s.onSaleAt)}">`, 'Leave blank to sell right away. Fans see a countdown.')}
+        ${field('Presale starts', html`<input name="presaleAt" type="datetime-local" value="${localInput(s.presaleAt)}">`, 'Optional: early access before general sale.')}
+        ${field('Presale is for', html`<select name="presaleMode"><option value="followers" ${s.presaleMode !== 'code' ? 'selected' : ''}>People who follow you</option><option value="code" ${s.presaleMode === 'code' ? 'selected' : ''}>People with a code</option></select>`)}
+      </div>
+      <div id="codeBox" ${s.presaleMode === 'code' ? '' : 'hidden'}>${field('Presale code', html`<input name="presaleCode" maxlength="30" autocapitalize="characters" spellcheck="false" placeholder="NOVA2027">`, 'Share it with your fans. Only you can see it here.')}</div>
+    </fieldset>
     <fieldset class="card doorset"><legend class="lbl">At the door</legend>
-      ${field('Door price ($)', html`<input name="doorPrice" inputmode="decimal" value="${s.doorPrice ? centsToDollars(s.doorPrice) : ''}" placeholder="Same as ticket price">`, 'What walk-ups pay. Your door team can sell tickets at the door, in cash or by card.')}
+      ${field('Door price ($)', html`<input name="doorPrice" inputmode="decimal" value="${s.doorPrice ? centsToDollars(s.doorPrice) : ''}" placeholder="Same as ticket price">`, 'What walk-ups pay. Your door team can sell tickets at the door, in cash or by card. With ticket types, each type’s own door price is used.')}
       <label class="check"><input type="checkbox" name="payAtDoor" ${s.payAtDoor ? 'checked' : ''}> Let fans reserve now and pay at the door</label>
       <p class="hint">Reservations hold a spot (they count toward capacity). The door team collects the door price when they scan the ticket. Cash taken at the door has no Nightdrive fee; card payments at the door have the usual ticket fee.</p>
     </fieldset>
@@ -192,31 +211,75 @@ function showForm(s, ctx) {
     <div class="row end"><a class="btn ghost" href="#/dash?tab=shows">Close</a><button class="btn">${s.id ? 'Save changes' : isCoordinator(ctx.artist) ? 'Add event' : 'Add show'}</button></div>
   </form>`;
 }
+// one ticket type in the show form
+function tierRow(t = {}) {
+  return html`<div class="tierrow" data-id="${t.id || ''}">
+    <label class="field"><span class="lbl">Type</span><input name="t_name" maxlength="40" value="${t.name || ''}" placeholder="VIP"></label>
+    <label class="field"><span class="lbl">Price ($)</span><input name="t_price" inputmode="decimal" value="${t.price ? centsToDollars(t.price) : ''}" placeholder="0"></label>
+    <label class="field"><span class="lbl">How many</span><input name="t_qty" type="number" min="0" value="${t.qty || ''}" placeholder="No limit"></label>
+    <label class="field"><span class="lbl">At the door ($)</span><input name="t_door" inputmode="decimal" value="${t.doorPrice ? centsToDollars(t.doorPrice) : ''}" placeholder="Same"></label>
+    <label class="field wide"><span class="lbl">What it includes</span><input name="t_desc" maxlength="120" value="${t.desc || ''}" placeholder="Early entry, balcony seats"></label>
+    <button type="button" class="linkish" data-rmtier aria-label="Remove this ticket type">Remove</button>
+  </div>`;
+}
+const localInput = ms => { ms = toMs(ms); if (!ms) return ''; const d = new Date(ms); return `${fmt.ymd(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const fromLocal = v => v ? new Date(v).getTime() || 0 : 0;
+function readTiers(f) {
+  const rows = $$('.tierrow', f).map((r, i) => {
+    const name = $('[name=t_name]', r).value.trim();
+    if (!name) return null;
+    const price = dollarsToCents($('[name=t_price]', r).value), door = $('[name=t_door]', r).value.trim() ? dollarsToCents($('[name=t_door]', r).value) : 0;
+    if (price && price < 100) throw new Error(`${name}: paid tickets must be at least $1.`);
+    if (door && door < 100) throw new Error(`${name}: the door price must be at least $1.`);
+    const id = r.dataset.id || `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 16) || 't'}-${Math.random().toString(36).slice(2, 6)}`;
+    return { id, name, price, qty: Math.max(0, parseInt($('[name=t_qty]', r).value) || 0), doorPrice: door, desc: $('[name=t_desc]', r).value.trim() };
+  }).filter(Boolean);
+  if (new Set(rows.map(t => t.name.toLowerCase())).size !== rows.length) throw new Error('Give each ticket type a different name.');
+  return rows;
+}
 function wireShowForm(ctx, s, root) {
   const f = $('#showForm', root);
   if (!f) return;
   f.scrollIntoView({ block: 'start' });
   wirePhotos(root, ctx);
   wireFeeHints(f);
+  const addRow = () => { if ($$('.tierrow', f).length >= MAX_TIERS) return toast(`Up to ${MAX_TIERS} ticket types.`); $('#tierRows', f).insertAdjacentHTML('beforeend', String(tierRow())); };
+  $('#useTiers', f).onchange = e => { $('#tierBox', f).hidden = !e.target.checked; $('#oneTier', f).hidden = e.target.checked; if (e.target.checked && !$$('.tierrow', f).length) { addRow(); addRow(); } };
+  $('#addTier', f).onclick = addRow;
+  $('#tierRows', f).addEventListener('click', e => { if (e.target.matches('[data-rmtier]')) e.target.closest('.tierrow').remove(); });
+  f.presaleMode.onchange = () => { $('#codeBox', f).hidden = f.presaleMode.value !== 'code'; };
+  if (s.id && s.presaleMode === 'code') ctx.api.getPresaleCode(s.id).then(c => { if (c && !f.presaleCode.value) f.presaleCode.value = c; });
   f.onsubmit = e => {
     e.preventDefault();
     busy(e.submitter, async () => {
       const v = Object.fromEntries(new FormData(f));
-      const price = dollarsToCents(v.price);
-      if (price && price < 100) throw new Error('Paid tickets must be at least $1.');
+      const tiers = v.useTiers === 'on' ? readTiers(f) : [];
+      if (v.useTiers === 'on' && !tiers.length) throw new Error('Add at least one ticket type, or turn off ticket types.');
+      const price = tiers.length ? Math.min(...tiers.map(t => t.price)) : dollarsToCents(v.price);
+      if (!tiers.length && price && price < 100) throw new Error('Paid tickets must be at least $1.');
       const doorPrice = v.doorPrice?.trim() ? dollarsToCents(v.doorPrice) : 0;
       if (doorPrice && doorPrice < 100) throw new Error('The door price must be at least $1.');
       const payAtDoor = v.payAtDoor === 'on';
-      if (payAtDoor && !(doorPrice || price)) throw new Error('Set a ticket or door price to take reservations paid at the door.');
+      if (payAtDoor && !tiers.length && !(doorPrice || price)) throw new Error('Set a ticket or door price to take reservations paid at the door.');
       const startsAt = new Date(`${v.date}T${v.time}`).getTime();
       if (!(startsAt > Date.now())) throw new Error('Pick a date and time in the future.');
-      const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor };
+      const publishAt = fromLocal(v.publishAt), onSaleAt = fromLocal(v.onSaleAt), presaleAt = fromLocal(v.presaleAt);
+      if ([publishAt, onSaleAt, presaleAt].some(t => t && t >= startsAt)) throw new Error('Announcement and sale times have to be before the show starts.');
+      if (presaleAt && !onSaleAt) throw new Error('Set when general sale starts, so the presale has an end.');
+      if (presaleAt && presaleAt >= onSaleAt) throw new Error('The presale has to start before general sale.');
+      if (publishAt && publishAt > (presaleAt || onSaleAt || publishAt)) throw new Error('Announce the show before tickets go on sale.');
+      const presaleMode = presaleAt && v.presaleMode === 'code' ? 'code' : 'followers';
+      const presaleCode = (v.presaleCode || '').trim();
+      if (presaleAt && presaleMode === 'code' && !presaleCode) throw new Error('Enter the presale code.');
+      const maxPerPerson = Math.max(0, Math.min(50, parseInt(v.maxPerPerson) || 0));
+      const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor, tiers, maxPerPerson, publishAt, onSaleAt, presaleAt, presaleMode };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
         else toast('Couldn’t place that address on the map, so the show won’t appear in “near me” searches. Check the spelling.', 'bad');
       } else if (!data.address) Object.assign(data, { lat: null, lng: null, city: '' });
       const id = await ctx.api.saveShow(data);
+      if (presaleAt && presaleMode === 'code') await ctx.api.setPresaleCode(id, presaleCode);
       toast(s.id ? 'Show updated.' : 'Show added. Fans who follow you will see it in My stuff.', 'good');
       if (price && !ctx.artist.payoutsReady) toast('Set up payouts before fans can buy tickets.');
       ctx.go(`#/show/${id}`);

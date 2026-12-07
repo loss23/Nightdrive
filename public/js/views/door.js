@@ -1,7 +1,7 @@
 // Door team: artists send a link; whoever opens it and signs in can check tickets in, and nothing else.
 // Also the shared scanner panel used by the artist's Check-in page and the door team's Scan page.
 import { html, $, $$, fmt, toast, busy, confirmBox, timeAgo, money, modal, raw } from '../ui.js';
-import { toMs, normalizeCode, doorPrice, MAX_TICKETS_PER_ORDER } from '../logic.js';
+import { toMs, normalizeCode, doorPrice, MAX_TICKETS_PER_ORDER, tiersOf, tierLeft } from '../logic.js';
 import { qrSvg } from '../qr.js';
 import { empty, field, statusChip } from './parts.js';
 
@@ -31,6 +31,7 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
       ${cur.status === 'cancelled' ? '' : html`<details class="card sellbox" id="sellBox">
         <summary>Sell at the door${doorPrice(cur) ? html` <span class="muted">${money(doorPrice(cur))} each</span>` : ''}</summary>
         <form id="sellf" class="row">
+          ${(cur.tiers || []).length ? html`<label class="field"><span class="lbl">Type</span><select name="tier">${tiersOf(cur).map(t => html`<option value="${t.id}" data-price="${t.doorPrice}" ${tierLeft(cur, t) === 0 ? 'disabled' : ''}>${t.name}: ${t.doorPrice ? money(t.doorPrice) : 'free'}${tierLeft(cur, t) === 0 ? ' (sold out)' : ''}</option>`)}</select></label>` : ''}
           <label class="field"><span class="lbl">Tickets</span><select name="qty">${Array.from({ length: MAX_TICKETS_PER_ORDER }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>
           <p class="total" id="sellTotal">${doorPrice(cur) ? money(doorPrice(cur)) : 'Free'}</p>
           ${doorPrice(cur) ? html`<button class="btn" name="m" value="cash">Took cash</button><button class="btn ghost" name="m" value="card">Card</button>` : html`<button class="btn" name="m" value="cash">Let them in</button>`}
@@ -79,15 +80,19 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
       };
       const sf = $('#sellf', root);
       if (sf) {
-        sf.qty.onchange = () => { $('#sellTotal').textContent = doorPrice(cur) ? money(doorPrice(cur) * sf.qty.value) : 'Free'; };
+        // the price at the door for the chosen ticket type
+        const unit = () => sf.tier ? Number(sf.tier.selectedOptions[0]?.dataset.price || 0) : doorPrice(cur);
+        sf.qty.onchange = () => { $('#sellTotal').textContent = unit() ? money(unit() * sf.qty.value) : 'Free'; };
+        if (sf.tier) { sf.tier.onchange = sf.qty.onchange; sf.qty.onchange(); }
         sf.onsubmit = e => {
           e.preventDefault();
           const qty = Number(sf.qty.value), how = e.submitter?.value;
           busy(e.submitter, async () => {
-            if (how === 'card') return payByCard({ qty }, `${qty} ticket${qty > 1 ? 's' : ''}`);
-            if (doorPrice(cur) && !await confirmBox(`Took ${money(doorPrice(cur) * qty)} in cash for ${qty} ticket${qty > 1 ? 's' : ''}?`, 'Yes, sell')) return;
-            const r = await ctx.api.doorSale({ showId: cur.id, qty, method: 'cash' });
-            verdict(true, `Sold ${qty} at the door: let them in`, doorPrice(cur) ? `${money(r.total)} cash` : '');
+            const tier = sf.tier?.value || '';
+            if (how === 'card') return payByCard({ qty, tier }, `${qty} ticket${qty > 1 ? 's' : ''}`);
+            if (unit() && !await confirmBox(`Took ${money(unit() * qty)} in cash for ${qty} ticket${qty > 1 ? 's' : ''}?`, 'Yes, sell')) return;
+            const r = await ctx.api.doorSale({ showId: cur.id, qty, method: 'cash', tier });
+            verdict(true, `Sold ${qty} at the door: let them in`, r.total ? `${money(r.total)} cash` : '');
             bump(qty);
             sf.qty.value = '1'; sf.qty.onchange();
           });
@@ -96,7 +101,7 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
       const check = async code => {
         const r = await ctx.api.checkIn(cur.id, code);
         if (r.needsPay) { collect(r); return r; }
-        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok ${r.vip ? 'vip' : ''}">${r.vip ? 'VIP: let them in' : 'Let them in'}${r.fanName ? `: ${r.fanName}` : ''}${r.vip && r.guestOf ? html`<span class="small">Guest list: ${r.guestOf}</span>` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
+        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok ${r.vip ? 'vip' : ''}">${r.vip ? 'Guest list: let them in' : 'Let them in'}${r.fanName ? `: ${r.fanName}` : ''}${r.vip && r.guestOf ? html`<span class="small">Guest list: ${r.guestOf}</span>` : ''}${r.tierName ? html`<span class="tierbig">${r.tierName}</span>` : ''}${r.giveaway ? html`<span class="small">Giveaway winner</span>` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
         if (r.ok) $('#cin').textContent = tickets ? +$('#cin').textContent + 1 : (r.checkedIn ?? +$('#cin').textContent + 1);
         navigator.vibrate?.(r.ok ? 60 : [60, 80, 60]);
         return r;
@@ -262,7 +267,7 @@ export async function doorTab(ctx, params) {
         $('#drows', root).innerHTML = rows.length ? String(html`${rows.map(t => html`<tr>
             <td><b>${t.fanName || 'Guest'}</b>${t.inviteLabel ? html`<br><span class="small muted">${t.inviteLabel}</span>` : ''}</td>
             <td><code>${t.code}</code></td>
-            <td>${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : t.due && !t.paidAt ? html`<span class="chip due">Owes ${money(t.due)}</span>` : t.paidMethod === 'cash' ? 'Cash at door' : t.door && t.paidMethod === 'card' ? 'Card at door' : t.price ? 'Paid' : 'Free'}</td>
+            <td>${t.tierName ? html`<b>${t.tierName}</b><br>` : ''}${t.type === 'giveaway' ? html`<span class="chip">Giveaway</span>` : t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : t.due && !t.paidAt ? html`<span class="chip due">Owes ${money(t.due)}</span>` : t.paidMethod === 'cash' ? 'Cash at door' : t.door && t.paidMethod === 'card' ? 'Card at door' : t.price ? 'Paid' : 'Free'}</td>
             <td>${statusChip(t.status)}${t.status === 'used' ? html`<br><span class="small muted">${who(t.usedBy)}${t.usedAt ? `, ${timeAgo(t.usedAt)}` : ''}</span>` : ''}</td>
             <td class="acts">${t.status === 'valid' ? html`<button class="linkish" data-in="${t.code}">${t.due && !t.paidAt ? 'Took cash, check in' : 'Check in'}</button>` : ''}</td></tr>`)}`)
           : String(html`<tr><td colspan="5" class="muted">${list.length ? 'No tickets match.' : 'No tickets yet.'}</td></tr>`);

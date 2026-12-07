@@ -72,7 +72,7 @@
         const f = r.document.fields || {}, out = { id: r.document.name.split("/").pop() };
         for (const k in f) out[k] = value(f[k]);
         return out;
-      }).filter(s => s.status !== "cancelled" && (nd.showAll || roster.has(key(s.artistName)) || extra.has(key(s.artistName))));
+      }).filter(s => s.status !== "cancelled" && !s.hidden && !(Number(s.publishAt) > Date.now()) && (nd.showAll || roster.has(key(s.artistName)) || extra.has(key(s.artistName))));
       if (!list.length) return;
       const ul = $("showList");
       ul.querySelector("li.empty")?.remove();

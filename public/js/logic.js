@@ -82,15 +82,48 @@ export function hourLabel(h) {
 
 // at-the-door price: the show's door price, or its advance price when none is set
 export const doorPrice = show => cents(show?.doorPrice) || cents(show?.price);
-// door: price at the door (pay-at-door reservations and walk-up sales)
-export function ticketQuote(show, qty, now = Date.now(), door = false) {
+
+// ---------- ticket types ----------
+// A show sells one or more ticket types (VIP, floor seating, standing…). A show with none set sells one
+// general-admission type built from its price, door price and capacity, so older shows work unchanged.
+export const MAX_TIERS = 8;
+export const GA = 'ga';
+export function tiersOf(show) {
+  const t = Array.isArray(show?.tiers) ? show.tiers.filter(x => x && x.id && x.name) : [];
+  if (!t.length) return [{ id: GA, name: 'General admission', price: cents(show?.price), doorPrice: doorPrice(show), qty: 0, desc: '' }];
+  return t.slice(0, MAX_TIERS).map(x => ({ id: String(x.id), name: String(x.name), price: cents(x.price), doorPrice: cents(x.doorPrice) || cents(x.price), qty: Math.max(0, Number(x.qty) || 0), desc: String(x.desc || '') }));
+}
+export const findTier = (show, id) => { const all = tiersOf(show); return id ? all.find(t => t.id === id) : all[0]; };
+// tickets left of a type (null: no limit of its own), and of the whole show
+export const tierLeft = (show, tier) => tier.qty ? Math.max(0, tier.qty - ((show.tierSold || {})[tier.id] || 0)) : null;
+export const showLeft = show => show.capacity ? Math.max(0, Number(show.capacity) - (Number(show.sold) || 0)) : null;
+export const priceRange = show => { const p = tiersOf(show).map(t => t.price); return [Math.min(...p), Math.max(...p)]; };
+
+// ---------- when tickets sell ----------
+// publishAt: the show stays off listings until then. presaleAt to onSaleAt: presale (followers, or with a code).
+// onSaleAt: general sale. Times are in milliseconds; 0 or missing means "now".
+export function saleState(show, now = Date.now()) {
+  const on = toMs(show?.onSaleAt), pre = toMs(show?.presaleAt);
+  if (on && now < on) {
+    if (pre && pre < on && now >= pre) return { state: 'presale', until: on, mode: show.presaleMode === 'code' ? 'code' : 'followers' };
+    return { state: 'soon', at: pre && pre < on ? pre : on, presaleAt: pre && pre < on ? pre : 0, onSaleAt: on };
+  }
+  return { state: 'open' };
+}
+export const isAnnounced = (show, now = Date.now()) => !toMs(show?.publishAt) || toMs(show.publishAt) <= now;
+
+// door: price at the door (pay-at-door reservations and walk-up sales). tierId: which ticket type (default: the first).
+export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = '') {
   if (!show || show.status === 'cancelled') return { error: 'This show is not selling tickets.' };
   if (!Number.isInteger(qty) || qty < 1 || qty > MAX_TICKETS_PER_ORDER) return { error: `Choose 1–${MAX_TICKETS_PER_ORDER} tickets.` };
   if (toMs(show.startsAt) < now - 3 * 3600e3) return { error: 'This show already happened.' };
-  const left = Math.max(0, (Number(show.capacity) || 0) - (Number(show.sold) || 0));
-  if (show.capacity && qty > left) return { error: left ? `Only ${left} ticket${left === 1 ? '' : 's'} left.` : 'Sold out.' };
-  const unit = door ? doorPrice(show) : cents(show.price);
-  return { unit, total: unit * qty, free: unit === 0 };
+  const tier = findTier(show, tierId);
+  if (!tier) return { error: 'Pick a ticket type.' };
+  const left = showLeft(show), tl = tierLeft(show, tier);
+  if (left !== null && qty > left) return { error: left ? `Only ${left} ticket${left === 1 ? '' : 's'} left.` : 'Sold out.' };
+  if (tl !== null && qty > tl) return { error: tl ? `Only ${tl} ${tier.name} ticket${tl === 1 ? '' : 's'} left.` : `${tier.name} is sold out.` };
+  const unit = door ? tier.doorPrice : tier.price;
+  return { unit, total: unit * qty, free: unit === 0, tier };
 }
 
 // items: [{ merchId, qty, size }], merch: { [id]: merchDoc }
