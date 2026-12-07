@@ -92,7 +92,7 @@ async function shows(ctx, params) {
       ${s.capacity && !cancelled ? html`<div class="evmeter" role="img" aria-label="${pct}% sold"><span style="width:${pct}%"></span></div>` : ''}
       <div class="evstats">
         <span><b>${s.sold || 0}</b>${s.capacity ? ` of ${s.capacity}` : ''} sold</span>
-        <span><b>${s.price ? money(s.gross || 0) : 'Free'}</b>${s.price ? ' in sales' : ''}</span>
+        <span><b>${s.price || s.gross ? money(s.gross || 0) : 'Free'}</b>${s.price || s.gross ? ' in sales' : ''}${s.doorCash ? html`, <b>${money(s.doorCash)}</b> cash` : ''}</span>
         <a href="#/show/${s.id}#lineup">${n ? `${n} artist${n === 1 ? '' : 's'}` : 'Book artists'}</a>
       </div>
       ${cancelled ? '' : html`<div class="evacts">
@@ -178,6 +178,11 @@ function showForm(s, ctx) {
       ${field('Capacity', html`<input name="capacity" type="number" min="0" value="${s.capacity ?? ''}" placeholder="0 = no limit">`)}
     </div>
     ${feeHint('ticket', ctx.feeBreak)}
+    <fieldset class="card doorset"><legend class="lbl">At the door</legend>
+      ${field('Door price ($)', html`<input name="doorPrice" inputmode="decimal" value="${s.doorPrice ? centsToDollars(s.doorPrice) : ''}" placeholder="Same as ticket price">`, 'What walk-ups pay. Your door team can sell tickets at the door, in cash or by card.')}
+      <label class="check"><input type="checkbox" name="payAtDoor" ${s.payAtDoor ? 'checked' : ''}> Let fans reserve now and pay at the door</label>
+      <p class="hint">Reservations hold a spot (they count toward capacity). The door team collects the door price when they scan the ticket. Cash taken at the door has no Nightdrive fee; card payments at the door have the usual ticket fee.</p>
+    </fieldset>
     <div class="grid2">
       ${field('Genre', html`<input name="genre" maxlength="60" value="${s.genre ?? ctx.artist.genre ?? ''}">`)}
       ${field('Age requirement', html`<select name="ages">${[['', 'All ages'], ['18+', '18 and over'], ['21+', '21 and over']].map(([k, l]) => html`<option value="${k}" ${(s.ages || '') === k ? 'selected' : ''}>${l}</option>`)}</select>`, 'Fans see this before they buy.')}
@@ -198,9 +203,13 @@ function wireShowForm(ctx, s, root) {
       const v = Object.fromEntries(new FormData(f));
       const price = dollarsToCents(v.price);
       if (price && price < 100) throw new Error('Paid tickets must be at least $1.');
+      const doorPrice = v.doorPrice?.trim() ? dollarsToCents(v.doorPrice) : 0;
+      if (doorPrice && doorPrice < 100) throw new Error('The door price must be at least $1.');
+      const payAtDoor = v.payAtDoor === 'on';
+      if (payAtDoor && !(doorPrice || price)) throw new Error('Set a ticket or door price to take reservations paid at the door.');
       const startsAt = new Date(`${v.date}T${v.time}`).getTime();
       if (!(startsAt > Date.now())) throw new Error('Pick a date and time in the future.');
-      const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name };
+      const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
@@ -524,26 +533,26 @@ async function salesData(ctx) {
 async function profile(ctx) {
   const a = ctx.artist;
   return {
-    html: html`${artistForm(a, 'Save profile')}<p class="hint">Registered as ${a.kind === 'organizer' ? 'an event coordinator' : 'an artist'}. <a href="#/me?tab=account">Change what you’re registered as</a></p>`,
+    html: html`${artistForm(a, 'Save profile')}<p class="hint">Registered as ${a.kind === 'organizer' ? 'an event coordinator' : a.kind === 'dj' ? 'a DJ' : a.dj ? 'an artist and DJ' : 'an artist'}. <a href="#/me?tab=account">Change what you’re registered as</a></p>`,
     wire: root => wireArtistForm(ctx, root, () => { toast('Profile saved.', 'good'); ctx.go('#/dash?tab=profile&keep=1'); }),
   };
 }
 
 export const isCoordinator = a => a?.kind === 'organizer';
 export function artistForm(a = {}, cta = 'Save') {
-  const co = isCoordinator(a);
+  const co = isCoordinator(a), dj = a.kind === 'dj';
   return html`<form class="card form" id="artistForm">
-    <input type="hidden" name="kind" value="${co ? 'organizer' : 'artist'}">
+    <input type="hidden" name="kind" value="${co ? 'organizer' : dj ? 'dj' : 'artist'}"><input type="hidden" name="dj" value="${a.dj || dj ? '1' : ''}">
     ${photoInput('photoURL', a.photoURL)}
-    ${field(co ? 'Your name or company' : 'Artist or band name', html`<input name="name" required maxlength="80" value="${a.name || ''}">`)}
+    ${field(co ? 'Your name or company' : dj ? 'DJ name' : 'Artist or band name', html`<input name="name" required maxlength="80" value="${a.name || ''}">`)}
     <div class="grid2">
-      ${field(co ? 'Kinds of events' : 'Genre', html`<input name="genre" maxlength="60" value="${a.genre || ''}" placeholder="${co ? 'Concerts, showcases, open mics…' : 'Hip-hop, indie rock…'}">`)}
+      ${field(co ? 'Kinds of events' : dj ? 'Sound' : 'Genre', html`<input name="genre" maxlength="60" value="${a.genre || ''}" placeholder="${co ? 'Concerts, showcases, open mics…' : dj ? 'House, amapiano, open format…' : 'Hip-hop, indie rock…'}">`)}
       ${field('Neighborhood or city', html`<input name="hood" maxlength="80" value="${a.hood || a.city || ''}">`)}
     </div>
     ${field('Bio', html`<textarea name="bio" rows="4" maxlength="1500">${a.bio || ''}</textarea>`)}
     ${co ? html`<input type="hidden" name="spotify" value="${a.spotify || ''}">` : html`    ${field('Spotify', html`<input name="spotify" id="spotifyIn" inputmode="url" maxlength="200" value="${a.spotify || ''}" placeholder="https://open.spotify.com/artist/…">`, 'In Spotify, open your artist page → ⋯ → Share → Copy link to artist. Album, track and playlist links work too.')}
     <div id="spotifyPreview">${spotifyPlayer(spotifyInfo(a.spotify), `${a.name || 'Artist'} on Spotify`)}</div>`}
-    ${field('Other links', html`<input name="links" maxlength="600" value="${a.links || ''}" placeholder="${co ? 'https://instagram.com/yourevents https://yoursite.com' : 'https://instagram.com/you https://soundcloud.com/you'}">`, 'Separate with spaces.')}
+    ${field(dj ? 'Mixes and links' : 'Other links', html`<input name="links" maxlength="600" value="${a.links || ''}" placeholder="${co ? 'https://instagram.com/yourevents https://yoursite.com' : dj ? 'https://mixcloud.com/you https://soundcloud.com/you' : 'https://instagram.com/you https://soundcloud.com/you'}">`, dj ? 'Mixcloud, SoundCloud, YouTube or Twitch. Separate with spaces.' : 'Separate with spaces.')}
     <div class="row end"><button class="btn">${cta}</button></div>
   </form>`;
 }
@@ -563,7 +572,7 @@ export function wireArtistForm(ctx, root, done) {
       const v = Object.fromEntries(new FormData(f));
       const sp = v.spotify.trim() ? spotifyInfo(v.spotify) : null;
       if (v.spotify.trim() && !sp) throw new Error('That isn’t a Spotify link. Copy it from Spotify: Share → Copy link.');
-      await ctx.api.saveArtist({ name: v.name.trim(), genre: v.genre.trim(), hood: v.hood.trim(), city: v.hood.trim(), bio: v.bio.trim(), links: v.links.trim(), spotify: sp ? sp.url : '', photoURL: v.photoURL || '', kind: v.kind === 'organizer' ? 'organizer' : 'artist' });
+      await ctx.api.saveArtist({ name: v.name.trim(), genre: v.genre.trim(), hood: v.hood.trim(), city: v.hood.trim(), bio: v.bio.trim(), links: v.links.trim(), spotify: sp ? sp.url : '', photoURL: v.photoURL || '', kind: ['organizer', 'dj'].includes(v.kind) ? v.kind : 'artist', dj: v.dj === '1' });
       await ctx.refresh();
       done();
     });

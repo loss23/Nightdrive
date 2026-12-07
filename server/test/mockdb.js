@@ -32,13 +32,15 @@ export function makeDb() {
       delete: async () => store.delete(path),
     };
   }
-  function query(col, filters = []) {
+  function query(col, filters = [], group = false) {
+    const inCol = p => group ? p.split('/').length % 2 === 0 && p.split('/').at(-2) === col
+      : p.startsWith(col + '/') && p.split('/').length === col.split('/').length + 1;
     return {
-      where: (f, op, v) => query(col, [...filters, [f, op, v]]),
+      where: (f, op, v) => query(col, [...filters, [f, op, v]], group),
       get: async () => {
         const docs = [...store.entries()]
-          .filter(([p]) => p.startsWith(col + '/') && p.split('/').length === col.split('/').length + 1)
-          .filter(([, d]) => filters.every(([f, op, v]) => op === '==' ? d[f] === v : true))
+          .filter(([p]) => inCol(p))
+          .filter(([, d]) => filters.every(([f, op, v]) => op === '==' ? d[f] === v : op === 'array-contains' ? (d[f] || []).includes(v) : true))
           .map(([p, d]) => snap(p, d));
         return { docs, size: docs.length, empty: !docs.length };
       },
@@ -48,6 +50,7 @@ export function makeDb() {
     store,
     doc,
     collection: name => ({ ...query(name), doc: id => doc(`${name}/${id || rid()}`) }),
+    collectionGroup: name => query(name, [], true),
     async runTransaction(fn) {
       const ops = [];
       const tx = {

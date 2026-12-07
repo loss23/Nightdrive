@@ -1046,3 +1046,32 @@ fieldset.checks .check input { margin-top: 3px; flex: none; }
   .evacts .evmore { margin-left: 0; width: 100%; justify-content: flex-start; }
   .tabs { scrollbar-width: none; }
 }
+
+/* ---------- pay at the door ---------- */
+.chip.due { color: var(--gold); border-color: var(--gold); margin-left: 6px; }
+.verdict.due { background: rgba(255, 212, 71, .08); color: var(--gold); border: 1px solid var(--gold); box-shadow: 0 0 30px rgba(255, 212, 71, .22); }
+.verdict.due b { font-weight: 400; }
+.verdict.due .row { margin-top: 14px; }
+.sellbox { margin: 4px 0 16px; }
+.sellbox summary { cursor: pointer; font-weight: 700; }
+.sellbox form { align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.sellbox .total { margin: 0 auto 6px 4px; font-size: 32px; }
+.doorset { border: 1px solid var(--line, rgba(255, 255, 255, .12)); padding: 14px 16px; margin: 4px 0 16px; display: grid; gap: 10px; }
+.doorset legend { padding: 0 6px; }
+.doorset .hint { margin: 0; }
+.paywait { text-align: center; }
+.paywait #payState { font-weight: 700; }
+
+/* ---------- media creators ---------- */
+.checks { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 6px; }
+fieldset.field { border: 0; padding: 0; margin: 0; }
+.avail { color: var(--good); font-weight: 700; margin: 4px 0 10px; }
+.reqlist { display: grid; gap: 12px; }
+.reqlist > li.card { padding: 14px 18px; }
+.reqlist .card p { margin: 6px 0; }
+.chip.req-new { color: var(--gold); }
+.chip.req-accepted { color: var(--good); }
+.chip.req-declined, .chip.req-withdrawn { color: var(--muted); }
+
+/* ---------- delete account ---------- */
+.danger-zone { border-color: rgba(255, 92, 130, .45); }

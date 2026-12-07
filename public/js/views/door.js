@@ -1,7 +1,8 @@
 // Door team: artists send a link; whoever opens it and signs in can check tickets in, and nothing else.
 // Also the shared scanner panel used by the artist's Check-in page and the door team's Scan page.
-import { html, $, $$, fmt, toast, busy, confirmBox, timeAgo } from '../ui.js';
-import { toMs, normalizeCode } from '../logic.js';
+import { html, $, $$, fmt, toast, busy, confirmBox, timeAgo, money, modal, raw } from '../ui.js';
+import { toMs, normalizeCode, doorPrice, MAX_TICKETS_PER_ORDER } from '../logic.js';
+import { qrSvg } from '../qr.js';
 import { empty, field, statusChip } from './parts.js';
 
 const doorLink = token => `${location.origin}${location.pathname}#/door/${token}`;
@@ -27,6 +28,15 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
         <button class="btn">Check in</button>
       </form>
       <div id="result" aria-live="assertive"></div>
+      ${cur.status === 'cancelled' ? '' : html`<details class="card sellbox" id="sellBox">
+        <summary>Sell at the door${doorPrice(cur) ? html` <span class="muted">${money(doorPrice(cur))} each</span>` : ''}</summary>
+        <form id="sellf" class="row">
+          <label class="field"><span class="lbl">Tickets</span><select name="qty">${Array.from({ length: MAX_TICKETS_PER_ORDER }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>
+          <p class="total" id="sellTotal">${doorPrice(cur) ? money(doorPrice(cur)) : 'Free'}</p>
+          ${doorPrice(cur) ? html`<button class="btn" name="m" value="cash">Took cash</button><button class="btn ghost" name="m" value="card">Card</button>` : html`<button class="btn" name="m" value="cash">Let them in</button>`}
+        </form>
+        <p class="hint">Cash sales are checked in right away. For card, the guest scans a code and pays on their phone.</p>
+      </details>`}
       <p class="counts"><b id="cin">${usedStart}</b> of ${total} checked in</p>
       ${tickets ? html`<details><summary>Guest list</summary><ul class="plain guest">${tickets.map(t => html`<li><code>${t.code}</code> ${t.fanName || 'Guest'} ${statusChip(t.status)}</li>`)}</ul></details>` : ''}
     </div>`,
@@ -35,8 +45,57 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
       const stopCam = () => { stop?.(); stop = null; const sc = $('#scanner'), sb = $('#scanBtn'); if (sc) sc.hidden = true; if (sb) sb.hidden = false; };
       $('#pick', root)?.addEventListener('change', e => { stopCam(); ctx.go(`${base}${base.includes('?') ? '&' : '?'}show=${e.target.value}`); });
       const f = $('#door', root);
+      const bump = n => { $('#cin').textContent = +$('#cin').textContent + n; };
+      const verdict = (ok, text, sub = '') => { $('#result').innerHTML = String(html`<p class="verdict ${ok ? 'ok' : 'no'}">${text}${sub ? html`<span class="small">${sub}</span>` : ''}</p>`); navigator.vibrate?.(ok ? 60 : [60, 80, 60]); };
+      // card at the door: the guest scans a short link and pays on their phone; this waits for Stripe
+      const payByCard = async (data, label) => {
+        const r = await ctx.api.doorSale({ showId: cur.id, method: 'card', ...data });
+        let done = false;
+        const d = modal(html`<div class="paywait"><h2 class="h2 flush">${label}: ${money(r.total)}</h2>
+          <p class="muted">Have them scan this with their phone camera and pay.</p>
+          <div class="qrbig">${raw(qrSvg(r.payLink, { logo: true, label: 'Payment code' }))}</div>
+          <p class="center" id="payState" aria-live="polite">Waiting for payment…</p>
+          <div class="row end"><a class="btn ghost sm" href="${r.payLink}" target="_blank" rel="noopener">Pay on this phone</a><button class="btn ghost sm" data-close>Cancel</button></div></div>`);
+        d.addEventListener('close', () => { done = true; });
+        window.addEventListener('hashchange', () => d.open && d.close(), { once: true });
+        const until = Date.now() + 30 * 60e3;
+        while (!done && Date.now() < until) {
+          await new Promise(res => setTimeout(res, 2500));
+          if (done) break;
+          const st = await ctx.api.doorSaleStatus(cur.id, r.sessionId).catch(() => null);
+          if (st?.paid) { done = true; d.close(); verdict(true, 'Paid by card: let them in', `${st.codes.length} ticket${st.codes.length > 1 ? 's' : ''}`); bump(st.codes.length); return; }
+          if (st?.refunded) { done = true; d.close(); verdict(false, 'That payment was refunded: the show filled up first.'); return; }
+        }
+      };
+      const collect = r => {
+        $('#result').innerHTML = String(html`<div class="verdict due"><b>Collect ${money(r.due)}</b>${r.fanName ? ` from ${r.fanName}` : ''}<span class="small">Reserved, pays at the door</span>
+          <div class="row"><button class="btn sm" id="dueCash">Took cash</button><button class="btn ghost sm" id="dueCard">Card</button></div></div>`);
+        navigator.vibrate?.([40, 60, 40]);
+        $('#dueCash').onclick = e => busy(e.currentTarget, async () => {
+          const x = await ctx.api.checkIn(cur.id, r.code, 'cash');
+          if (x.ok) { verdict(true, `Paid in cash: let them in${x.fanName ? `: ${x.fanName}` : ''}`); bump(1); } else verdict(false, x.reason);
+        });
+        $('#dueCard').onclick = e => busy(e.currentTarget, () => payByCard({ code: r.code }, r.fanName || 'Reservation'));
+      };
+      const sf = $('#sellf', root);
+      if (sf) {
+        sf.qty.onchange = () => { $('#sellTotal').textContent = doorPrice(cur) ? money(doorPrice(cur) * sf.qty.value) : 'Free'; };
+        sf.onsubmit = e => {
+          e.preventDefault();
+          const qty = Number(sf.qty.value), how = e.submitter?.value;
+          busy(e.submitter, async () => {
+            if (how === 'card') return payByCard({ qty }, `${qty} ticket${qty > 1 ? 's' : ''}`);
+            if (doorPrice(cur) && !await confirmBox(`Took ${money(doorPrice(cur) * qty)} in cash for ${qty} ticket${qty > 1 ? 's' : ''}?`, 'Yes, sell')) return;
+            const r = await ctx.api.doorSale({ showId: cur.id, qty, method: 'cash' });
+            verdict(true, `Sold ${qty} at the door: let them in`, doorPrice(cur) ? `${money(r.total)} cash` : '');
+            bump(qty);
+            sf.qty.value = '1'; sf.qty.onchange();
+          });
+        };
+      }
       const check = async code => {
         const r = await ctx.api.checkIn(cur.id, code);
+        if (r.needsPay) { collect(r); return r; }
         $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok ${r.vip ? 'vip' : ''}">${r.vip ? 'VIP: let them in' : 'Let them in'}${r.fanName ? `: ${r.fanName}` : ''}${r.vip && r.guestOf ? html`<span class="small">Guest list: ${r.guestOf}</span>` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
         if (r.ok) $('#cin').textContent = tickets ? +$('#cin').textContent + 1 : (r.checkedIn ?? +$('#cin').textContent + 1);
         navigator.vibrate?.(r.ok ? 60 : [60, 80, 60]);
@@ -135,14 +194,16 @@ export async function doorTab(ctx, params) {
 
   const counts = list => {
     const live = list.filter(t => t.status !== 'refunded');
-    return { sold: live.length, inn: live.filter(t => t.status === 'used').length, vip: live.filter(t => t.type === 'vip').length };
+    return { sold: live.length, inn: live.filter(t => t.status === 'used').length, vip: live.filter(t => t.type === 'vip').length,
+      cash: live.filter(t => t.paidMethod === 'cash').reduce((a, t) => a + (t.price || 0), 0), owed: live.filter(t => t.due && !t.paidAt).length };
   };
   const statsHtml = list => {
     const c = counts(list);
     return html`<div><dt>Checked in</dt><dd>${c.inn}</dd><span class="hint">of ${c.sold}</span></div>
       <div><dt>Still to come</dt><dd>${c.sold - c.inn}</dd></div>
       <div><dt>Tickets</dt><dd>${c.sold}${cur.capacity ? html`<small>/${cur.capacity}</small>` : ''}</dd>${cur.capacity ? html`<span class="hint">${Math.max(0, cur.capacity - (cur.sold || 0))} left to sell</span>` : ''}</div>
-      <div><dt>Guest list</dt><dd>${c.vip}</dd></div>`;
+      <div><dt>Guest list</dt><dd>${c.vip}</dd></div>
+      ${c.cash || c.owed ? html`<div><dt>Cash at the door</dt><dd>${money(c.cash)}</dd>${c.owed ? html`<span class="hint">${c.owed} reservation${c.owed > 1 ? 's' : ''} still to pay</span>` : ''}</div>` : ''}`;
   };
 
   return {
@@ -201,15 +262,16 @@ export async function doorTab(ctx, params) {
         $('#drows', root).innerHTML = rows.length ? String(html`${rows.map(t => html`<tr>
             <td><b>${t.fanName || 'Guest'}</b>${t.inviteLabel ? html`<br><span class="small muted">${t.inviteLabel}</span>` : ''}</td>
             <td><code>${t.code}</code></td>
-            <td>${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : t.price ? 'Paid' : 'Free'}</td>
+            <td>${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : t.due && !t.paidAt ? html`<span class="chip due">Owes ${money(t.due)}</span>` : t.paidMethod === 'cash' ? 'Cash at door' : t.door && t.paidMethod === 'card' ? 'Card at door' : t.price ? 'Paid' : 'Free'}</td>
             <td>${statusChip(t.status)}${t.status === 'used' ? html`<br><span class="small muted">${who(t.usedBy)}${t.usedAt ? `, ${timeAgo(t.usedAt)}` : ''}</span>` : ''}</td>
-            <td class="acts">${t.status === 'valid' ? html`<button class="linkish" data-in="${t.code}">Check in</button>` : ''}</td></tr>`)}`)
+            <td class="acts">${t.status === 'valid' ? html`<button class="linkish" data-in="${t.code}">${t.due && !t.paidAt ? 'Took cash, check in' : 'Check in'}</button>` : ''}</td></tr>`)}`)
           : String(html`<tr><td colspan="5" class="muted">${list.length ? 'No tickets match.' : 'No tickets yet.'}</td></tr>`);
         $$('[data-in]', root).forEach(b => b.onclick = async () => {
           const t = list.find(x => x.code === b.dataset.in);
-          if (!await confirmBox(`Check in ${t.fanName || 'this guest'} (${t.code}) without scanning?`, 'Check in')) return;
+          const owes = t.due && !t.paidAt;
+          if (!await confirmBox(owes ? `Took ${money(t.due)} in cash from ${t.fanName || 'this guest'} (${t.code})? They’ll be checked in.` : `Check in ${t.fanName || 'this guest'} (${t.code}) without scanning?`, 'Check in')) return;
           busy(b, async () => {
-            const r = await ctx.api.checkIn(cur.id, t.code);
+            const r = await ctx.api.checkIn(cur.id, t.code, owes ? 'cash' : '');
             if (r.ok) toast(`${t.fanName || 'Guest'} is checked in.`, 'good'); else toast(r.reason, 'bad');
             await refresh();
           });
@@ -258,4 +320,16 @@ export async function doorTab(ctx, params) {
       });
     },
   };
+}
+
+// #/pay/:sessionId: the short link in a door payment QR code; sends the guest on to Stripe Checkout.
+export async function pay(ctx, params, sid) {
+  const p = await ctx.api.getDoorPay(sid).catch(() => null);
+  if (ctx.stale()) return;
+  if (p && toMs(p.expiresAt) > Date.now()) {
+    ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster tight">Paying at the door</h1><p class="lede">${p.title}: ${money(p.total)}. Opening the secure Stripe checkout…</p><a class="btn" href="${p.url}">Continue to payment</a></section>`);
+    location.replace(p.url);
+    return;
+  }
+  ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster tight">Payment link expired</h1><p class="lede">Ask the door team for a new code.</p><a class="btn ghost" href="#/">Find shows</a></section>`);
 }

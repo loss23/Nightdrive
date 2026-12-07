@@ -18,6 +18,12 @@ const ROLES = [
     'Book studio time, run a door team that scans tickets, and see your sales and views.',
     'Join groups with other musicians, like labels and collectives.',
   ]],
+  ['djs', 'For DJs', 'Get heard and get booked.', [
+    'Make a DJ profile with your sound, photos, and links to your mixes.',
+    'Show up under DJs on the Artists page, and get invited onto other people’s lineups.',
+    'Post your own nights, sell tickets and merch, and run the door.',
+    'Book studio time, and join crews and collectives as groups.',
+  ]],
   ['coordinators', 'For event coordinators', 'Put on shows and fill the room.', [
     'Make a profile for you or your company, with photos and links.',
     'Post events and sell tickets, with your name shown as the presenter.',
@@ -25,6 +31,11 @@ const ROLES = [
     'Run a door team that scans tickets, and see sales and views for every event.',
     'Get paid out through Stripe, and sell merch if you have it.',
     'Have your own page, separate from artists, where fans follow your events.',
+  ]],
+  ['media', 'For media creators', 'Shoot the scene and get hired.', [
+    'Make a profile for your photography, video or content work, with your portfolio and rates.',
+    'Get found on the Media page by artists, DJs and event coordinators near you.',
+    'Take requests to cover shows and answer them from your desk.',
   ]],
   ['studios', 'For studios', 'Show what you offer and fill your calendar.', [
     'Make a studio profile with your rooms, photos, gear and rates.',

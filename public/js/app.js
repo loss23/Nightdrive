@@ -20,6 +20,7 @@ import * as legal from './views/legal.js';
 import { registerApp, installButton, canInstall, install } from './install.js';
 import { about } from './views/about.js';
 import * as gm from './views/groupmanage.js';
+import * as media from './views/media.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
@@ -38,11 +39,12 @@ export const ctx = {
     if (u) {
       // offline (an installed app with no signal): keep going with what's saved on the phone, so tickets still open
       try {
-        [this.profile, this.artistDoc, this.studioDoc, this.isAdmin, this.ban] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.isAdmin(u.uid), api.myBan(u.uid)]);
+        [this.profile, this.artistDoc, this.studioDoc, this.creatorDoc, this.isAdmin, this.ban] = await Promise.all([api.getUser(u.uid), api.getArtist(u.uid), api.getStudio(u.uid), api.getCreator(u.uid), api.isAdmin(u.uid), api.myBan(u.uid)]);
       } catch (e) { if (navigator.onLine) throw e; this.offline = true; }
       // a profile whose account type was switched off stays saved (retired) so it can come back, but doesn't count
       this.artist = this.artistDoc && !this.artistDoc.retired ? this.artistDoc : null;
       this.studio = this.studioDoc && !this.studioDoc.retired ? this.studioDoc : null;
+      this.creator = this.creatorDoc && !this.creatorDoc.retired ? this.creatorDoc : null;
       // show-day tickets (saved on the phone for bad signal) and door teams
       const [tix, teams] = await Promise.all([
         api.myTickets().then(t => tonight.cacheTickets(u.uid, t)).catch(() => tonight.cachedTickets(u.uid)),
@@ -52,7 +54,7 @@ export const ctx = {
       this.doorTeams = teams;
       this.feeBreak = this.artist || this.studio ? await api.feeBreak(u.uid).catch(() => null) : null;
       this.lineupInvites = this.artist && this.artist.kind !== 'organizer' ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
-    } else { this.profile = this.artist = this.studio = this.artistDoc = this.studioDoc = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; this.feeBreak = null; }
+    } else { this.profile = this.artist = this.studio = this.artistDoc = this.studioDoc = this.creator = this.creatorDoc = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; this.feeBreak = null; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
     this.groupMap = Object.fromEntries(this.groups.map(g => [g.id, g]));
     setGroupMap(this.groupMap);
@@ -71,6 +73,9 @@ const routes = [
   [/^\/coordinators$/, people.coordinators],
   [/^\/cart$/, people.cart],
   [/^\/studios$/, studios.list],
+  [/^\/media$/, media.list],
+  [/^\/media\/([^/]+)$/, media.creator],
+  [/^\/media-desk$/, media.desk],
   [/^\/studio\/([^/]+)$/, studios.studio],
   [/^\/me$/, fan.me],
   [/^\/paid$/, fan.paid],
@@ -93,6 +98,7 @@ const routes = [
   [/^\/join\/([a-z0-9-]+)\/([A-Za-z0-9]+)$/, gm.join],
   [/^\/scan$/, door.scan],
   [/^\/door\/([A-Za-z0-9]+)$/, door.join],
+  [/^\/pay\/(cs_[A-Za-z0-9_]+)$/, door.pay],
   [/^\/group\/([a-z0-9-]+)$/, groups.page],
   [/^\/demo-pay\/([^/]+)$/, account.demoPay],
   [/^\/demo-onboard\/([^/]+)$/, account.demoOnboard],
@@ -100,10 +106,11 @@ const routes = [
 
 function renderNav() {
   const co = coordOnly(ctx); // coordinators: events, artists and shows only
-  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/studios', 'Studios']];
+  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/media', 'Media']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/media', 'Media'], ['#/studios', 'Studios']];
   if (ctx.user && !co) links.push(['#/forum', 'Forum']);
   if (ctx.artist) links.push(['#/dash', 'Desk']);
   else if (ctx.studio) links.push(['#/studio-dash', 'Desk']);
+  else if (ctx.creator) links.push(['#/media-desk', 'Desk']);
   if (ctx.doorTeams.length && !ctx.artist) links.push(['#/scan', 'Scan']);
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
   $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}${h === '#/dash' && ctx.lineupInvites ? html`<span class="navdot" title="${ctx.lineupInvites} invitation${ctx.lineupInvites === 1 ? '' : 's'} to perform">${ctx.lineupInvites}</span>` : ''}</a>`)}
@@ -139,11 +146,11 @@ function renderTabbar(cur) {
   // replaced by their own ticket on a show day they're going to as a fan
   const items = coordOnly(ctx)
     ? [['#/artists', 'Artists', 'artists'], ctx.soonTickets.length ? ['#/tonight', 'Ticket', 'ticket'] : ['#/dash?tab=door', 'Door', 'scan'], ['#/', 'Shows', 'shows'], ['#/dash', 'Desk', 'desk'], ['#/me', 'My stuff', 'me']]
-    : [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ['#/forum', 'Forum', 'forum'],
+    : [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ctx.creator && !ctx.artist && !ctx.studio ? ['#/media-desk', 'Desk', 'desk'] : ['#/forum', 'Forum', 'forum'],
       ctx.user ? ['#/me', 'My stuff', 'me'] : ['#/signin', 'Sign in', 'signin']];
   const deskTab = new URLSearchParams(location.hash.split('?')[1] || '').get('tab') || '';
   const doorish = cur === '#/dash' && ['door', 'checkin', 'guests'].includes(deskTab);
-  const on = h => h === '#/dash?tab=door' ? doorish : h === '#/dash' ? cur === '#/dash' && !(doorish && coordOnly(ctx)) : h === '#/' ? cur === '#/' || cur.startsWith('#/show/') : cur === h || cur.startsWith(h + '/') || (h === '#/forum' && cur.startsWith('#/post/')) || (h === '#/artists' && cur.startsWith('#/artist/')) || (h === '#/studios' && cur.startsWith('#/studio/'));
+  const on = h => h === '#/dash?tab=door' ? doorish : h === '#/dash' ? cur === '#/dash' && !(doorish && coordOnly(ctx)) : h === '#/' ? cur === '#/' || cur.startsWith('#/show/') : cur === h || cur.startsWith(h + '/') || (h === '#/forum' && cur.startsWith('#/post/')) || (h === '#/artists' && cur.startsWith('#/artist/')) || (h === '#/studios' && cur.startsWith('#/studio/')) || (h === '#/media-desk' && cur === '#/media-desk');
   $('#tabbar').innerHTML = html`${items.map(([h, l, i]) => html`<a href="${h}" class="${i === 'ticket' ? 'hot' : ''} ${i === 'shows' ? 'main' : ''}" ${on(h) ? html`aria-current="page"` : ''}><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${raw(ICONS[i])}</svg></span><span>${l}</span></a>`)}`;
 }
 
@@ -244,7 +251,7 @@ window.addEventListener('unhandledrejection', e => { toast(e.reason?.message || 
 api.onAuth(async () => {
   await ctx.refresh();
   // new accounts pick their roles first
-  if (ctx.user && !ctx.roles.length && !location.hash.startsWith('#/welcome') && !location.hash.startsWith('#/signin')) { ctx.go('#/welcome'); return; }
+  if (ctx.user && !ctx.roles.length && !location.hash.startsWith('#/welcome') && !location.hash.startsWith('#/signin') && !location.hash.startsWith('#/pay/')) { ctx.go('#/welcome'); return; }
   route();
 });
 if (!LIVE) console.info('Nightdrive is in demo mode. Fill in firebase-config.js to go live.');

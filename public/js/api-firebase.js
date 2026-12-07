@@ -62,6 +62,19 @@ export const api = {
   listArtists: async () => (await many(query(collection(db, 'artists'), limit(500)))).filter(a => !a.hidden && !a.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveArtist: guard(async data => setDoc(doc(db, 'artists', need()), strip(data), { merge: true })),
 
+  // media creators (photographers, videographers, content creators), their portfolio pictures and coverage requests
+  getCreator: id => one(`creators/${id}`),
+  listCreators: async () => (await many(query(collection(db, 'creators'), limit(500)))).filter(c => !c.hidden && !c.retired).sort((a, b) => a.name.localeCompare(b.name)),
+  saveCreator: guard(async data => setDoc(doc(db, 'creators', need()), strip(data), { merge: true })),
+  listCreatorWork: async id => (await many(query(collection(db, 'creatorWork'), where('creatorId', '==', id)))).sort((a, b) => toMs(a.at) - toMs(b.at)),
+  addCreatorWork: guard(async (photo, caption = '') => (await addDoc(collection(db, 'creatorWork'), { creatorId: need(), photo, caption, at: serverTimestamp() })).id),
+  deleteCreatorWork: guard(id => deleteDoc(doc(db, 'creatorWork', id))),
+  sendMediaRequest: guard(async r => (await addDoc(collection(db, 'mediaRequests'), { ...r, fromId: need(), status: 'new', createdAt: serverTimestamp() })).id),
+  mediaRequestsToMe: async () => many(query(collection(db, 'mediaRequests'), where('toId', '==', need()))),
+  mediaRequestsFromMe: async toId => (await many(query(collection(db, 'mediaRequests'), where('fromId', '==', need())))).filter(r => !toId || r.toId === toId).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
+  answerMediaRequest: guard((id, status, reply = '') => updateDoc(doc(db, 'mediaRequests', id), { status, reply, respondedAt: serverTimestamp() })),
+  withdrawMediaRequest: guard(id => updateDoc(doc(db, 'mediaRequests', id), { status: 'withdrawn' })),
+
   getStudio: id => one(`studios/${id}`),
   listStudios: async () => (await many(query(collection(db, 'studios'), limit(300)))).filter(s => !s.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveStudio: guard(async data => setDoc(doc(db, 'studios', need()), { ...strip(data), ownerId: need() }, { merge: true })),
@@ -123,7 +136,10 @@ export const api = {
   startPayouts: call('connectOnboard'),
   checkout: call('checkout'),
   cancelBooking: id => call('cancelBooking')({ bookingId: id }),
-  checkIn: (showId, code) => call('checkIn')({ showId, code }),
+  checkIn: (showId, code, collect = '') => call('checkIn')({ showId, code, collect }),
+  doorSale: data => call('doorSale')(data),
+  doorSaleStatus: (showId, sessionId) => call('doorSaleStatus')({ showId, sessionId }),
+  getDoorPay: id => one(`doorPay/${id}`),
   cancelShow: showId => call('cancelShow')({ showId }),
 
   // ---------- door team ----------
@@ -202,6 +218,8 @@ export const api = {
   listFeeBreaks: async () => many(collection(db, 'fees')),
   setFees: data => call('setFees')(data),
   setPayoutManagers: (groupId, uids) => call('setPayoutManagers')({ groupId, uids }),
+  // the server removes the data and the sign-in; then this browser signs out
+  deleteAccount: async confirm => { const r = await call('deleteAccount', { fresh: true })({ confirm }); await signOut(auth).catch(() => {}); return r; },
   // event coordinators' sales tracking
   myIntegrations: async () => { try { return await one(`integrations/${need()}`); } catch { return null; } },
   saveIntegrations: data => call('saveIntegrations')(data),

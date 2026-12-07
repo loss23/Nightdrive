@@ -104,8 +104,8 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
   }
 
   async function runQuery(q, transaction) {
-    const filters = q.filters.map(([f, , v]) => ({ fieldFilter: { field: { fieldPath: fieldPath(f) }, op: 'EQUAL', value: encode(v) } }));
-    const structuredQuery = { from: [{ collectionId: q.col }] };
+    const filters = q.filters.map(([f, op, v]) => ({ fieldFilter: { field: { fieldPath: fieldPath(f) }, op: op === 'array-contains' ? 'ARRAY_CONTAINS' : 'EQUAL', value: encode(v) } }));
+    const structuredQuery = { from: [{ collectionId: q.col, ...(q.group ? { allDescendants: true } : {}) }] };
     if (filters.length === 1) structuredQuery.where = filters[0];
     if (filters.length > 1) structuredQuery.where = { compositeFilter: { op: 'AND', filters } };
     const rows = await req('POST', `${base}:runQuery`, { structuredQuery, ...(transaction ? { transaction } : {}) });
@@ -126,14 +126,15 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
       delete: () => commit([{ delete: name(path) }]),
     };
   }
-  function query(col, filters = []) {
+  // group: a collection-group query (every subcollection with this name, e.g. all posts' replies)
+  function query(col, filters = [], group = false) {
     return {
       col, filters,
       where: (f, op, v) => {
-        if (op !== '==') throw new Error('Only == queries are supported.');
-        return query(col, [...filters, [f, op, v]]);
+        if (op !== '==' && op !== 'array-contains') throw new Error('Only == and array-contains queries are supported.');
+        return query(col, [...filters, [f, op, v]], group);
       },
-      get: () => runQuery({ col, filters }),
+      get: () => runQuery({ col, filters, group }),
     };
   }
 
@@ -168,6 +169,7 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
   return {
     doc: docRef,
     collection: col => ({ ...query(col), doc: id => docRef(`${col}/${id || autoId()}`) }),
+    collectionGroup: col => query(col, [], true),
     runTransaction,
   };
 }

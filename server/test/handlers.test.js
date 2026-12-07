@@ -591,3 +591,85 @@ test('ad measurement opt-out: no Meta events at checkout or purchase, for Nightd
   assert.equal(sent.length, 0);
   assert.equal(calls.filter(u => u.includes('graph.facebook.com')).length, 0);
 });
+
+test('delete account: blocked while it strands someone, then removes profiles and keeps records', async () => {
+  const { db, h } = setup();
+  const gone = [];
+  const h2 = makeHandlers({ db, stripe: makeStripe(), FieldValue, appUrl: 'https://app.test', now: () => NOW, deleteAuthUser: async uid => gone.push(uid) });
+  await assert.rejects(h2.deleteAccount(artist, {}), /Type DELETE/);
+  db.put('shows/s1', { ...db.read('shows/s1'), sold: 1, status: 'scheduled' });
+  await assert.rejects(h2.deleteAccount(artist, { confirm: 'DELETE' }), /upcoming show/);
+  db.put('shows/s1', { ...db.read('shows/s1'), status: 'cancelled' });
+  db.put('artists/art1', { name: 'Nova', groups: ['crew'] });
+  db.put('artists/art2', { name: 'Kai', groups: ['crew'] });
+  db.put('groups/crew', { name: 'Crew', ownerId: 'art1', admins: ['art1'] });
+  await assert.rejects(h2.deleteAccount(artist, { confirm: 'delete' }), /still has other members/);
+  db.put('groups/crew', { name: 'Crew', ownerId: 'art1', admins: ['art1', 'art2'], payoutManagers: ['art1'] });
+  db.put('shows/s2', { artistId: 'art1', title: 'Soon', startsAt: NOW + 86400e3, sold: 0, status: 'scheduled' });
+  db.put('merch/m1', { artistId: 'art1', name: 'Tee' });
+  db.put('follows/fan1_art1', { fanId: 'fan1', artistId: 'art1' });
+  db.put('posts/p1', { authorId: 'art1', authorName: 'Nova', title: 'Hi' });
+  db.put('posts/p1/replies/r1', { authorId: 'art1', authorName: 'Nova', body: 'yo' });
+  db.put('tickets/OLD', { fanId: 'art1', fanName: 'Nova', showId: 'x', status: 'used', startsAt: NOW - 30 * 86400e3 });
+  db.put('users/art1', { roles: ['artist'] });
+  assert.deepEqual(await h2.deleteAccount(artist, { confirm: 'DELETE' }), { deleted: true });
+  assert.equal(db.read('artists/art1'), undefined);
+  assert.equal(db.read('users/art1'), undefined);
+  assert.equal(db.read('shows/s2'), undefined);
+  assert.equal(db.read('shows/s1').hidden, true);
+  assert.equal(db.read('merch/m1'), undefined);
+  assert.equal(db.read('follows/fan1_art1'), undefined);
+  assert.equal(db.read('posts/p1').authorName, 'Deleted account');
+  assert.equal(db.read('posts/p1/replies/r1').authorId, '');
+  assert.equal(db.read('tickets/OLD').fanName, 'Deleted account');
+  assert.equal(db.read('groups/crew').ownerId, 'art2');
+  assert.deepEqual(db.read('groups/crew').payoutManagers, []);
+  assert.ok(db.read('payouts/art1'));
+  assert.deepEqual(gone, ['art1']);
+  // a fan holding a ticket to an upcoming show must wait
+  db.put('tickets/NEW', { fanId: 'fan1', status: 'valid', startsAt: NOW + 86400e3 });
+  await assert.rejects(h2.deleteAccount(fan, { confirm: 'DELETE' }), /hold a ticket/);
+});
+
+test('pay at the door: reservations, collecting cash or card, walk-up sales', async () => {
+  const { db, stripe, h } = setup();
+  db.put('shows/d1', { artistId: 'art1', artistName: 'Nova', title: 'Door', venue: 'Hall', startsAt: NOW + 3600e3, price: 1000, doorPrice: 1500, payAtDoor: true, capacity: 10, sold: 0 });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1, payAtDoor: true }), /doesn’t take reservations/);
+  const r = await h.checkout(fan, { kind: 'ticket', showId: 'd1', qty: 2, payAtDoor: true });
+  assert.equal(r.reserved, true);
+  assert.equal(r.due, 3000);
+  assert.equal(stripe.calls.sessions.length, 0);
+  assert.equal(db.read(`tickets/${r.codes[0]}`).due, 1500);
+  assert.equal(db.read('shows/d1').sold, 2);
+  // scanning asks to collect first
+  const ask = await h.checkIn(artist, { code: r.codes[0], showId: 'd1' });
+  assert.equal(ask.needsPay, true);
+  assert.match(ask.reason, /\$15/);
+  const cash = await h.checkIn(artist, { code: r.codes[0], showId: 'd1', collect: 'cash' });
+  assert.equal(cash.ok, true);
+  assert.equal(db.read('shows/d1').doorCash, 1500);
+  assert.equal(db.read(`tickets/${r.codes[0]}`).paidMethod, 'cash');
+  // the second reservation pays by card on the guest's phone
+  const card = await h.doorSale(artist, { showId: 'd1', method: 'card', code: r.codes[1] });
+  const s = stripe.calls.sessions.at(-1);
+  assert.equal(s.metadata.kind, 'door');
+  assert.equal(s.payment_intent_data.application_fee_amount, 90);
+  assert.equal((await h.doorSaleStatus(artist, { showId: 'd1', sessionId: card.sessionId })).paid, false);
+  await h.handleEvent(paid(s));
+  const st = await h.doorSaleStatus(artist, { showId: 'd1', sessionId: card.sessionId });
+  assert.equal(st.paid, true);
+  assert.equal(db.read(`tickets/${r.codes[1]}`).status, 'used');
+  assert.equal(db.read('shows/d1').gross, 1500);
+  // walk-ups: cash is checked in at once; card waits for payment
+  await assert.rejects(h.doorSale(fan, { showId: 'd1', qty: 1, method: 'cash' }), /door team/);
+  const w = await h.doorSale(artist, { showId: 'd1', qty: 3, method: 'cash' });
+  assert.equal(w.codes.length, 3);
+  assert.equal(db.read('shows/d1').doorCash, 1500 + 4500);
+  assert.equal(db.read('shows/d1').checkedIn, 5);
+  const wc = await h.doorSale(artist, { showId: 'd1', qty: 2, method: 'card' });
+  assert.equal(wc.total, 3000);
+  await h.handleEvent(paid(stripe.calls.sessions.at(-1)));
+  assert.equal(db.read('shows/d1').sold, 7);
+  assert.equal(db.read('shows/d1').checkedIn, 7);
+  assert.equal(db.read('shows/d1').doorSold, 5);
+});

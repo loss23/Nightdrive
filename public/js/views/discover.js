@@ -1,6 +1,6 @@
 // Fans: shows near me, and the show page with tickets.
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
-import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER } from '../logic.js';
+import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice } from '../logic.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow } from './parts.js';
 import { parallax } from '../cosmos.js';
 import { isRmp } from '../brand.js';
@@ -200,6 +200,8 @@ export async function show(ctx, params, id) {
   const waitingOnGroup = !!(s.hostGroup && s.price && !ctx.groupMap[s.hostGroup]?.payoutsReady);
   const canBuy = !past && s.status !== 'cancelled' && left !== 0 && !waitingOnGroup;
   const maxQty = Math.min(MAX_TICKETS_PER_ORDER, left ?? MAX_TICKETS_PER_ORDER);
+  // pay at the door: walk-up price, and reservations paid at the door
+  const door = doorPrice(s), reserve = !!s.payAtDoor && door > 0, advance = s.price > 0;
   const others = more.filter(x => x.id !== id && toMs(x.startsAt) > Date.now()).slice(0, 4);
   const loc = getLoc(ctx), dist = distanceMiles(loc, s);
 
@@ -216,7 +218,7 @@ export async function show(ctx, params, id) {
           <div><dt>When</dt><dd>${fmt.long(s.startsAt)}, ${fmt.time(s.startsAt)}</dd></div>
           <div><dt>Where</dt><dd><a href="${mapsLink(s)}" target="_blank" rel="noopener">${s.venue}</a>${s.address ? html`<br><span class="muted">${s.address}</span>` : ''}${dist != null ? html`<br><span class="muted">${fmt.miles(dist)} from ${loc.city}</span>` : ''}</dd></div>
           <div><dt>Ages</dt><dd>${s.ages ? html`${agesBadge(s.ages)} ${s.ages === '21+' ? '21 and over' : '18 and over'}<br><span class="muted">Bring a photo ID.</span>` : 'All ages'}</dd></div>
-          <div><dt>Tickets</dt><dd>${s.price ? money(s.price) + ' each' : 'Free with RSVP'}${left != null ? html`<br><span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}</dd></div>
+          <div><dt>Tickets</dt><dd>${advance ? money(s.price) + (s.doorPrice && s.doorPrice !== s.price ? ' in advance' : ' each') : reserve ? '' : 'Free with RSVP'}${s.doorPrice && s.doorPrice !== s.price ? html`${advance ? html`<br>` : ''}${money(s.doorPrice)} at the door` : ''}${reserve ? html`<br><span class="muted">Reserve now, pay at the door</span>` : ''}${left != null ? html`<br><span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}</dd></div>
         </dl>
       </div>
     </div>
@@ -242,9 +244,11 @@ export async function show(ctx, params, id) {
         ${canBuy ? html`<form id="buy">
             <label class="field"><span class="lbl">How many</span>
               <select name="qty">${Array.from({ length: maxQty }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>
-            <p class="total" id="total">${s.price ? money(s.price) : 'Free'}</p>
-            <button class="btn wide">${s.price ? 'Buy tickets' : 'Get free tickets'}</button>
-            <p class="small muted center agree">By ${s.price ? 'buying' : 'getting tickets'}, you agree to the <a href="#/terms">Terms of Use</a>.</p>
+            ${advance || !reserve ? html`<p class="total" id="total">${advance ? money(s.price) : 'Free'}</p>
+            <button class="btn wide" name="how" value="buy">${advance ? 'Buy tickets' : 'Get free tickets'}</button>` : ''}
+            ${reserve ? html`<button class="btn ${advance ? 'ghost' : ''} wide" name="how" value="door" id="reserveBtn">Reserve, pay ${money(door)} at the door</button>
+              <p class="small muted center">Your spot is held. Pay the door team in cash or by card when you arrive.</p>` : ''}
+            <p class="small muted center agree">By ${advance ? 'buying' : 'getting tickets'}, you agree to the <a href="#/terms">Terms of Use</a>.</p>
           </form>`
         : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : waitingOnGroup ? `Tickets go on sale soon. ${hostName(s)} is finishing its payout setup.` : 'Sold out.'}</p>`}
       </aside>
@@ -262,13 +266,18 @@ export async function show(ctx, params, id) {
   if (artist && $('#follow')) followButton(ctx, artist, $('#follow'));
   const form = $('#buy');
   if (form) {
-    form.qty.onchange = () => { $('#total').textContent = s.price ? money(s.price * form.qty.value) : 'Free'; };
+    form.qty.onchange = () => {
+      if ($('#total')) $('#total').textContent = advance ? money(s.price * form.qty.value) : 'Free';
+      if ($('#reserveBtn')) $('#reserveBtn').textContent = `Reserve, pay ${money(door * form.qty.value)} at the door`;
+    };
     form.onsubmit = e => {
       e.preventDefault();
       if (!ctx.requireUser()) return;
       busy(e.submitter, async () => {
-        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: Number(form.qty.value) });
-        if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
+        const atDoor = e.submitter?.value === 'door';
+        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: Number(form.qty.value), ...(atDoor ? { payAtDoor: true } : {}) });
+        if (r.reserved) { toast(`Reserved. Pay ${money(r.due)} at the door; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
+        else if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else location.href = r.url;
       });
     };
@@ -277,7 +286,7 @@ export async function show(ctx, params, id) {
 
 // ---------- event pictures ----------
 const MAX_PHOTOS = 30;
-async function photoDataUrl(file) {
+export async function photoDataUrl(file) {
   const { shrinkImage } = await import('../ui.js');
   for (const max of [1400, 1100, 860, 680]) {
     const blob = await shrinkImage(file, max, 0.8);

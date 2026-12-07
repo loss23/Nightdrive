@@ -30,6 +30,9 @@ const ACTIONS = {
   saveIntegrations: (h, u, d) => h.saveIntegrations(u, d),
   testIntegration: (h, u) => h.testIntegration(u),
   unbanUser: (h, u, d) => h.unbanUser(u, d),
+  deleteAccount: (h, u, d) => h.deleteAccount(u, d),
+  doorSale: (h, u, d) => h.doorSale(u, d),
+  doorSaleStatus: (h, u, d) => h.doorSaleStatus(u, d),
 };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
 
@@ -58,6 +61,11 @@ export function setup(env, deps = {}) {
     }
     return out;
   }
+  async function deleteAuthUser(uid) {
+    const r = await f(`https://identitytoolkit.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/accounts:delete`,
+      { method: 'POST', headers: { Authorization: `Bearer ${await authToken()}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ localId: uid }) });
+    if (!r.ok && r.status !== 400) throw new Error(`Couldn’t remove the sign-in (${r.status}).`);
+  }
   // Meta Conversions API (optional): pixel id as a var, access token as a secret
   const meta = env.META_PIXEL_ID && env.META_CAPI_TOKEN ? {
     pixelId: String(env.META_PIXEL_ID), token: env.META_CAPI_TOKEN, testCode: env.META_TEST_EVENT_CODE || '',
@@ -67,7 +75,7 @@ export function setup(env, deps = {}) {
       if (!r.ok) throw new Error(`Meta returned ${r.status}: ${(await r.text()).slice(0, 200)}`);
     },
   } : null;
-  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '', listAuthUsers, meta, fetch: f });
+  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '', listAuthUsers, deleteAuthUser, meta, fetch: f });
   const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
   cached = { key, handlers, verify, db, stripe };
   return cached;

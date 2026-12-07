@@ -76,7 +76,7 @@ export function instrument(api) {
     if (OUT) return checkout({ ...data, meta: { optOut: true } }); // tells the server not to send Meta anything either
     if (!any()) return checkout(data);
     const eventId = `ic_${rid()}`;
-    const r = await checkout({ ...data, meta: { eventId, fbp: decodeURIComponent(cookie('_fbp')), fbc: fbc(), url: location.href.slice(0, 300) } });
+    const r = await checkout.call(api, { ...data, meta: { eventId, fbp: decodeURIComponent(cookie('_fbp')), fbc: fbc(), url: location.href.slice(0, 300) } });
     if (r?.url && r.value) {
       send('InitiateCheckout', { value: dollars(r.value), currency: 'USD', content_ids: (r.contentIds || []).map(String), num_items: r.numItems, content_type: data.kind === 'booking' ? 'service' : 'product' }, { eventID: eventId });
       // remembered for the thank-you page, which fires the matching Purchase (to the same pixels)
@@ -84,7 +84,7 @@ export function instrument(api) {
     }
     return r;
   };
-  if (signUp) api.signUpEmail = async (...a) => { const r = await signUp(...a); if (on) fbq('trackSingle', SITE, 'CompleteRegistration'); return r; };
+  if (signUp) api.signUpEmail = async (...a) => { const r = await signUp.apply(api, a); if (on) fbq('trackSingle', SITE, 'CompleteRegistration'); return r; };
   return api;
 }
 

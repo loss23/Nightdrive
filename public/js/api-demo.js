@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode } from './logic.js';
 
-const KEY = 'nightdrive_demo_v9', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v10', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -47,6 +47,7 @@ export const api = {
     { uid: 'demo-artist', label: 'Nova Reyes', note: 'Artist: hosts shows, sells merch, books studios' },
     { uid: 'demo-studio', label: 'Gold Room Studios', note: 'Studio owner: rooms and bookings' },
     { uid: 'demo-coord', label: 'Lakeside Nights', note: 'Event coordinator: puts on shows with other artists' },
+    { uid: 'demo-media', label: 'Lens & Loud', note: 'Media creator: shoots shows, gets coverage requests' },
   ],
   async signInAs(id) { uid = id; localStorage.setItem(UKEY, id); this._emit(); },
   async signUpEmail(email, pass, name) {
@@ -69,6 +70,17 @@ export const api = {
   listArtists: async () => all('artists', a => !a.hidden && !a.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveArtist: s(async data => { const id = need(); db.store.set(`artists/${id}`, { ...(db.read(`artists/${id}`) || {}), ...strip(data) }); }),
 
+  getCreator: async id => one(`creators/${id}`),
+  listCreators: async () => all('creators', c => !c.hidden && !c.retired).sort((a, b) => a.name.localeCompare(b.name)),
+  saveCreator: s(async data => { const id = need(); db.store.set(`creators/${id}`, { ...(db.read(`creators/${id}`) || {}), ...strip(data) }); }),
+  listCreatorWork: async id => all('creatorWork', w => w.creatorId === id).sort((a, b) => a.at - b.at),
+  addCreatorWork: s(async (photo, caption = '') => { const id = 'w_' + rid(); db.put(`creatorWork/${id}`, { creatorId: need(), photo, caption, at: Date.now() }); return id; }),
+  deleteCreatorWork: s(async id => { db.store.delete(`creatorWork/${id}`); }),
+  sendMediaRequest: s(async r => { const id = 'mr_' + rid(); db.put(`mediaRequests/${id}`, { ...r, fromId: need(), status: 'new', createdAt: Date.now() }); return id; }),
+  mediaRequestsToMe: async () => all('mediaRequests', r => r.toId === need()),
+  mediaRequestsFromMe: async toId => all('mediaRequests', r => r.fromId === need() && (!toId || r.toId === toId)).sort((a, b) => b.createdAt - a.createdAt),
+  answerMediaRequest: s(async (id, status, reply = '') => { const r = db.read(`mediaRequests/${id}`); if (r?.toId !== need()) throw new Error('Not yours.'); db.put(`mediaRequests/${id}`, { ...r, status, reply, respondedAt: Date.now() }); }),
+  withdrawMediaRequest: s(async id => { const r = db.read(`mediaRequests/${id}`); if (r?.fromId !== need()) throw new Error('Not yours.'); db.put(`mediaRequests/${id}`, { ...r, status: 'withdrawn' }); }),
   getStudio: async id => one(`studios/${id}`),
   listStudios: async () => all('studios', s => !s.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveStudio: s(async data => { const id = need(); db.store.set(`studios/${id}`, { ...(db.read(`studios/${id}`) || {}), ...strip(data), ownerId: id }); }),
@@ -117,7 +129,10 @@ export const api = {
   startPayouts: s(async (d) => server.connectOnboard(user(), d || {})),
   checkout: s(async data => server.checkout(user(), data)),
   cancelBooking: s(async id => server.cancelBooking(user(), { bookingId: id })),
-  checkIn: s(async (showId, code) => server.checkIn(user(), { showId, code })),
+  checkIn: s(async (showId, code, collect = '') => server.checkIn(user(), { showId, code, collect })),
+  doorSale: s(async data => { const r = await server.doorSale(user(), data); return r.payLink ? { ...r, payLink: location.href.split('#')[0] + r.payLink.replace(/^.*?#/, '#') } : r; }),
+  doorSaleStatus: s(async (showId, sessionId) => server.doorSaleStatus(user(), { showId, sessionId })),
+  getDoorPay: async id => one(`doorPay/${id}`),
   cancelShow: s(async showId => server.cancelShow(user(), { showId })),
 
   // ---------- door team ----------
@@ -189,6 +204,7 @@ export const api = {
   listFeeBreaks: async () => all('fees'),
   setFees: s(async data => server.setFees(user(), data)),
   setPayoutManagers: s(async (groupId, uids) => server.setPayoutManagers(user(), { groupId, uids })),
+  async deleteAccount(confirm) { const r = await server.deleteAccount(user(), { confirm }); save(); await this.signOut(); return r; },
   myIntegrations: async () => one(`integrations/${need()}`),
   saveIntegrations: s(async data => server.saveIntegrations(user(), data)),
   testIntegration: s(async () => server.testIntegration(user())),
@@ -266,7 +282,7 @@ function seed() {
   const at = (days, hour) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
   const put = (p, d) => db.put(p, d);
   const people = [
-    ['demo-fan', 'Jay Park', ['fan']], ['demo-artist', 'Nova Reyes', ['fan', 'artist']], ['demo-studio', 'Marisol Gold', ['studio']], ['demo-coord', 'Dana Brooks', ['fan', 'organizer']],
+    ['demo-fan', 'Jay Park', ['fan']], ['demo-artist', 'Nova Reyes', ['fan', 'artist']], ['demo-studio', 'Marisol Gold', ['studio']], ['demo-coord', 'Dana Brooks', ['fan', 'organizer']], ['demo-media', 'Rae Okafor', ['fan', 'media']],
   ];
   for (const [id, name, roles] of people) put(`users/${id}`, { name, email: id + '@demo.nightdrive', roles, city: 'Chicago', lat: C.lat, lng: C.lng });
 
@@ -279,7 +295,13 @@ function seed() {
     ['a-mo', 'Mo Gutierrez', 'Latin jazz', 'Humboldt Park', 'Trumpet-led Latin jazz sextet. Dance floor guaranteed.'],
     ['demo-coord', 'Lakeside Nights', 'Showcases, block parties', 'South Loop', 'Event coordinator putting on monthly showcases for local artists.'],
   ];
-  for (const [id, name, genre, hood, bio] of artists) put(`artists/${id}`, { name, genre, city: 'Chicago', hood, bio, payoutsReady: true, links: '', kind: id === 'demo-coord' ? 'organizer' : 'artist' });
+  for (const [id, name, genre, hood, bio] of artists) put(`artists/${id}`, { name, genre, city: 'Chicago', hood, bio, payoutsReady: true, links: '', kind: id === 'demo-coord' ? 'organizer' : id === 'a-dune' ? 'dj' : 'artist' });
+  put('creators/demo-media', { name: 'Lens & Loud', specialties: ['photo', 'video'], city: 'Chicago', lat: C.lat, lng: C.lng, available: true,
+    bio: 'Concert photos and short recap videos. Low light, sweaty rooms, front row.', rates: 'From $150 a show, photos in 3 days', links: 'https://instagram.com/lensandloud' });
+  put('creators/m-sol', { name: 'Sol Media Co.', specialties: ['content', 'design'], city: 'Chicago', lat: C.lat + 0.05, lng: C.lng, available: true,
+    bio: 'Flyers, reels and TikToks that sell out rooms.', rates: 'Flyer $60, reel package $200' });
+  put('mediaRequests/mr-demo', { fromId: 'demo-artist', fromName: 'Nova Reyes', toId: 'demo-media', toName: 'Lens & Loud', kind: 'photo', date: new Date(Date.now() + 2 * 86400e3).toISOString().slice(0, 10),
+    message: 'Release night at Thalia Hall. Doors at 7, I go on at 9. Looking for 30 to 40 edited shots.', contact: 'demo-artist@demo.nightdrive', showId: 'sh1', showTitle: 'Static Bloom release night', status: 'new', createdAt: Date.now() - 3600e3 });
   for (const [id] of artists) put(`payouts/${id}`, { stripeAccountId: 'acct_' + id, ready: true });
 
   const venues = [
@@ -307,6 +329,7 @@ function seed() {
     put(`shows/${id}`, { artistId: aid, artistName: art[aid][1], genre: art[aid][2], title, venue, address, city: address.split(', ').pop(), lat, lng,
       startsAt: at(days, hour), price, capacity: cap, sold, gross: sold * price, checkedIn: inn, status: 'scheduled', hostKind: art[aid][0] === 'demo-coord' ? 'organizer' : '',
       ...(id === 'sh9' ? { otherArtists: ['The Late Shift'] } : {}),
+      ...(id === 'sh0' ? { doorPrice: 1500, payAtDoor: true } : {}),
       desc: 'Doors open an hour before. All ages unless the venue says otherwise.' });
     for (let i = 0; i < Math.round(sold * 2.3); i++) put(`views/${id}_v${i}`, { showId: id, at: Date.now() });
   }

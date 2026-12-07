@@ -4,6 +4,7 @@ import { field, feeTable } from './parts.js';
 import { toMs } from '../logic.js';
 import { artistForm, wireArtistForm } from './artist-dash.js';
 import { studioForm, wireStudioForm } from './studio-dash.js';
+import { creatorForm, wireCreatorForm } from './media.js';
 
 const after = () => { const h = sessionStorage.getItem('bl_after'); sessionStorage.removeItem('bl_after'); return h; };
 
@@ -53,9 +54,15 @@ export async function signin(ctx) {
 const ROLES = [
   ['fan', 'Fan', 'Discover local and independent artists, find shows near you, buy tickets and merch.'],
   ['artist', 'Artist', 'Build your profile, promote your music, sell tickets and merch, and book studio time.'],
+  ['dj', 'DJ', 'Show off your sound and your mixes, get booked on lineups, sell tickets to your nights, and book studio time.'],
   ['organizer', 'Event coordinator', 'Promote and run events: post shows, sell tickets, build lineups and run the door.'],
+  ['media', 'Media creator', 'Photographers, videographers and content creators: show your portfolio and get hired to cover shows.'],
   ['studio', 'Studio', 'Show off your rooms and gear, and take paid bookings from artists.'],
 ];
+// artists, DJs and event coordinators share one profile (artists/{uid}); kind says which, and dj marks an artist who also DJs
+export const performs = r => r.includes('artist') || r.includes('dj') || r.includes('organizer');
+export const profileKind = r => r.includes('artist') ? 'artist' : r.includes('dj') ? 'dj' : 'organizer';
+const kindWord = k => ({ organizer: 'event coordinator', dj: 'DJ' })[k] || 'artist';
 
 export async function welcome(ctx, params) {
   if (!ctx.requireUser()) return;
@@ -90,11 +97,10 @@ export function wireRoles(ctx, form = $('#roles'), stay = false) {
 // Change what someone is registered as. Turning a type off keeps its profile (marked retired) so it can come back,
 // but not while fans hold tickets to upcoming shows or artists have upcoming sessions booked.
 export async function applyRoles(ctx, roles) {
-  const performs = r => r.includes('artist') || r.includes('organizer');
   const uid = ctx.user.uid, today = new Date().toISOString().slice(0, 10);
   if (ctx.artist && !performs(roles)) {
     const live = (await ctx.api.showsByArtist(uid)).filter(s => s.status === 'scheduled' && toMs(s.startsAt) > Date.now() && (s.sold || 0) > 0);
-    if (live.length) throw new Error(`You have ${live.length === 1 ? 'an upcoming show' : `${live.length} upcoming shows`} with tickets sold. Cancel ${live.length === 1 ? 'it' : 'them'} from your desk (fans are refunded), or wait until ${live.length === 1 ? 'it’s' : 'they’re'} over, before you stop being an ${ctx.artist.kind === 'organizer' ? 'event coordinator' : 'artist'}.`);
+    if (live.length) throw new Error(`You have ${live.length === 1 ? 'an upcoming show' : `${live.length} upcoming shows`} with tickets sold. Cancel ${live.length === 1 ? 'it' : 'them'} from your desk (fans are refunded), or wait until ${live.length === 1 ? 'it’s' : 'they’re'} over, before you stop being ${ctx.artist.kind === 'dj' ? 'a' : 'an'} ${kindWord(ctx.artist.kind)}.`);
   }
   if (ctx.studio && !roles.includes('studio')) {
     const live = (await ctx.api.bookingsAsStudio()).filter(b => b.status === 'confirmed' && b.date >= today);
@@ -103,12 +109,12 @@ export async function applyRoles(ctx, roles) {
   await ctx.api.saveUser({ roles, name: ctx.profile?.name || ctx.user.name || '', email: ctx.user.email || '' });
   const a = ctx.artistDoc;
   if (a) {
-    const kind = roles.includes('artist') ? 'artist' : 'organizer';
+    const kind = profileKind(roles), dj = roles.includes('dj');
     const retired = !performs(roles);
-    if (!!a.retired !== retired || (!retired && (a.kind || 'artist') !== kind)) {
-      await ctx.api.saveArtist(retired ? { retired: true } : { retired: false, kind });
+    if (!!a.retired !== retired || (!retired && ((a.kind || 'artist') !== kind || !!a.dj !== dj))) {
+      await ctx.api.saveArtist(retired ? { retired: true } : { retired: false, kind, dj });
       // switching between artist and event coordinator: upcoming shows show the right wording
-      if (!retired && (a.kind || 'artist') !== kind) {
+      if (!retired && ((a.kind || 'artist') === 'organizer') !== (kind === 'organizer')) {
         const hostKind = kind === 'organizer' ? 'organizer' : '';
         const mine = (await ctx.api.showsByArtist(uid)).filter(s => toMs(s.startsAt) > Date.now() && (s.hostKind || '') !== hostKind);
         await Promise.all(mine.map(s => ctx.api.setShowHostKind(s.id, hostKind).catch(() => {})));
@@ -116,6 +122,7 @@ export async function applyRoles(ctx, roles) {
     }
   }
   if (ctx.studioDoc && !!ctx.studioDoc.retired !== !roles.includes('studio')) await ctx.api.saveStudio({ retired: !roles.includes('studio') });
+  if (ctx.creatorDoc && !!ctx.creatorDoc.retired !== !roles.includes('media')) await ctx.api.saveCreator({ retired: !roles.includes('media') });
   await ctx.refresh();
 }
 
@@ -123,8 +130,9 @@ export async function applyRoles(ctx, roles) {
 function setupSteps(ctx, roles, stay = false) {
   const steps = [];
   // artists and event coordinators share one profile (artists/{uid}); a coordinator's is marked kind: 'organizer'
-  const kind = roles.includes('artist') ? 'artist' : 'organizer';
-  if ((roles.includes('artist') || roles.includes('organizer')) && !ctx.artist) steps.push('artist');
+  const kind = profileKind(roles), dj = roles.includes('dj');
+  if (performs(roles) && !ctx.artist) steps.push('artist');
+  if (roles.includes('media') && !ctx.creator) steps.push('media');
   if (roles.includes('studio') && !ctx.studio) steps.push('studio');
   if (roles.includes('fan') && ctx.profile?.lat == null && !stay) steps.push('fan');
   const next = () => {
@@ -133,18 +141,19 @@ function setupSteps(ctx, roles, stay = false) {
     if (!step) {
       if (stay) { toast('Saved.', 'good'); ctx.go('#/me?tab=account&r=' + Date.now()); return; }
       toast('You’re all set.', 'good');
-      ctx.go(after() || (ctx.studio && roles.includes('studio') ? '#/studio-dash?tab=rooms' : ctx.artist && (roles.includes('artist') || roles.includes('organizer')) ? '#/dash' : '#/'));
+      ctx.go(after() || (ctx.studio && roles.includes('studio') ? '#/studio-dash?tab=rooms' : ctx.artist && performs(roles) ? '#/dash' : ctx.creator && roles.includes('media') ? '#/media-desk' : '#/'));
       return;
     }
-    const title = { artist: 'Your artist profile', studio: 'Your studio', fan: 'Where do you see shows?' }[step];
-    const intro = { artist: 'Fans see this on your page. You can add shows and merch next.', studio: 'Artists see this when they book. You’ll add rooms and rates next.', fan: 'We use this to show you shows nearby. It stays private.' }[step];
+    const title = { artist: { dj: 'Your DJ profile', organizer: 'Your event coordinator profile' }[kind] || 'Your artist profile', media: 'Your media profile', studio: 'Your studio', fan: 'Where do you see shows?' }[step];
+    const intro = { artist: kind === 'organizer' ? 'Fans see this on your page. You can add events next.' : 'Fans see this on your page. You can add shows and merch next.', media: 'Artists and event coordinators see this when they look for someone to shoot their show.', studio: 'Artists see this when they book. You’ll add rooms and rates next.', fan: 'We use this to show you shows nearby. It stays private.' }[step];
     ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster">${title}</h1><p class="lede">${intro}</p>
-      ${step === 'artist' ? artistForm({ name: ctx.user.name, kind }, 'Save and continue') : step === 'studio' ? studioForm({}, 'Save and continue')
+      ${step === 'artist' ? artistForm({ name: ctx.user.name, kind, dj }, 'Save and continue') : step === 'media' ? creatorForm({ name: ctx.profile?.name || ctx.user.name }, 'Save and continue') : step === 'studio' ? studioForm({}, 'Save and continue')
       : html`<form class="card form" id="cityf">${field('City or neighborhood', html`<input name="q" required placeholder="e.g. Atlanta, GA">`)}<div class="row end"><button type="button" class="btn ghost" id="skip">Skip</button><button class="btn">Save and continue</button></div></form>`}
       </section>`);
     window.scrollTo(0, 0);
     if (step === 'artist') wireArtistForm(ctx, ctx.main, next);
     if (step === 'studio') wireStudioForm(ctx, ctx.main, next);
+    if (step === 'media') wireCreatorForm(ctx, ctx.main, next);
     if (step === 'fan') {
       $('#skip').onclick = next;
       cityAutocomplete($('#cityf [name=q]'));

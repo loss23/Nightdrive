@@ -21,6 +21,7 @@ export function terms(ctx) {
       <li><b>Cancelled shows:</b> if an artist cancels a show on Nightdrive, everyone who paid gets a full refund automatically, back to the card they used.</li>
       <li><b>Other refunds</b> (for example, if you can’t make it, or a show is moved) are up to the artist. Contact them, or us, and we’ll pass your request on.</li>
       <li>Guest list tickets are free tickets an artist chooses to give. They can be withdrawn by the artist.</li>
+      <li>Some shows let you reserve and pay at the door. A reservation holds your spot; you pay the door price when you arrive.</li>
     </ul>`],
     ['ages', 'Age-restricted shows', html`<p>Artists can mark a show 18+ or 21+. Nightdrive doesn’t check ages; the venue does. Bring a valid photo ID. If you’re turned away at the door for age, any refund is up to the artist or venue, so check the age label before you buy.</p>`],
     ['merch', 'Merch', html`<p>Merch is sold and shipped by the artist. You enter your shipping address at checkout, and the artist ships your order. Questions about delivery, sizes, returns or exchanges go to the artist; we’ll help put you in touch.</p>
@@ -34,7 +35,7 @@ export function terms(ctx) {
     </ul>`],
     ['sellers', 'For artists, event coordinators and studios: selling and fees', html`<ul>
       <li>Payments are processed by Stripe. To sell, you set up a payout account with Stripe and agree to Stripe’s terms. Money from your sales goes to your Stripe account, and Stripe pays it out to your bank.</li>
-      <li>Nightdrive keeps a fee from each sale: ${FEES.ticketPct}% of ticket sales, ${FEES.merchPct}% of merch sales and ${FEES.bookingPct}% of studio deposits. Stripe’s processing fees (usually ${STRIPE_PCT}% + ${STRIPE_FIXED}¢ per payment in the US, set by Stripe) are also taken from your share. Free tickets and guest list tickets have no fee. Your Payouts page shows your rates and what you get on an example sale.</li>
+      <li>Nightdrive keeps a fee from each sale: ${FEES.ticketPct}% of ticket sales, ${FEES.merchPct}% of merch sales and ${FEES.bookingPct}% of studio deposits. Stripe’s processing fees (usually ${STRIPE_PCT}% + ${STRIPE_FIXED}¢ per payment in the US, set by Stripe) are also taken from your share. Free tickets and guest list tickets have no fee. Card payments taken at the door through Nightdrive have the ticket fee; cash you collect at the door yourself has none, and refunding it is up to you. Your Payouts page shows your rates and what you get on an example sale.</li>
       <li>We may give a seller a lower fee (a price break), for example during a promotion, sometimes until a set date. A price break never raises a fee, and when it ends the standard rates above apply again. We’ll show any price break you have on your Payouts page.</li>
       <li>When you cancel a show, ticket buyers are refunded in full and our fee on those sales is returned too.</li>
       <li>You’re responsible for your shows, products and sessions: describing them accurately, delivering them, honoring age limits and venue rules, and any taxes on your sales.</li>
@@ -72,7 +73,7 @@ export function terms(ctx) {
 
 // ---------- Privacy Policy ----------
 // Written to match what Nightdrive actually collects and shares (keep it in step with the code).
-export const PRIVACY_EFFECTIVE = 'December 4, 2026';
+export const PRIVACY_EFFECTIVE = 'December 7, 2026';
 export function privacy(ctx) {
   const sections = [
     ['who', 'Who we are', html`<p>Nightdrive is run by Remunerative Media Productions (“RMP”, “we”, “us”) in Huntsville, Alabama. This policy explains what we collect when you use Nightdrive (the website at nightdrive.life and the installed app), how we use it, who sees it and the choices you have. It sits alongside our <a href="#/terms">Terms of Use</a>.</p>`],
@@ -81,7 +82,7 @@ export function privacy(ctx) {
         <li><b>Account type:</b> whether you’re a fan, artist, event coordinator or studio, and the profiles you make: names, bios, photos, links, genres and neighborhoods; for studios, rooms, rates, hours and an address.</li>
         <li><b>Your location:</b> the city or neighborhood you enter, or your device’s location if you tap “Use my location”. We save an approximate point (rounded to about a kilometer) to show shows near you.</li>
         <li><b>What you post:</b> shows and events, flyers and photos, merch listings, forum posts and replies, group details and join links.</li>
-        <li><b>Activity on Nightdrive:</b> who you follow, groups you belong to, lineup invitations, which show pages you’ve opened while signed in (used to count page views for the artist), and door-team roles.</li>
+        <li><b>Activity on Nightdrive:</b> who you follow, groups you belong to, lineup invitations, which show pages you’ve opened while signed in (used to count page views for the artist), door-team roles, and requests you send to or get from media creators (the contact details you put in a request are shown to the creator).</li>
       </ul>
       <p><b>When you buy or sell</b></p><ul>
         <li><b>Purchases:</b> tickets (with their codes), merch orders and studio bookings: what you bought, the amount, the date and its status. For merch, the shipping name and address you enter at checkout. When a ticket is scanned at the door, the time and who scanned it.</li>
@@ -123,7 +124,7 @@ export function privacy(ctx) {
     ['ads', 'Ad measurement and your choices', html`<p>We may use Meta’s pixel and Conversions API to measure our ads on Facebook and Instagram. When that’s on, Meta receives the pages you view on Nightdrive, the checkouts you start and the purchases you make, along with your browser details, IP address and, for purchases, a scrambled (hashed) copy of your email address. Event coordinators can connect their own Meta pixel; then Meta receives the same kind of information for their event pages and your purchases from them.</p>
       <p><b>To turn this off:</b> use the “Ad measurement” switch in <a href="#/me?tab=account">My stuff → Account</a>, or use a browser that sends the Global Privacy Control signal. Either way, no pixel loads and our server sends Meta nothing about your purchases. You can also limit ads in your Facebook and Instagram settings. Sharing for ads this way may count as “sharing” or “targeted advertising” under some US state laws; the switch and Global Privacy Control are how you opt out.</p>`],
     ['keep', 'How long we keep it', html`<ul>
-        <li>Your account and profiles: until you ask us to delete them.</li>
+        <li>Your account and profiles: until you delete your account (My stuff → Account → Delete account) or ask us to.</li>
         <li>Tickets, orders, bookings and payment records: as long as we need them for refunds, disputes, tax and accounting, usually up to seven years.</li>
         <li>Profiles you switch off are kept (hidden) so you can turn them back on, until you ask us to delete them.</li>
         <li>Information sent to event coordinators’ tools or to Meta is kept under their own policies.</li>
@@ -131,7 +132,7 @@ export function privacy(ctx) {
     ['rights', 'Your rights', html`<p>You can see and change most of your information in Nightdrive. You can also email us to:</p><ul>
         <li>get a copy of the personal information we hold about you,</li>
         <li>correct it,</li>
-        <li>delete your account and personal information (we keep what the law requires, such as payment records),</li>
+        <li>delete your account and personal information (we keep what the law requires, such as payment records, with your name removed). You can also do this yourself: <a href="#/me?tab=account">My stuff → Account → Delete account</a>,</li>
         <li>opt out of ad measurement (or use the switch described above).</li>
       </ul>
       <p>Depending on where you live (for example California, Colorado, Virginia or Texas), you may have these rights by law, and the right not to be treated differently for using them. We’ll confirm it’s you, then answer within 45 days. If we turn down a request, you can ask us to look at it again. Someone you authorize can make a request for you.</p>`],

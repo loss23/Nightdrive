@@ -80,13 +80,16 @@ export function hourLabel(h) {
   return `${x}${ap}`;
 }
 
-export function ticketQuote(show, qty, now = Date.now()) {
+// at-the-door price: the show's door price, or its advance price when none is set
+export const doorPrice = show => cents(show?.doorPrice) || cents(show?.price);
+// door: price at the door (pay-at-door reservations and walk-up sales)
+export function ticketQuote(show, qty, now = Date.now(), door = false) {
   if (!show || show.status === 'cancelled') return { error: 'This show is not selling tickets.' };
   if (!Number.isInteger(qty) || qty < 1 || qty > MAX_TICKETS_PER_ORDER) return { error: `Choose 1–${MAX_TICKETS_PER_ORDER} tickets.` };
   if (toMs(show.startsAt) < now - 3 * 3600e3) return { error: 'This show already happened.' };
   const left = Math.max(0, (Number(show.capacity) || 0) - (Number(show.sold) || 0));
   if (show.capacity && qty > left) return { error: left ? `Only ${left} ticket${left === 1 ? '' : 's'} left.` : 'Sold out.' };
-  const unit = cents(show.price);
+  const unit = door ? doorPrice(show) : cents(show.price);
   return { unit, total: unit * qty, free: unit === 0 };
 }
 

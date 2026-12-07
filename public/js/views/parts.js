@@ -158,6 +158,9 @@ export function wireFeeHints(root) {
 // Event coordinators get an events-only account: no merch, studio booking or starting groups.
 // coordOnly: a coordinator who isn't also a studio, whose menus are trimmed to events, artists and shows.
 export const isCoord = ctx => ctx.artist?.kind === 'organizer';
+// what an artists/{uid} profile is: an artist, a DJ (kind 'dj', or an artist who also DJs) or an event coordinator
+export const kindLabel = a => a?.kind === 'organizer' ? 'Event coordinator' : a?.kind === 'dj' ? 'DJ' : a?.dj ? 'Artist and DJ' : '';
+export const isDj = a => a?.kind === 'dj' || !!a?.dj;
 export const coordOnly = ctx => isCoord(ctx) && !ctx.studio;
 
 // ---------- share a show ----------

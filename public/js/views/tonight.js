@@ -1,5 +1,5 @@
 // Show-day tickets: one tap from anywhere, full screen, works with bad signal at the venue.
-import { html, $, $$, fmt, raw, mapsLink } from '../ui.js';
+import { html, $, $$, fmt, raw, mapsLink, money } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
 import { agesBadge } from './parts.js';
@@ -10,7 +10,7 @@ const soonWindow = t => { const ms = toMs(t.startsAt), now = Date.now(); return 
 // Keep the next few days of tickets on the phone so they open even without signal.
 export function cacheTickets(uid, tickets) {
   const keep = tickets.filter(t => t.status !== 'refunded' && toMs(t.startsAt) > Date.now() - 8 * 3600e3 && toMs(t.startsAt) < Date.now() + 4 * 86400e3)
-    .map(t => ({ code: t.code, showId: t.showId, showTitle: t.showTitle, artistName: t.artistName, venue: t.venue, startsAt: toMs(t.startsAt), status: t.status, type: t.type || '', ages: t.ages || '' }));
+    .map(t => ({ code: t.code, showId: t.showId, showTitle: t.showTitle, artistName: t.artistName, venue: t.venue, startsAt: toMs(t.startsAt), status: t.status, type: t.type || '', ages: t.ages || '', due: t.due || 0, paidAt: t.paidAt ? 1 : 0 }));
   try { localStorage.setItem(KEY(uid), JSON.stringify(keep)); } catch {}
   return keep;
 }
@@ -70,7 +70,7 @@ export async function page(ctx, params) {
   const draw = () => {
     const t = mine[i];
     $('#tnCard').innerHTML = String(html`<div class="tn-qr ${t.status === 'used' ? 'used' : ''}">${raw(qrSvg(ticketPayload(t.code)))}</div>
-      <p class="tn-code"><code>${t.code}</code>${t.type === 'vip' ? html` <span class="chip vip">VIP</span>` : ''}${t.status === 'used' ? html` <span class="chip used">Checked in</span>` : ''}</p>`);
+      <p class="tn-code"><code>${t.code}</code>${t.type === 'vip' ? html` <span class="chip vip">VIP</span>` : ''}${t.status === 'used' ? html` <span class="chip used">Checked in</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html` <span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}</p>`);
     if ($('#tnCount')) $('#tnCount').textContent = `Ticket ${i + 1} of ${mine.length}`;
   };
   draw();

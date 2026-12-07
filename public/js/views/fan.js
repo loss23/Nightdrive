@@ -1,8 +1,8 @@
 // "My stuff": your tickets, who you follow, merch orders, and links to your desks. Plus the after-payment page.
-import { html, $, $$, fmt, money, avatar, toast, modal, raw } from '../ui.js';
+import { html, $, $$, fmt, money, avatar, toast, modal, raw, busy } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
-import { stubList, tabs, empty, statusChip } from './parts.js';
+import { stubList, tabs, empty, statusChip, kindLabel } from './parts.js';
 import { purchase, gpc, optedOut, setAdsOff } from '../meta.js';
 import { rolePicker, wireRoles } from './account.js';
 import { installButton } from '../install.js';
@@ -26,7 +26,7 @@ export async function me(ctx, params) {
       <div class="tear" aria-hidden="true"><span class="tday">${fmt.day(g[0].startsAt)}</span><span class="tnum">${fmt.dnum(g[0].startsAt)}</span><span class="tmon">${fmt.mon(g[0].startsAt)}</span></div>
       <div class="sbody"><span class="sartist">${g[0].artistName}</span><a class="stitle" href="#/show/${g[0].showId}">${g[0].showTitle}</a>
         <span class="smeta">${fmt.time(g[0].startsAt)} at ${g[0].venue}</span>
-        <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.type === 'vip' ? html`<span class="chip vip">VIP</span>` : ''}</span></li>`)}</ul>
+        <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.type === 'vip' ? html`<span class="chip vip">VIP</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html`<span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}</span></li>`)}</ul>
         <span class="hint">Tap a code at the door.</span></div></article>`;
     body = tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
@@ -48,34 +48,38 @@ export async function me(ctx, params) {
         ${rolePicker(new Set(ctx.roles))}
         <div class="row end"><button class="btn">Save</button></div>
       </form>
-      ${ctx.artist || ctx.studio ? html`<div class="card acct-links"><h2 class="h2 flush">Edit your profiles</h2><ul class="plain linklist">
-        ${ctx.artist ? html`<li><a href="#/dash?tab=profile">${co ? 'Event coordinator' : 'Artist'} profile: ${ctx.artist.name}</a></li>` : ''}
+      ${ctx.artist || ctx.studio || ctx.creator ? html`<div class="card acct-links"><h2 class="h2 flush">Edit your profiles</h2><ul class="plain linklist">
+        ${ctx.artist ? html`<li><a href="#/dash?tab=profile">${kindLabel(ctx.artist) || 'Artist'} profile: ${ctx.artist.name}</a></li>` : ''}
+        ${ctx.creator ? html`<li><a href="#/media-desk?tab=profile">Media profile: ${ctx.creator.name}</a></li>` : ''}
         ${ctx.studio ? html`<li><a href="#/studio-dash?tab=profile">Studio profile: ${ctx.studio.name}</a></li>` : ''}
-        <li><a href="#/payouts">Payouts and fees</a></li></ul></div>` : ''}
+        ${ctx.artist || ctx.studio ? html`<li><a href="#/payouts">Payouts and fees</a></li>` : ''}</ul></div>` : ''}
       <div class="card acct-links"><h2 class="h2 flush">Ad measurement</h2>
         ${gpc() ? html`<p class="muted">Off. Your browser sends the Global Privacy Control signal, so Nightdrive doesn’t share your activity with Meta for ads.</p>`
           : html`<label class="check"><input type="checkbox" id="adsOn" ${optedOut() ? '' : 'checked'}> Let Nightdrive share my activity with Meta to measure ads</label>
         <p class="hint">When this is off, no Meta pixel loads and our server sends Meta nothing about your purchases. <a href="#/privacy?s=ads">Learn more</a></p>`}
       </div>
-      <div class="card acct-links" id="appCard" hidden><h2 class="h2 flush">Get the app</h2><p class="muted">Put Nightdrive on your home screen. It opens like an app, and your tickets work even without signal.</p><button class="btn" id="appInstall">Install the app</button></div>`;
+      <div class="card acct-links" id="appCard" hidden><h2 class="h2 flush">Get the app</h2><p class="muted">Put Nightdrive on your home screen. It opens like an app, and your tickets work even without signal.</p><button class="btn" id="appInstall">Install the app</button></div>
+      <div class="card acct-links danger-zone"><h2 class="h2 flush">Delete account</h2>
+        <p class="muted">Removes your sign-in, your profiles, shows nobody bought tickets to, merch, rooms and who you follow. Past ticket, order and booking records stay, without your name, for taxes and refunds. This can’t be undone.</p>
+        <button class="btn danger" id="delAcct">Delete my account</button></div>`;
   }
 
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">My stuff</h1>
-      <div class="row">${ctx.soonTickets.length ? html`<a class="btn sm" href="#/tonight">Show my ticket</a>` : ''}${ctx.doorTeams.length ? html`<a class="btn ghost sm" href="#/scan">Scan tickets</a>` : ''}${ctx.studio && ctx.artist ? html`<a class="btn ghost sm" href="#/studio-dash">Studio desk</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost sm" href="#/admin">Admin</a>` : ''}<button class="btn ghost sm" id="signout">Sign out</button></div></div>
+      <div class="row">${ctx.soonTickets.length ? html`<a class="btn sm" href="#/tonight">Show my ticket</a>` : ''}${ctx.doorTeams.length ? html`<a class="btn ghost sm" href="#/scan">Scan tickets</a>` : ''}${ctx.studio && ctx.artist ? html`<a class="btn ghost sm" href="#/studio-dash">Studio desk</a>` : ''}${ctx.creator && (ctx.artist || ctx.studio) ? html`<a class="btn ghost sm" href="#/media-desk">Media desk</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost sm" href="#/admin">Admin</a>` : ''}<button class="btn ghost sm" id="signout">Sign out</button></div></div>
     ${(() => { const mine = ctx.groups.filter(g => (ctx.artist?.groups || []).includes(g.id) || (g.admins || []).includes(ctx.user.uid));
       return ctx.artist && (ctx.artist.kind !== 'organizer' || mine.length) ? html`<p class="mygroups"><span class="muted">Your groups:</span> ${mine.map(g => html`<a class="pill" href="#/group/${g.id}${(g.admins || []).includes(ctx.user.uid) ? '/manage' : ''}">${g.name}${(g.admins || []).includes(ctx.user.uid) ? ' (manage)' : ''}</a>`)}${ctx.artist.kind === 'organizer' ? '' : html`<a class="pill" href="#/groups/new">+ Start a group</a>`}</p>` : ''; })()}
     ${tabs([['tickets', `Tickets (${liveT.length})`], ['following', `Following (${follows.length})`], ...(ctx.artist?.kind === 'organizer' && !ctx.studio && !orders.length && tab !== 'merch' ? [] : [['merch', `Orders (${orders.length})`]]), ['account', 'Account']], tab, '#/me')}
     ${body}
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
-  if (tab === 'account') { $('#adsOn')?.addEventListener('change', e => { setAdsOff(!e.target.checked); toast(e.target.checked ? 'Ad measurement is on.' : 'Ad measurement is off.', 'good'); setTimeout(() => location.reload(), 600); }); wireRoles(ctx, $('#roles'), true); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
+  if (tab === 'account') { $('#adsOn')?.addEventListener('change', e => { setAdsOff(!e.target.checked); toast(e.target.checked ? 'Ad measurement is on.' : 'Ad measurement is off.', 'good'); setTimeout(() => location.reload(), 600); }); wireRoles(ctx, $('#roles'), true); $('#delAcct').onclick = () => deleteFlow(ctx); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
   $$('.qrbtn').forEach(b => b.onclick = () => {
     const t = tickets.find(x => x.code === b.dataset.code);
     modal(html`<div class="qrbig">
       <p class="muted">${t.artistName}: ${t.showTitle}<br>${fmt.date(t.startsAt)}, ${fmt.time(t.startsAt)}</p>
       ${raw(qrSvg(ticketPayload(t.code)))}
-      <p><code class="bigcode">${t.code}</code> ${statusChip(t.status)}${t.type === 'vip' ? html` <span class="chip vip">VIP guest list</span>` : ''}</p>
+      <p><code class="bigcode">${t.code}</code> ${statusChip(t.status)}${t.type === 'vip' ? html` <span class="chip vip">VIP guest list</span>` : ''} ${t.due && !t.paidAt && t.status === 'valid' ? html`<span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}</p>
       <p class="hint">Turn your brightness up for the scanner.</p>
       <button class="btn ghost" data-close>Done</button></div>`);
   });
@@ -87,6 +91,7 @@ export async function paid(ctx, params) {
   purchase(sid);
   let msg = 'Payment received.', next = '#/me';
   if (kind === 'ticket') { msg = 'You’re going. Your tickets are in My stuff.'; next = '#/me?tab=tickets'; }
+  if (kind === 'door') { msg = 'Paid. Show this screen at the door and head in.'; next = `#/show/${id}`; }
   if (kind === 'merch') { localStorage.removeItem('bl_cart'); msg = 'Order placed. The artist will ship it to the address you entered.'; next = '#/me?tab=merch'; }
   if (kind === 'booking') {
     msg = 'Deposit paid. Your session is booked.'; next = '#/dash?tab=sessions';
@@ -101,4 +106,29 @@ export async function paid(ctx, params) {
   if (ctx.stale()) return;
   ctx.main.innerHTML = String(html`<section class="page narrow done"><h1 class="poster">Thanks</h1><p class="lede">${msg}</p><a class="btn" href="${next}">Continue</a></section>`);
   toast('Payment complete', 'good');
+}
+
+// Type DELETE to confirm; the server explains anything that has to happen first (refunds, sessions, group owners).
+function deleteFlow(ctx) {
+  const d = modal(html`<form id="delf" class="form">
+    <h2 class="h2 flush">Delete your account?</h2>
+    <p>Your sign-in, profiles and listings are removed for good. If you sell on Nightdrive, your Stripe account stays yours; close it with Stripe if you want.</p>
+    <label class="field"><span>Type DELETE to confirm</span><input name="c" autocomplete="off" autocapitalize="characters" required></label>
+    <p class="alert" id="delErr" hidden></p>
+    <div class="row end"><button type="button" class="btn ghost" data-close>Keep my account</button><button class="btn danger" id="delGo" disabled>Delete account</button></div>
+  </form>`);
+  const f = $('#delf', d), go = $('#delGo', d), err = $('#delErr', d);
+  f.c.oninput = () => { go.disabled = f.c.value.trim().toUpperCase() !== 'DELETE'; };
+  f.onsubmit = e => {
+    e.preventDefault();
+    err.hidden = true;
+    busy(go, async () => {
+      try { await ctx.api.deleteAccount(f.c.value.trim()); }
+      catch (x) { err.textContent = x.message; err.hidden = false; return; }
+      d.close();
+      await ctx.refresh();
+      toast('Your account was deleted.', 'good');
+      ctx.go('#/');
+    });
+  };
 }
