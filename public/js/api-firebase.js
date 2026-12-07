@@ -98,8 +98,30 @@ export const api = {
   }),
   deleteShow: guard(id => deleteDoc(doc(db, 'shows', id))),
   // presale codes live apart from the show, readable only by the host (the payment server checks them)
-  setPresaleCode: guard((showId, code) => setDoc(doc(db, 'showSecrets', showId), { presaleCode: code, artistId: need() })),
+  setPresaleCode: guard((showId, code) => setDoc(doc(db, 'showSecrets', showId), { presaleCode: code, artistId: need() }, { merge: true })),
   getPresaleCode: async showId => { try { return (await one(`showSecrets/${showId}`))?.presaleCode || ''; } catch { return ''; } },
+  // promo codes sit with the presale code; promoUsed (uses so far) is counted by the payment server
+  setPromos: guard((showId, promos) => setDoc(doc(db, 'showSecrets', showId), { promos, artistId: need() }, { merge: true })),
+  getSecrets: async showId => { try { return (await one(`showSecrets/${showId}`)) || {}; } catch { return {}; } },
+  promoQuote: data => call('promoQuote')(data),
+
+  // ticket transfers
+  transferTicket: (code, email = '') => call('transferTicket')({ code, email }),
+  cancelTransfer: id => call('cancelTransfer')({ id }),
+  claimTransfer: id => call('claimTransfer')({ id }),
+  getTransfer: async id => { try { return await one(`transfers/${id}`); } catch { return null; } },
+  myTransfers: async () => current ? many(query(collection(db, 'transfers'), where('fromUid', '==', current.uid), where('status', '==', 'pending'))) : [],
+
+  // reviews
+  postReview: (showId, rating, text) => call('postReview')({ showId, rating, text }),
+  reviewsFor: async (field, id) => (await many(query(collection(db, 'reviews'), where(field, '==', id), limit(200)))).sort((a, b) => (b.at || 0) - (a.at || 0)),
+  replyReview: guard((id, reply) => updateDoc(doc(db, 'reviews', id), { reply, repliedAt: serverTimestamp() })),
+  deleteReview: guard(id => deleteDoc(doc(db, 'reviews', id))),
+
+  // messages to fans
+  messageFans: data => call('messageFans')(data),
+  myMessages: async () => current ? (await many(query(collection(db, 'messages'), where('to', 'array-contains', current.uid), limit(100)))).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
+  sentMessages: async () => (await many(query(collection(db, 'messages'), where('fromId', '==', need()), limit(100)))).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
 
   // giveaways: a host gives away tickets or merch; fans enter (entries/{uid}); the server draws winners
   giveawaysFor: async (field, id) => (await many(query(collection(db, 'giveaways'), where(field, '==', id), limit(100)))).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),

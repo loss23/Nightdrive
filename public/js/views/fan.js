@@ -1,5 +1,5 @@
 // "My stuff": your tickets, who you follow, merch orders, and links to your desks. Plus the after-payment page.
-import { html, $, $$, fmt, money, avatar, toast, modal, raw, busy } from '../ui.js';
+import { html, $, $$, fmt, money, avatar, toast, modal, raw, busy, confirmBox, mapsLink } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
 import { stubList, tabs, empty, statusChip, kindLabel } from './parts.js';
@@ -9,8 +9,10 @@ import { installButton } from '../install.js';
 
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
-  const tab = ['tickets', 'following', 'merch', 'account'].includes(params.tab) ? params.tab : 'tickets';
-  const [follows, tickets, orders, upcoming] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows()]);
+  const tab = ['tickets', 'updates', 'following', 'merch', 'account'].includes(params.tab) ? params.tab : 'tickets';
+  const [follows, tickets, orders, upcoming, messages] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), ctx.api.myMessages().catch(() => [])]);
+  const seenKey = `nd_msgs_seen_${ctx.user.uid}`, seen = Number(localStorage.getItem(seenKey)) || 0;
+  const unread = messages.filter(m => m.at > seen).length;
   if (ctx.stale()) return;
   const fset = new Set(follows.map(f => f.artistId));
   const fromFollowed = upcoming.filter(s => fset.has(s.artistId));
@@ -26,11 +28,20 @@ export async function me(ctx, params) {
       <div class="tear" aria-hidden="true"><span class="tday">${fmt.day(g[0].startsAt)}</span><span class="tnum">${fmt.dnum(g[0].startsAt)}</span><span class="tmon">${fmt.mon(g[0].startsAt)}</span></div>
       <div class="sbody"><span class="sartist">${g[0].artistName}</span><a class="stitle" href="#/show/${g[0].showId}">${g[0].showTitle}</a>
         <span class="smeta">${fmt.time(g[0].startsAt)} at ${g[0].venue}</span>
-        <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : ''}${t.tierName ? html`<span class="chip">${t.tierName}</span>` : ''}${t.type === 'giveaway' ? html`<span class="chip">Won in a giveaway</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html`<span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}</span></li>`)}</ul>
-        <span class="hint">Tap a code at the door.</span></div></article>`;
+        <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.transferId ? html`<span class="chip due">Sent, waiting for your friend</span>` : ''}${t.transferredFrom ? html`<span class="chip">From ${t.transferredFrom}</span>` : ''}${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : ''}${t.tierName ? html`<span class="chip">${t.tierName}</span>` : ''}${t.type === 'giveaway' ? html`<span class="chip">Won in a giveaway</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html`<span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}
+          ${t.status === 'valid' && !t.door && toMs(t.startsAt) > Date.now() - 3 * 3600e3 ? html`<span class="tkacts">${t.transferId ? html`<button class="linkish small" data-link="${t.transferId}">Copy link</button><button class="linkish small" data-untransfer="${t.transferId}">Cancel sending</button>` : html`<button class="linkish small" data-send="${t.code}">Send to a friend</button>`}</span>` : ''}</span></li>`)}</ul>
+        ${toMs(g[0].startsAt) < Date.now() && toMs(g[0].startsAt) > Date.now() - 60 * 86400e3 && g.some(t => t.status !== 'refunded') ? html`<a class="btn ghost sm" href="#/show/${g[0].showId}?review=1">Rate this show</a>` : html`<span class="hint">Tap a code at the door.</span>`}</div></article>`;
     body = tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
       : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`);
+  }
+  if (tab === 'updates') {
+    body = messages.length ? html`<ul class="plain msglist">${messages.map(m => html`<li class="card msg ${m.at > seen ? 'new' : ''}">
+        <div class="row between"><b>${m.title}</b><span class="small muted">${fmt.date(m.at)}, ${fmt.time(m.at)}</span></div>
+        <p class="small muted">From <a href="#/artist/${m.fromId}">${m.fromName}</a>${m.showId ? html`, about <a href="#/show/${m.showId}">${m.showTitle}</a>` : ''}</p>
+        <p class="prose">${m.body}</p></li>`)}</ul>`
+      : empty('No updates yet. Artists and hosts can send news here, like set times or venue changes, to people with tickets and followers.');
+    if (messages.length) localStorage.setItem(seenKey, String(messages[0].at));
   }
   if (tab === 'following') body = follows.length ? html`<ul class="roster">${follows.filter(f => f.groupId).map(f => html`<li><a href="#/group/${f.groupId}">${avatar(f.groupName)}<span><b>${f.groupName}</b><span class="muted">Group</span></span></a></li>`)}${follows.filter(f => f.artistId).map(f => html`<li><a href="#/artist/${f.artistId}">${avatar(f.artistName)}<span><b>${f.artistName}</b><span class="muted">${fromFollowed.filter(s => s.artistId === f.artistId).length} upcoming</span></span></a></li>`)}</ul>`
     : empty('You aren’t following anyone yet.', html`<a class="btn" href="#/artists">Find artists</a>`);
@@ -69,11 +80,19 @@ export async function me(ctx, params) {
       <div class="row">${ctx.soonTickets.length ? html`<a class="btn sm" href="#/tonight">Show my ticket</a>` : ''}${ctx.doorTeams.length ? html`<a class="btn ghost sm" href="#/scan">Scan tickets</a>` : ''}${ctx.studio && ctx.artist ? html`<a class="btn ghost sm" href="#/studio-dash">Studio desk</a>` : ''}${ctx.creator && (ctx.artist || ctx.studio) ? html`<a class="btn ghost sm" href="#/media-desk">Media desk</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost sm" href="#/admin">Admin</a>` : ''}<button class="btn ghost sm" id="signout">Sign out</button></div></div>
     ${(() => { const mine = ctx.groups.filter(g => (ctx.artist?.groups || []).includes(g.id) || (g.admins || []).includes(ctx.user.uid));
       return ctx.artist && (ctx.artist.kind !== 'organizer' || mine.length) ? html`<p class="mygroups"><span class="muted">Your groups:</span> ${mine.map(g => html`<a class="pill" href="#/group/${g.id}${(g.admins || []).includes(ctx.user.uid) ? '/manage' : ''}">${g.name}${(g.admins || []).includes(ctx.user.uid) ? ' (manage)' : ''}</a>`)}${ctx.artist.kind === 'organizer' ? '' : html`<a class="pill" href="#/groups/new">+ Start a group</a>`}</p>` : ''; })()}
-    ${tabs([['tickets', `Tickets (${liveT.length})`], ['following', `Following (${follows.length})`], ...(ctx.artist?.kind === 'organizer' && !ctx.studio && !orders.length && tab !== 'merch' ? [] : [['merch', `Orders (${orders.length})`]]), ['account', 'Account']], tab, '#/me')}
+    ${tabs([['tickets', `Tickets (${liveT.length})`], ['updates', unread ? `Updates (${unread} new)` : 'Updates'], ['following', `Following (${follows.length})`], ...(ctx.artist?.kind === 'organizer' && !ctx.studio && !orders.length && tab !== 'merch' ? [] : [['merch', `Orders (${orders.length})`]]), ['account', 'Account']], tab, '#/me')}
     ${body}
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
   if (tab === 'account') { $('#adsOn')?.addEventListener('change', e => { setAdsOff(!e.target.checked); toast(e.target.checked ? 'Ad measurement is on.' : 'Ad measurement is off.', 'good'); setTimeout(() => location.reload(), 600); }); wireRoles(ctx, $('#roles'), true); $('#delAcct').onclick = () => deleteFlow(ctx); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
+  const claimLink = id => `${location.origin}${location.pathname}#/claim/${id}`;
+  $$('[data-send]').forEach(b => b.onclick = () => sendFlow(ctx, tickets.find(t => t.code === b.dataset.send), claimLink));
+  $$('[data-link]').forEach(b => b.onclick = () => copyLink(claimLink(b.dataset.link)));
+  $$('[data-untransfer]').forEach(b => b.onclick = async () => {
+    if (!await confirmBox('Cancel sending this ticket? The link stops working and the ticket stays yours.', 'Cancel sending')) return;
+    busy(b, async () => { await ctx.api.cancelTransfer(b.dataset.untransfer); toast('The ticket is still yours.', 'good'); ctx.go(`#/me?tab=tickets&r=${Date.now()}`); });
+  });
+  if (unread && tab === 'tickets') toast(`${unread} new update${unread === 1 ? '' : 's'} in Updates.`);
   $$('.qrbtn').forEach(b => b.onclick = () => {
     const t = tickets.find(x => x.code === b.dataset.code);
     modal(html`<div class="qrbig">
@@ -131,4 +150,60 @@ function deleteFlow(ctx) {
       ctx.go('#/');
     });
   };
+}
+
+async function copyLink(link) {
+  try { await navigator.clipboard.writeText(link); toast('Link copied.', 'good'); } catch { toast(link); }
+}
+
+// Send a ticket: make a claim link (optionally only for one email), then share it.
+function sendFlow(ctx, t, claimLink) {
+  const d = modal(html`<form id="sendf" class="form">
+    <h2 class="h2 flush">Send this ticket to a friend</h2>
+    <p class="muted">${t.showTitle}, ${fmt.date(t.startsAt)}${t.tierName ? `, ${t.tierName}` : ''}</p>
+    <label class="field"><span class="lbl">Their email (optional)</span><input name="email" type="email" maxlength="200" placeholder="friend@example.com" autocomplete="off">
+      <span class="hint">If you add it, only someone signed in with that email can claim the ticket.</span></label>
+    <p class="hint">You get a link to send them. Your ticket keeps working until they claim it; then it moves to their account with a new code.</p>
+    <div class="row end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Make the link</button></div>
+  </form>`);
+  const f = $('#sendf', d);
+  f.onsubmit = e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const r = await ctx.api.transferTicket(t.code, f.email.value.trim());
+      const link = claimLink(r.id);
+      f.innerHTML = String(html`<h2 class="h2 flush">Send them this link</h2>
+        <p class="muted">${r.toEmail ? `Only ${r.toEmail} can claim it.` : 'Whoever opens it first and signs in gets the ticket.'}</p>
+        <div class="inv-link"><input readonly value="${link}" aria-label="Transfer link"><button class="btn sm" type="button" id="cp">Copy</button></div>
+        <div class="row end">${navigator.share ? html`<button type="button" class="btn ghost" id="sh">Share</button>` : ''}<button type="button" class="btn" id="done">Done</button></div>`);
+      $('#cp', f).onclick = () => copyLink(link);
+      $('#sh', f)?.addEventListener('click', () => navigator.share({ title: `Ticket: ${t.showTitle}`, text: `Here’s your ticket for ${t.showTitle}. Claim it on Nightdrive:`, url: link }).catch(() => {}));
+      $('#done', f).onclick = () => { d.close(); ctx.go(`#/me?tab=tickets&r=${Date.now()}`); };
+    });
+  };
+}
+
+// The page a transfer link opens.
+export async function claim(ctx, params, id) {
+  const tr = ctx.user ? await ctx.api.getTransfer(id) : null;
+  if (ctx.stale()) return;
+  const page = inner => { ctx.main.innerHTML = String(html`<section class="page narrow vipwrap">${inner}</section>`); };
+  if (!ctx.user) {
+    page(html`<h1 class="poster tight">Someone sent you a ticket</h1><p class="lede">Sign in or create a free account to claim it. It’ll be in My stuff with a QR code for the door.</p><button class="btn" id="signin">Sign in to claim</button>`);
+    $('#signin').onclick = () => { sessionStorage.setItem('bl_after', location.hash); ctx.go('#/signin'); };
+    return;
+  }
+  if (!tr) { page(html`<h1 class="poster tight">Link not found</h1><p class="lede">This ticket link doesn’t work. Ask your friend to send it again.</p><a class="btn" href="#/">Find a show</a>`); return; }
+  const closed = tr.status === 'claimed' ? (tr.toUid === ctx.user.uid ? 'You already claimed this ticket.' : 'Someone already claimed this ticket.') : tr.status === 'cancelled' ? 'Your friend cancelled sending this ticket.' : tr.fromUid === ctx.user.uid ? 'This is your own ticket link. Send it to a friend.' : '';
+  page(html`<article class="vippass"><span class="sheen" aria-hidden="true"></span>
+      <p class="vip-kicker">${tr.fromName ? `${tr.fromName} sent you a ticket` : 'You were sent a ticket'}</p>
+      <h1 class="vip-title">${tr.showTitle}</h1><p class="vip-artist">${tr.artistName}</p>
+      <dl class="vip-facts"><div><dt>When</dt><dd>${fmt.long(tr.startsAt)}, ${fmt.time(tr.startsAt)}</dd></div><div><dt>Where</dt><dd>${tr.venue}</dd></div>
+        ${tr.tierName ? html`<div><dt>Ticket</dt><dd>${tr.tierName}</dd></div>` : ''}${tr.due ? html`<div><dt>At the door</dt><dd>Pay ${money(tr.due)} when you arrive</dd></div>` : ''}</dl>
+      <div class="vip-foot" id="foot">${closed ? html`<p class="alert">${closed}</p>${tr.status === 'claimed' && tr.toUid === ctx.user.uid ? html`<a class="btn wide" href="#/me?tab=tickets">See my tickets</a>` : ''}` : html`<button class="btn wide gold" id="claimBtn">Claim ticket</button>`}</div>
+    </article>`);
+  $('#claimBtn')?.addEventListener('click', e => busy(e.currentTarget, async () => {
+    try { await ctx.api.claimTransfer(id); toast('The ticket is yours. It’s in My stuff.', 'good'); ctx.go('#/me?tab=tickets'); }
+    catch (err) { $('#foot').insertAdjacentHTML('afterbegin', String(html`<p class="alert">${err.message}</p>`)); }
+  }));
 }

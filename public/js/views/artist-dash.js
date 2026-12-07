@@ -1,13 +1,14 @@
 // Artist desk: shows (with guest lists and door check-in per show), stats, merch + orders, studio sessions, profile.
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer, cityAutocomplete } from '../ui.js';
-import { toMs, hourLabel, normalizeCode, FEES, MAX_TIERS, MAX_TICKETS_PER_ORDER } from '../logic.js';
+import { toMs, hourLabel, normalizeCode, FEES, MAX_TIERS, MAX_TICKETS_PER_ORDER, MAX_PROMOS, normPromo } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFeeHints, sellerPct, breakNote, shareShow, shareProfile } from './parts.js';
 import { scanPanel, doorTab } from './door.js';
 import { deskTab as giveDesk } from './giveaways.js';
+import { salesTab, messagesTab } from './sales.js';
 
-const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile']];
+const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile']];
 // event coordinators: the desk is about events; no studio sessions tab
-const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['stats', 'Stats'], ['giveaways', 'Giveaways'], ['data', 'Sales data'], ['profile', 'Profile']];
+const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['giveaways', 'Giveaways'], ['data', 'Tracking'], ['profile', 'Profile']];
 const W = ctx => isCoordinator(ctx.artist) ? { show: 'event', Show: 'Event', shows: 'events', Shows: 'Events', addShow: 'Add an event' } : { show: 'show', Show: 'Show', shows: 'shows', Shows: 'Shows', addShow: 'Add a show' };
 
 export async function dash(ctx, params) {
@@ -15,7 +16,7 @@ export async function dash(ctx, params) {
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
   // coordinators' desk is events only: merch and studio sessions are artist tools
   const tab = isCoordinator(ctx.artist) && ['merch', 'sessions'].includes(params.tab) ? 'shows' : params.tab || 'shows';
-  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData, giveaways: giveDesk }[tab] || shows;
+  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData, giveaways: giveDesk, sales: salesTab, messages: messagesTab }[tab] || shows;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
   const a = ctx.artist;
@@ -79,7 +80,7 @@ async function shows(ctx, params) {
   if (params.edit && editing && /^https:\/\/\S+$/.test(params.photo || '')) editing = { ...editing, photoURL: params.photo.slice(0, 600), flyerFromLink: true };
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
     ${co && up.includes(s) ? html`<td><a href="#/show/${s.id}#lineup">${lineups[s.id] ? `${lineups[s.id]} artist${lineups[s.id] === 1 ? '' : 's'}` : 'Book artists'}</a></td>` : co ? html`<td></td>` : ''}<td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
-    <td class="acts"><button class="linkish" data-share="${s.id}">Share</button> <a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=door&show=${s.id}">Door</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
+    <td class="acts"><button class="linkish" data-share="${s.id}">Share</button> <a href="#/dash?tab=sales&show=${s.id}">Sales</a> <a href="#/show/${s.id}?pics=1">Pictures</a>${s.status !== 'cancelled' && up.includes(s) ? html` <a href="#/dash?tab=door&show=${s.id}">Door</a> <a href="#/dash?tab=shows&edit=${s.id}">Edit</a> <button class="linkish" data-cancel="${s.id}">${s.sold ? 'Cancel' : 'Delete'}</button>` : ''}</td></tr>`;
   // event coordinators: one card per event, built for phones (and fine on a desk)
   const evCard = s => {
     const d = new Date(toMs(s.startsAt)), cancelled = s.status === 'cancelled';
@@ -99,6 +100,7 @@ async function shows(ctx, params) {
       </div>
       ${cancelled ? '' : html`<div class="evacts">
         <a class="btn sm" href="#/dash?tab=door&show=${s.id}">Door</a>
+        <a class="btn ghost sm" href="#/dash?tab=sales&show=${s.id}">Sales</a>
         <button class="btn ghost sm" data-share="${s.id}">Share</button>
         <a class="btn ghost sm" href="#/dash?tab=shows&edit=${s.id}">Edit</a>
         <span class="evmore"><a class="linkish small" href="#/show/${s.id}?pics=1">Pictures</a><button class="linkish small" data-cancel="${s.id}">${s.sold ? 'Cancel event' : 'Delete'}</button></span>
@@ -177,17 +179,29 @@ function showForm(s, ctx) {
     ${field('Venue address', html`<input name="address" maxlength="200" value="${s.address || ''}" placeholder="Street, city">`, 'Used to show your show to fans nearby.')}
     <fieldset class="card doorset"><legend class="lbl">Tickets</legend>
       <label class="check"><input type="checkbox" name="useTiers" id="useTiers" ${(s.tiers || []).length ? 'checked' : ''}> Sell different ticket types (VIP, floor seating, standing…)</label>
-      <div id="oneTier" ${(s.tiers || []).length ? 'hidden' : ''}>${field('Ticket price ($)', html`<input name="price" inputmode="decimal" value="${centsToDollars(s.price)}" placeholder="0 for free">`, 'Leave at 0 for a free RSVP show.')}</div>
+      <div id="oneTier" ${(s.tiers || []).length ? 'hidden' : ''}>${field('Ticket price ($)', html`<input name="price" inputmode="decimal" value="${centsToDollars(s.price)}" placeholder="0 for free">`, 'Leave at 0 for a free RSVP show.')}
+        <div class="grid2">
+          ${field('Early-bird price ($)', html`<input name="earlyPrice" inputmode="decimal" value="${s.earlyPrice ? centsToDollars(s.earlyPrice) : ''}" placeholder="None">`, 'Optional: a lower price for the first tickets sold.')}
+          ${field('Early-bird tickets', html`<input name="earlyQty" type="number" min="0" value="${s.earlyQty || ''}" placeholder="No limit">`, 'How many sell at the early-bird price.')}
+        </div></div>
       <div id="tierBox" ${(s.tiers || []).length ? '' : 'hidden'}>
         <div id="tierRows">${(s.tiers || []).map(tierRow)}</div>
         <button type="button" class="btn ghost sm" id="addTier">Add a ticket type</button>
-        <p class="hint">Each type can have its own price and its own number of tickets. A price of 0 makes a free type.</p>
+        <p class="hint">Each type can have its own price and its own number of tickets. A price of 0 makes a free type. An early-bird price is a lower price for that type’s first tickets.</p>
       </div>
+      ${field('Early-bird pricing ends', html`<input name="earlyUntil" type="datetime-local" value="${localInput(s.earlyUntil)}">`, 'Optional. Early-bird prices also end when their tickets run out. They don’t apply at the door.')}
       <div class="grid2">
         ${field('Total tickets', html`<input name="capacity" type="number" min="0" value="${s.capacity || ''}" placeholder="No limit">`, 'Stops all sales at this number, across every type.')}
         ${field('Limit per person', html`<input name="maxPerPerson" type="number" min="0" max="50" value="${s.maxPerPerson || ''}" placeholder="No limit">`, `One order can have up to ${MAX_TICKETS_PER_ORDER}.`)}
       </div>
+      <label class="check"><input type="checkbox" name="transfers" ${s.noTransfers ? '' : 'checked'}> Let fans send their tickets to friends</label>
+      <p class="hint">A sent ticket gets a new code, so the old one stops working at the door.</p>
       ${feeHint('ticket', ctx.feeBreak)}
+    </fieldset>
+    <fieldset class="card doorset"><legend class="lbl">Promo codes</legend>
+      <div id="promoRows"></div>
+      <button type="button" class="btn ghost sm" id="addPromo">Add a promo code</button>
+      <p class="hint">Fans type a code when they buy. Take a percent or a dollar amount off each ticket; 100% off gives free tickets. Only you can see your codes.</p>
     </fieldset>
     <fieldset class="card doorset"><legend class="lbl">Announcement and sales</legend>
       <div class="grid2">
@@ -218,9 +232,40 @@ function tierRow(t = {}) {
     <label class="field"><span class="lbl">Price ($)</span><input name="t_price" inputmode="decimal" value="${t.price ? centsToDollars(t.price) : ''}" placeholder="0"></label>
     <label class="field"><span class="lbl">How many</span><input name="t_qty" type="number" min="0" value="${t.qty || ''}" placeholder="No limit"></label>
     <label class="field"><span class="lbl">At the door ($)</span><input name="t_door" inputmode="decimal" value="${t.doorPrice ? centsToDollars(t.doorPrice) : ''}" placeholder="Same"></label>
+    <label class="field"><span class="lbl">Early bird ($)</span><input name="t_early" inputmode="decimal" value="${t.earlyPrice ? centsToDollars(t.earlyPrice) : ''}" placeholder="None"></label>
+    <label class="field"><span class="lbl">Early-bird tickets</span><input name="t_eqty" type="number" min="0" value="${t.earlyQty || ''}" placeholder="No limit"></label>
     <label class="field wide"><span class="lbl">What it includes</span><input name="t_desc" maxlength="120" value="${t.desc || ''}" placeholder="Early entry, balcony seats"></label>
     <button type="button" class="linkish" data-rmtier aria-label="Remove this ticket type">Remove</button>
   </div>`;
+}
+// one promo code in the show form
+function promoRow(p = {}, used = 0) {
+  const until = p.until ? fmt.ymd(new Date(p.until)) : '';
+  return html`<div class="tierrow promorow">
+    <label class="field"><span class="lbl">Code</span><input name="p_code" maxlength="30" autocapitalize="characters" spellcheck="false" value="${p.code || ''}" placeholder="FRIENDS10"></label>
+    <label class="field"><span class="lbl">Discount</span><select name="p_type"><option value="pct" ${p.type !== 'off' ? 'selected' : ''}>Percent off</option><option value="off" ${p.type === 'off' ? 'selected' : ''}>Dollars off each ticket</option></select></label>
+    <label class="field"><span class="lbl">Amount</span><input name="p_amount" inputmode="decimal" value="${p.amount ? (p.type === 'off' ? centsToDollars(p.amount) : p.amount) : ''}" placeholder="10"></label>
+    <label class="field"><span class="lbl">Uses</span><input name="p_max" type="number" min="0" value="${p.max || ''}" placeholder="No limit"></label>
+    <label class="field"><span class="lbl">Last day</span><input name="p_until" type="date" value="${until}"></label>
+    <span class="small muted promoused">${used ? `Used ${used}` : ''}</span>
+    <button type="button" class="linkish" data-rmtier aria-label="Remove this promo code">Remove</button>
+  </div>`;
+}
+function readPromos(f) {
+  const rows = $$('.promorow', f).map(r => {
+    const code = normPromo($('[name=p_code]', r).value);
+    if (!code) return null;
+    if (code.length < 3) throw new Error(`Promo code ${code}: use at least 3 letters or numbers.`);
+    const type = $('[name=p_type]', r).value === 'off' ? 'off' : 'pct';
+    const raw = $('[name=p_amount]', r).value.trim();
+    const amount = type === 'pct' ? Math.round(Number(raw)) : dollarsToCents(raw);
+    if (type === 'pct' && !(amount >= 1 && amount <= 100)) throw new Error(`Promo code ${code}: enter a percent from 1 to 100.`);
+    if (type === 'off' && !(amount >= 50)) throw new Error(`Promo code ${code}: enter a dollar amount of at least $0.50.`);
+    const d = $('[name=p_until]', r).value;
+    return { code, type, amount, max: Math.max(0, parseInt($('[name=p_max]', r).value) || 0), until: d ? new Date(`${d}T23:59:59`).getTime() : 0 };
+  }).filter(Boolean);
+  if (new Set(rows.map(p => p.code)).size !== rows.length) throw new Error('Each promo code has to be different.');
+  return rows;
 }
 const localInput = ms => { ms = toMs(ms); if (!ms) return ''; const d = new Date(ms); return `${fmt.ymd(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const fromLocal = v => v ? new Date(v).getTime() || 0 : 0;
@@ -232,7 +277,9 @@ function readTiers(f) {
     if (price && price < 100) throw new Error(`${name}: paid tickets must be at least $1.`);
     if (door && door < 100) throw new Error(`${name}: the door price must be at least $1.`);
     const id = r.dataset.id || `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 16) || 't'}-${Math.random().toString(36).slice(2, 6)}`;
-    return { id, name, price, qty: Math.max(0, parseInt($('[name=t_qty]', r).value) || 0), doorPrice: door, desc: $('[name=t_desc]', r).value.trim() };
+    const earlyPrice = dollarsToCents($('[name=t_early]', r).value);
+    if (earlyPrice && (earlyPrice < 100 || earlyPrice >= price)) throw new Error(`${name}: the early-bird price has to be at least $1 and less than the regular price.`);
+    return { id, name, price, qty: Math.max(0, parseInt($('[name=t_qty]', r).value) || 0), doorPrice: door, desc: $('[name=t_desc]', r).value.trim(), earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt($('[name=t_eqty]', r).value) || 0) : 0 };
   }).filter(Boolean);
   if (new Set(rows.map(t => t.name.toLowerCase())).size !== rows.length) throw new Error('Give each ticket type a different name.');
   return rows;
@@ -248,7 +295,15 @@ function wireShowForm(ctx, s, root) {
   $('#addTier', f).onclick = addRow;
   $('#tierRows', f).addEventListener('click', e => { if (e.target.matches('[data-rmtier]')) e.target.closest('.tierrow').remove(); });
   f.presaleMode.onchange = () => { $('#codeBox', f).hidden = f.presaleMode.value !== 'code'; };
-  if (s.id && s.presaleMode === 'code') ctx.api.getPresaleCode(s.id).then(c => { if (c && !f.presaleCode.value) f.presaleCode.value = c; });
+  let hadPromos = false;
+  const addPromo = (p, used) => { if ($$('.promorow', f).length >= MAX_PROMOS) return toast(`Up to ${MAX_PROMOS} promo codes.`); $('#promoRows', f).insertAdjacentHTML('beforeend', String(promoRow(p, used))); };
+  $('#addPromo', f).onclick = () => addPromo();
+  $('#promoRows', f).addEventListener('click', e => { if (e.target.matches('[data-rmtier]')) e.target.closest('.promorow').remove(); });
+  if (s.id) ctx.api.getSecrets(s.id).then(sec => {
+    if (sec.presaleCode && !f.presaleCode.value) f.presaleCode.value = sec.presaleCode;
+    hadPromos = !!(sec.promos || []).length;
+    (sec.promos || []).forEach(p => addPromo(p, (sec.promoUsed || {})[p.code] || 0));
+  });
   f.onsubmit = e => {
     e.preventDefault();
     busy(e.submitter, async () => {
@@ -272,7 +327,13 @@ function wireShowForm(ctx, s, root) {
       const presaleCode = (v.presaleCode || '').trim();
       if (presaleAt && presaleMode === 'code' && !presaleCode) throw new Error('Enter the presale code.');
       const maxPerPerson = Math.max(0, Math.min(50, parseInt(v.maxPerPerson) || 0));
-      const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor, tiers, maxPerPerson, publishAt, onSaleAt, presaleAt, presaleMode };
+      const earlyPrice = tiers.length ? 0 : dollarsToCents(v.earlyPrice || '');
+      if (earlyPrice && (earlyPrice < 100 || earlyPrice >= price)) throw new Error('The early-bird price has to be at least $1 and less than the ticket price.');
+      const earlyUntil = fromLocal(v.earlyUntil);
+      if (earlyUntil && earlyUntil >= startsAt) throw new Error('Early-bird pricing has to end before the show starts.');
+      const promos = readPromos(f);
+      const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor, tiers, maxPerPerson, publishAt, onSaleAt, presaleAt, presaleMode,
+        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, noTransfers: v.transfers !== 'on' };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
@@ -280,6 +341,7 @@ function wireShowForm(ctx, s, root) {
       } else if (!data.address) Object.assign(data, { lat: null, lng: null, city: '' });
       const id = await ctx.api.saveShow(data);
       if (presaleAt && presaleMode === 'code') await ctx.api.setPresaleCode(id, presaleCode);
+      if (promos.length || hadPromos) await ctx.api.setPromos(id, promos);
       toast(s.id ? 'Show updated.' : 'Show added. Fans who follow you will see it in My stuff.', 'good');
       if (price && !ctx.artist.payoutsReady) toast('Set up payouts before fans can buy tickets.');
       ctx.go(`#/show/${id}`);

@@ -1,6 +1,6 @@
 // Firestore over its REST API, shaped like the small part of firebase-admin that handlers.js uses:
 //   db.doc(path).get/set/update/create, db.collection(name).doc(), .where(f, '==', v).get(),
-//   db.runTransaction(fn) with tx.get/set/update/create, FieldValue.increment/serverTimestamp.
+//   db.runTransaction(fn) with tx.get/set/update/create/delete, FieldValue.increment/serverTimestamp.
 // Runs anywhere with fetch (Cloudflare Workers, Node 18+). Requests are made with a service-account
 // token, so they bypass security rules the same way the Admin SDK does.
 
@@ -149,6 +149,7 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
         set: (r, d, o) => { writes.push(toWrite(name(r.path), d, o?.merge ? 'merge' : 'set')); return tx; },
         update: (r, d) => { writes.push(toWrite(name(r.path), d, 'update')); return tx; },
         create: (r, d) => { writes.push(toWrite(name(r.path), d, 'create')); return tx; },
+        delete: r => { writes.push({ delete: name(r.path) }); return tx; },
       };
       let out;
       try {

@@ -90,14 +90,47 @@ export const MAX_TIERS = 8;
 export const GA = 'ga';
 export function tiersOf(show) {
   const t = Array.isArray(show?.tiers) ? show.tiers.filter(x => x && x.id && x.name) : [];
-  if (!t.length) return [{ id: GA, name: 'General admission', price: cents(show?.price), doorPrice: doorPrice(show), qty: 0, desc: '' }];
-  return t.slice(0, MAX_TIERS).map(x => ({ id: String(x.id), name: String(x.name), price: cents(x.price), doorPrice: cents(x.doorPrice) || cents(x.price), qty: Math.max(0, Number(x.qty) || 0), desc: String(x.desc || '') }));
+  const early = x => { const p = cents(x.earlyPrice); return p > 0 && p < cents(x.price) ? { earlyPrice: p, earlyQty: Math.max(0, Number(x.earlyQty) || 0) } : { earlyPrice: 0, earlyQty: 0 }; };
+  if (!t.length) return [{ id: GA, name: 'General admission', price: cents(show?.price), doorPrice: doorPrice(show), qty: 0, desc: '', ...early(show || {}) }];
+  return t.slice(0, MAX_TIERS).map(x => ({ id: String(x.id), name: String(x.name), price: cents(x.price), doorPrice: cents(x.doorPrice) || cents(x.price), qty: Math.max(0, Number(x.qty) || 0), desc: String(x.desc || ''), ...early(x) }));
 }
 export const findTier = (show, id) => { const all = tiersOf(show); return id ? all.find(t => t.id === id) : all[0]; };
 // tickets left of a type (null: no limit of its own), and of the whole show
 export const tierLeft = (show, tier) => tier.qty ? Math.max(0, tier.qty - ((show.tierSold || {})[tier.id] || 0)) : null;
 export const showLeft = show => show.capacity ? Math.max(0, Number(show.capacity) - (Number(show.sold) || 0)) : null;
-export const priceRange = show => { const p = tiersOf(show).map(t => t.price); return [Math.min(...p), Math.max(...p)]; };
+export const priceRange = (show, now = Date.now()) => { const p = tiersOf(show).map(t => priceNow(show, t, now).price); return [Math.min(...p), Math.max(...p)]; };
+
+// ---------- early-bird pricing ----------
+// A ticket type can have a lower early-bird price, for its first earlyQty tickets (0: no count limit) and/or
+// until the show's earlyUntil time (0: no end date). Early-bird prices are for advance sales, not the door.
+export const earlyLeft = (show, tier) => tier.earlyQty ? Math.max(0, tier.earlyQty - ((show.earlySold || {})[tier.id] || 0)) : null;
+export function earlyOpen(show, tier, now = Date.now(), qty = 1) {
+  if (!tier.earlyPrice) return false;
+  const until = toMs(show.earlyUntil);
+  if (until && now >= until) return false;
+  const left = earlyLeft(show, tier);
+  return left === null || left >= qty;
+}
+export const priceNow = (show, tier, now = Date.now(), qty = 1) => earlyOpen(show, tier, now, qty) ? { price: tier.earlyPrice, early: true } : { price: tier.price, early: false };
+
+// ---------- promo codes ----------
+// { code, type: 'pct' | 'off', amount (percent, or cents off each ticket), max (tickets, 0: no limit), until (ms, 0: none) }
+export const MAX_PROMOS = 20;
+export const normPromo = c => String(c || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30);
+export const promoLabel = p => p.type === 'pct' ? (p.amount >= 100 ? 'Free tickets' : `${p.amount}% off`) : `${money(p.amount)} off each ticket`;
+export function promoProblem(promo, used, qty, now = Date.now()) {
+  if (!promo) return 'That promo code isn’t valid for this show.';
+  if (promo.until && now > toMs(promo.until)) return 'That promo code has expired.';
+  used = Number(used) || 0;
+  if (promo.max && used + qty > promo.max) return used >= promo.max ? 'That promo code has been used up.' : `That promo code has ${promo.max - used} use${promo.max - used === 1 ? '' : 's'} left.`;
+  return null;
+}
+export function applyPromo(unit, promo) {
+  if (!promo || !unit) return unit;
+  const u = promo.type === 'pct' ? Math.round(unit * (100 - Math.min(100, promo.amount)) / 100) : unit - cents(promo.amount);
+  // Stripe can't take less than $0.50, so a tiny remainder rounds up to that
+  return u <= 0 ? 0 : Math.max(50, u);
+}
 
 // ---------- when tickets sell ----------
 // publishAt: the show stays off listings until then. presaleAt to onSaleAt: presale (followers, or with a code).
@@ -113,7 +146,8 @@ export function saleState(show, now = Date.now()) {
 export const isAnnounced = (show, now = Date.now()) => !toMs(show?.publishAt) || toMs(show.publishAt) <= now;
 
 // door: price at the door (pay-at-door reservations and walk-up sales). tierId: which ticket type (default: the first).
-export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = '') {
+// promo: a promo code the server already looked up (checked with promoProblem first).
+export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = '', promo = null) {
   if (!show || show.status === 'cancelled') return { error: 'This show is not selling tickets.' };
   if (!Number.isInteger(qty) || qty < 1 || qty > MAX_TICKETS_PER_ORDER) return { error: `Choose 1–${MAX_TICKETS_PER_ORDER} tickets.` };
   if (toMs(show.startsAt) < now - 3 * 3600e3) return { error: 'This show already happened.' };
@@ -122,8 +156,9 @@ export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = 
   const left = showLeft(show), tl = tierLeft(show, tier);
   if (left !== null && qty > left) return { error: left ? `Only ${left} ticket${left === 1 ? '' : 's'} left.` : 'Sold out.' };
   if (tl !== null && qty > tl) return { error: tl ? `Only ${tl} ${tier.name} ticket${tl === 1 ? '' : 's'} left.` : `${tier.name} is sold out.` };
-  const unit = door ? tier.doorPrice : tier.price;
-  return { unit, total: unit * qty, free: unit === 0, tier };
+  const pn = door ? { price: tier.doorPrice, early: false } : priceNow(show, tier, now, qty);
+  const unit = applyPromo(pn.price, promo);
+  return { unit, total: unit * qty, free: unit === 0, tier, early: pn.early, listUnit: pn.price, promo: promo && pn.price ? promo.code : '' };
 }
 
 // items: [{ merchId, qty, size }], merch: { [id]: merchDoc }

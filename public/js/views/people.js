@@ -2,6 +2,7 @@
 import { html, $, $$, money, toast, busy, avatar, confirmBox, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs, isAnnounced } from '../logic.js';
 import { giveawayCards } from './giveaways.js';
+import { profileReviews } from './reviews.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, verifiedMark, inGroup, isCoord, kindLabel, isDj, shareProfile } from './parts.js';
 import { groupsModal, banModal } from './admin.js';
 import { isRmp, RMP } from '../brand.js';
@@ -145,6 +146,7 @@ export async function coordinator(ctx, params, id) {
     ${booked.size || otherNames.length ? html`<h2 class="h2">Artists they’ve booked</h2>
       <p class="links">${[...booked].map(([aid, n]) => html`<a class="pill" href="#/artist/${aid}">${n}</a>`)}${otherNames.map(n => html`<span class="pill">${n}</span>`)}</p>` : ''}
 
+    <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
     ${past.length ? html`<h2 class="h2">Past events</h2><ul class="plain pastlist">${past.slice(0, 8).map(s => html`<li><a href="#/show/${s.id}">${s.title}</a> <span class="muted small">${new Date(toMs(s.startsAt)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}, ${s.venue}</span></li>`)}</ul>` : ''}
 
   </section>`);
@@ -152,6 +154,7 @@ export async function coordinator(ctx, params, id) {
   $('#shareArtist').onclick = () => shareProfile(a, id);
   followButton(ctx, a, $('#follow'));
   giveawayCards(ctx, $('#gives'), { field: 'hostId', id });
+  profileReviews(ctx, $('#reviews'), id);
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/coordinator/${id}?r=${Date.now()}`)));
   $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });
 }
@@ -199,6 +202,7 @@ export async function artist(ctx, params, id) {
       : guestShows.length ? '' : empty(own ? 'You have no upcoming shows.' : 'No shows on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}
 
     ${merchSection({ items: forSale, shop, own, ownHint: html`<a class="btn" href="#/dash?tab=merch">Add merch</a>` })}
+    <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
   </section>`);
 
   wireMerch(ctx, { items: forSale, shop, name: a.name });
@@ -206,6 +210,7 @@ export async function artist(ctx, params, id) {
   $('#shareArtist').onclick = () => shareProfile(a, id);
   followButton(ctx, a, $('#follow'));
   giveawayCards(ctx, $('#gives'), { field: 'hostId', id });
+  profileReviews(ctx, $('#reviews'), id);
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/artist/${id}?r=${Date.now()}`)));
   $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });
 }

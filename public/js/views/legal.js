@@ -22,6 +22,10 @@ export function terms(ctx) {
       <li><b>Other refunds</b> (for example, if you can’t make it, or a show is moved) are up to the artist. Contact them, or us, and we’ll pass your request on.</li>
       <li>Guest list tickets are free tickets an artist chooses to give. They can be withdrawn by the artist.</li>
       <li>Giveaways are free to enter and are run by the artist, DJ or event coordinator who posts them. Winners are picked at random by Nightdrive when the host draws. The host is responsible for the prize; ticket prizes appear in your tickets. One entry per person.</li>
+      <li>You can send a ticket to a friend with a transfer link, unless the host turned transfers off. Once your friend claims it, the ticket is theirs under a new code, and yours stops working. Transfers don’t change the host’s refund policy.</li>
+      <li>Promo codes and early-bird prices are set by the host, can be limited in number or time, and can’t be combined with each other beyond what checkout shows. A code that’s used up or expired can’t be applied after the fact.</li>
+      <li>If you had a ticket, you can review a show for 60 days after it starts. Reviews show your name and are public. Keep them honest and about the show; we may remove reviews that are abusive or off topic. Hosts can reply.</li>
+      <li>Hosts can send updates to people with tickets to their shows and to their followers. These are about shows and releases, not ads for other businesses.</li>
       <li>Some shows let you reserve and pay at the door. A reservation holds your spot; you pay the door price when you arrive.</li>
     </ul>`],
     ['ages', 'Age-restricted shows', html`<p>Artists can mark a show 18+ or 21+. Nightdrive doesn’t check ages; the venue does. Bring a valid photo ID. If you’re turned away at the door for age, any refund is up to the artist or venue, so check the age label before you buy.</p>`],
@@ -83,7 +87,7 @@ export function privacy(ctx) {
         <li><b>Account type:</b> whether you’re a fan, artist, event coordinator or studio, and the profiles you make: names, bios, photos, links, genres and neighborhoods; for studios, rooms, rates, hours and an address.</li>
         <li><b>Your location:</b> the city or neighborhood you enter, or your device’s location if you tap “Use my location”. We save an approximate point (rounded to about a kilometer) to show shows near you.</li>
         <li><b>What you post:</b> shows and events, flyers and photos, merch listings, forum posts and replies, group details and join links.</li>
-        <li><b>Activity on Nightdrive:</b> who you follow, groups you belong to, lineup invitations, which show pages you’ve opened while signed in (used to count page views for the artist), door-team roles, requests you send to or get from media creators (the contact details you put in a request are shown to the creator), and giveaways you enter (the host sees your name and any contact you give).</li>
+        <li><b>Activity on Nightdrive:</b> who you follow, groups you belong to, lineup invitations, which show pages you’ve opened while signed in (used to count page views for the artist), door-team roles, requests you send to or get from media creators (the contact details you put in a request are shown to the creator), giveaways you enter (the host sees your name and any contact you give), tickets you send or receive (the person you send to sees your name), reviews you post (public, with your name), and updates hosts send you.</li>
       </ul>
       <p><b>When you buy or sell</b></p><ul>
         <li><b>Purchases:</b> tickets (with their codes), merch orders and studio bookings: what you bought, the amount, the date and its status. For merch, the shipping name and address you enter at checkout. When a ticket is scanned at the door, the time and who scanned it.</li>

@@ -34,6 +34,12 @@ const ACTIONS = {
   doorSale: (h, u, d) => h.doorSale(u, d),
   doorSaleStatus: (h, u, d) => h.doorSaleStatus(u, d),
   drawGiveaway: (h, u, d) => h.drawGiveaway(u, d),
+  promoQuote: (h, u, d) => h.promoQuote(u, d),
+  transferTicket: (h, u, d) => h.transferTicket(u, d),
+  cancelTransfer: (h, u, d) => h.cancelTransfer(u, d),
+  claimTransfer: (h, u, d) => h.claimTransfer(u, d),
+  postReview: (h, u, d) => h.postReview(u, d),
+  messageFans: (h, u, d) => h.messageFans(u, d),
 };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
 

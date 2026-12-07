@@ -1078,7 +1078,7 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 
 /* ---------- ticket types ---------- */
 .tierrow { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 10px; align-items: end; padding: 12px 0; border-bottom: 1px dashed var(--line, rgba(255, 255, 255, .12)); }
-.tierrow .wide { grid-column: 1 / -2; }
+.tierrow .wide { grid-column: span 2; }
 .tierrow [data-rmtier] { justify-self: end; margin-bottom: 10px; }
 @media (max-width: 640px) { .tierrow { grid-template-columns: 1fr 1fr; } .tierrow .wide { grid-column: 1 / -1; } }
 #tierBox > .btn { margin-top: 10px; }
@@ -1122,3 +1122,55 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .givelist > li.card { padding: 14px 18px; }
 .givelist p { margin: 6px 0; }
 .good { color: var(--good); }
+
+/* early bird and promo codes */
+.chip.early, .tierprice .early { color: var(--gold); border-color: var(--gold); }
+.tierprice .early { display: block; font-size: 12px; font-weight: 700; }
+.earlynote { color: var(--gold); margin: 4px 0 10px; }
+.promobox { margin: 6px 0 12px; }
+.promobox summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.promobox .row { margin-top: 8px; flex-wrap: nowrap; }
+.promobox input { flex: 1; min-width: 0; text-transform: uppercase; }
+#promoMsg.good { color: var(--good); } #promoMsg.bad { color: var(--bad); }
+.total s { font-size: .6em; }
+.promoused { align-self: center; }
+
+/* ticket actions (send to a friend) */
+.tkacts { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+
+/* sales page */
+.salesdesk .kpis dd small { font-size: .5em; color: var(--muted); text-shadow: none; }
+.salesdesk .grow { flex: 1; min-width: 220px; max-width: 520px; }
+.daybars { display: flex; align-items: flex-end; gap: 3px; height: 140px; padding: 10px 12px 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+.dbar { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.dbar span { display: block; width: 100%; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--cyan); opacity: .85; }
+.dbar:hover span { opacity: 1; background: var(--magenta); }
+.daylabels { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin: 6px 2px 0; }
+.salesgrid { align-items: start; gap: 24px; }
+.salesgrid section { min-width: 0; }
+
+/* reviews */
+.stars { color: var(--gold); letter-spacing: 1px; white-space: nowrap; }
+.stars .off { color: rgba(255, 255, 255, .18); }
+.ratesum { display: inline-flex; gap: 6px; align-items: baseline; }
+.reviews { display: grid; gap: 12px; margin: 10px 0 0; padding: 0; }
+.review { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+.review .prose { margin: 8px 0 0; }
+.review .reply { margin: 10px 0 0; padding: 8px 12px; border-left: 3px solid var(--cyan); background: rgba(168, 117, 255, .08); border-radius: 0 8px 8px 0; }
+.review .reply .lbl { display: block; font-size: 12px; color: var(--muted); }
+.replyform { margin-top: 10px; display: grid; gap: 8px; }
+.revform { margin: 10px 0 14px; display: grid; gap: 10px; }
+.starpick { display: inline-flex; flex-direction: row-reverse; justify-content: flex-end; gap: 4px; border: 0; padding: 0; margin: 0; }
+.starpick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.starpick label { font-size: 32px; line-height: 1; cursor: pointer; color: rgba(255, 255, 255, .22); transition: color .12s; }
+.starpick input:checked ~ label, .starpick label:hover, .starpick label:hover ~ label { color: var(--gold); }
+.starpick input:focus-visible + label { outline: 2px solid var(--cyan); outline-offset: 2px; border-radius: 4px; }
+
+/* messages to fans */
+.msglist { display: grid; gap: 12px; padding: 0; }
+.msg .prose { margin: 8px 0 0; white-space: pre-line; }
+.msg.new { border-color: var(--magenta); box-shadow: 0 0 14px rgba(255, 79, 163, .25); }
+.promorow { grid-template-columns: 1.2fr 1.7fr .8fr .8fr; }
+@media (max-width: 640px) { .promorow { grid-template-columns: 1fr 1fr; } }
+.ticket.dim .btn { opacity: 1; }
+.msglist .msg { padding: 16px 18px; }

@@ -728,3 +728,92 @@ test('giveaways: draw winners at random; ticket winners get tickets', async () =
   db.put('giveaways/gw2/entries/u9', { uid: 'u9', name: 'Nine', contact: 'nine@x.dev', at: NOW });
   assert.deepEqual((await h.drawGiveaway(artist, { giveawayId: 'gw2' })).winners, [{ uid: 'u9', name: 'Nine' }]);
 });
+
+test('early-bird prices and promo codes', async () => {
+  const { db, stripe, h, clock } = setup();
+  db.put('shows/e1', { artistId: 'art1', artistName: 'Nova', title: 'Early', venue: 'Hall', startsAt: NOW + 7 * 86400e3, price: 2000, earlyPrice: 1500, earlyQty: 3, earlyUntil: NOW + 86400e3, capacity: 100, sold: 0 });
+  db.put('showSecrets/e1', { artistId: 'art1', promos: [{ code: 'CREW', type: 'pct', amount: 50, max: 2 }, { code: 'COMP', type: 'pct', amount: 100, max: 0 }, { code: 'OLD', type: 'off', amount: 500, until: NOW - 1 }] });
+  await h.checkout(fan, { kind: 'ticket', showId: 'e1', qty: 2 });
+  let s = stripe.calls.sessions.at(-1);
+  assert.equal(s.line_items[0].price_data.unit_amount, 1500);
+  await h.handleEvent(paid(s));
+  assert.deepEqual(db.read('shows/e1').earlySold, { ga: 2 });
+  // only 1 early-bird ticket left: an order of 2 pays the full price
+  await h.checkout(owner, { kind: 'ticket', showId: 'e1', qty: 2 });
+  assert.equal(stripe.calls.sessions.at(-1).line_items[0].price_data.unit_amount, 2000);
+  // promo on top of the early price, counted, then used up
+  const pq = await h.promoQuote(owner, { showId: 'e1', promoCode: 'crew', qty: 1 });
+  assert.equal(pq.unit, 750); assert.equal(pq.label, '50% off');
+  await h.checkout(owner, { kind: 'ticket', showId: 'e1', qty: 1, promoCode: 'crew' });
+  s = stripe.calls.sessions.at(-1);
+  assert.equal(s.line_items[0].price_data.unit_amount, 750);
+  await h.handleEvent(paid(s));
+  const tk = [...db.store.values()].find(v => v.promo === 'CREW');
+  assert.equal(tk.price, 750); assert.equal(tk.listPrice, 1500); assert.equal(tk.early, true);
+  assert.deepEqual(db.read('showSecrets/e1').promoUsed, { CREW: 1 });
+  await assert.rejects(h.checkout(owner, { kind: 'ticket', showId: 'e1', qty: 2, promoCode: 'CREW' }), /has 1 use left/);
+  await assert.rejects(h.checkout(owner, { kind: 'ticket', showId: 'e1', qty: 1, promoCode: 'OLD' }), /expired/);
+  await assert.rejects(h.checkout(owner, { kind: 'ticket', showId: 'e1', qty: 1, promoCode: 'NOPE' }), /isn’t valid/);
+  // 100% off: free tickets without Stripe
+  const comp = await h.checkout(owner, { kind: 'ticket', showId: 'e1', qty: 1, promoCode: 'COMP' });
+  assert.equal(comp.free, true);
+  // after the early-bird date, the full price
+  clock.t = NOW + 2 * 86400e3;
+  await h.checkout(owner, { kind: 'ticket', showId: 'e1', qty: 1 });
+  assert.equal(stripe.calls.sessions.at(-1).line_items[0].price_data.unit_amount, 2000);
+});
+
+test('ticket transfers: link, email lock, new code, cancel', async () => {
+  const { db, h } = setup();
+  db.put('shows/f1', { artistId: 'art1', artistName: 'Nova', title: 'Free', venue: 'Hall', startsAt: NOW + 3 * 86400e3, price: 0, sold: 0 });
+  const [code] = (await h.checkout(fan, { kind: 'ticket', showId: 'f1', qty: 1 })).codes;
+  await assert.rejects(h.transferTicket(owner, { code }), /isn’t yours/);
+  const t = await h.transferTicket(fan, { code, email: 'O@test.dev' });
+  assert.match(t.link, /#\/claim\//);
+  assert.equal((await h.transferTicket(fan, { code })).id, t.id);
+  await assert.rejects(h.claimTransfer(fan, { id: t.id }), /You sent this ticket/);
+  await assert.rejects(h.claimTransfer({ uid: 'x', name: 'X', email: 'x@test.dev' }, { id: t.id }), /different email/);
+  const c = await h.claimTransfer(owner, { id: t.id });
+  assert.notEqual(c.code, code);
+  assert.equal(db.read(`tickets/${code}`), undefined);
+  assert.equal(db.read(`tickets/${c.code}`).fanId, 'stu1');
+  assert.equal(db.read(`tickets/${c.code}`).transferId, undefined);
+  await assert.rejects(h.claimTransfer({ uid: 'y', name: 'Y', email: 'o@test.dev' }, { id: t.id }), /already claimed/);
+  // cancel
+  const t2 = await h.transferTicket(owner, { code: c.code });
+  await h.cancelTransfer(owner, { id: t2.id });
+  await assert.rejects(h.claimTransfer(fan, { id: t2.id }), /cancelled/);
+  assert.equal(db.read(`tickets/${c.code}`).transferId, null);
+});
+
+test('reviews: ticket holders only, after the show starts', async () => {
+  const { db, h, clock } = setup();
+  db.put('shows/r1', { artistId: 'art1', artistName: 'Nova', title: 'Rated', venue: 'Hall', startsAt: NOW + 86400e3, price: 0, sold: 0 });
+  await h.checkout(fan, { kind: 'ticket', showId: 'r1', qty: 1 });
+  await assert.rejects(h.postReview(fan, { showId: 'r1', rating: 5 }), /once it starts/);
+  clock.t = NOW + 2 * 86400e3;
+  await assert.rejects(h.postReview(owner, { showId: 'r1', rating: 5 }), /Only people with a ticket/);
+  await assert.rejects(h.postReview(artist, { showId: 'r1', rating: 5 }), /your own show/);
+  await assert.rejects(h.postReview(fan, { showId: 'r1', rating: 6 }), /1 to 5/);
+  await h.postReview(fan, { showId: 'r1', rating: 4, text: ' Great night ' });
+  assert.equal(db.read('reviews/r1_fan1').text, 'Great night');
+  await h.postReview(fan, { showId: 'r1', rating: 5 });
+  assert.equal(db.read('reviews/r1_fan1').rating, 5);
+  clock.t = NOW + 70 * 86400e3;
+  await assert.rejects(h.postReview(fan, { showId: 'r1', rating: 3 }), /closed/);
+});
+
+test('messages to fans: ticket holders or followers, own shows only, daily limit', async () => {
+  const { db, h } = setup();
+  db.put('shows/m1', { artistId: 'art1', artistName: 'Nova', title: 'Msg', venue: 'Hall', startsAt: NOW + 86400e3, price: 0, sold: 0 });
+  await assert.rejects(h.messageFans(artist, { showId: 'm1', audience: 'tickets', title: 'Hi', body: 'x' }), /Nobody has a ticket/);
+  await h.checkout(fan, { kind: 'ticket', showId: 'm1', qty: 2 });
+  const r = await h.messageFans(artist, { showId: 'm1', audience: 'tickets', title: 'Doors at 7', body: 'See you there' });
+  assert.equal(r.sent, 1);
+  assert.deepEqual(db.read(`messages/${r.id}`).to, ['fan1']);
+  await assert.rejects(h.messageFans(owner, { showId: 'm1', audience: 'tickets', title: 'x', body: 'x' }), /Only artists/);
+  db.put('follows/fan9_art1', { fanId: 'fan9', artistId: 'art1' });
+  assert.equal((await h.messageFans(artist, { audience: 'followers', title: 'New single', body: 'Out now' })).sent, 1);
+  for (let i = 0; i < 8; i++) await h.messageFans(artist, { audience: 'followers', title: 't', body: 'b' });
+  await assert.rejects(h.messageFans(artist, { audience: 'followers', title: 't', body: 'b' }), /10 messages a day/);
+});

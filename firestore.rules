@@ -92,7 +92,12 @@ service cloud.firestore {
         && (!('publishAt' in incoming()) || incoming().publishAt is int)
         && (!('onSaleAt' in incoming()) || incoming().onSaleAt is int)
         && (!('presaleAt' in incoming()) || incoming().presaleAt is int)
-        && (!('presaleMode' in incoming()) || incoming().presaleMode in ['followers', 'code']);
+        && (!('presaleMode' in incoming()) || incoming().presaleMode in ['followers', 'code'])
+        // early-bird price for a show without ticket types (types carry their own), how many, and until when (ms)
+        && (!('earlyPrice' in incoming()) || (incoming().earlyPrice is int && incoming().earlyPrice >= 0 && incoming().earlyPrice <= 100000))
+        && (!('earlyQty' in incoming()) || (incoming().earlyQty is int && incoming().earlyQty >= 0 && incoming().earlyQty <= 100000))
+        && (!('earlyUntil' in incoming()) || incoming().earlyUntil is int)
+        && (!('noTransfers' in incoming()) || incoming().noTransfers is bool);
     }
     function validGiveaway() {
       let g = incoming();
@@ -206,9 +211,9 @@ service cloud.firestore {
 
     match /shows/{showId} {
       allow read: if true;
-      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold']);
+      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold']);
       allow update: if (signedIn() && resource.data.artistId == request.auth.uid && validShow() && showGroupsOk() && hostOk()
-          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold', 'tierSold'])
+          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold'])
           && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0)))
         // admins keep a show's group list in step when they change an artist's groups
         || (isAdmin() && onlyChanged(['groups', 'groupChange']) && incoming().groups is list && incoming().groups.size() <= 20)
@@ -395,12 +400,36 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Presale codes: written and read only by the show's host; the payment server checks them
+    // Presale and promo codes: written and read only by the show's host; the payment server checks them
+    // and counts promo code uses (promoUsed), which the host can't change.
     match /showSecrets/{showId} {
       allow read: if signedIn() && resource.data.artistId == request.auth.uid;
-      allow write: if signedIn() && get(/databases/$(database)/documents/shows/$(showId)).data.artistId == request.auth.uid
-        && request.resource.data.artistId == request.auth.uid && isText(request.resource.data.presaleCode, 30)
-        && request.resource.data.keys().hasOnly(['presaleCode', 'artistId']);
+      allow create, update: if signedIn() && get(/databases/$(database)/documents/shows/$(showId)).data.artistId == request.auth.uid
+        && request.resource.data.artistId == request.auth.uid && optText('presaleCode', 30)
+        && (!('promos' in incoming()) || (incoming().promos is list && incoming().promos.size() <= 20))
+        && request.resource.data.keys().hasOnly(['presaleCode', 'artistId', 'promos', 'promoUsed'])
+        && (resource == null ? lacks(['promoUsed']) : untouched(['promoUsed']));
+      allow delete: if false;
+    }
+    // Ticket transfers (made by the payment server). The link's id is the secret; senders list their own.
+    match /transfers/{id} {
+      allow get: if signedIn();
+      allow list: if signedIn() && resource.data.fromUid == request.auth.uid;
+      allow write: if false;
+    }
+    // Show reviews (written by the payment server, which checks for a ticket). The host can reply once;
+    // the author or an admin can delete.
+    match /reviews/{id} {
+      allow read: if true;
+      allow update: if signedIn() && resource.data.artistId == request.auth.uid && onlyChanged(['reply', 'repliedAt'])
+        && isText(incoming().reply, 500);
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if false;
+    }
+    // Messages from hosts to fans (sent by the payment server): seen by the people they're addressed to and the sender
+    match /messages/{id} {
+      allow read: if signedIn() && (request.auth.uid in resource.data.to || resource.data.fromId == request.auth.uid);
+      allow write: if false;
     }
     // Giveaways: hosts create and cancel them; the payment server draws winners
     match /giveaways/{id} {

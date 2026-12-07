@@ -58,6 +58,7 @@ export function makeDb() {
         set: (r, d, o) => ops.push(() => write.set(r.path, d, o)),
         update: (r, d) => ops.push(() => write.update(r.path, d)),
         create: (r, d) => ops.push(() => write.create(r.path, d)),
+        delete: r => ops.push(() => store.delete(r.path)),
       };
       const out = await fn(tx);
       ops.forEach(op => op());

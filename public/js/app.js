@@ -87,6 +87,7 @@ const routes = [
   [/^\/welcome$/, account.welcome],
   [/^\/payouts$/, account.payouts],
   [/^\/vip\/([A-Za-z0-9_-]+)$/, vip.claim],
+  [/^\/claim\/([A-Za-z0-9]+)$/, fan.claim],
   [/^\/forum$/, forum.list],
   [/^\/forum\/new$/, forum.compose],
   [/^\/post\/([A-Za-z0-9_-]+)$/, forum.post],
@@ -253,7 +254,7 @@ window.addEventListener('unhandledrejection', e => { toast(e.reason?.message || 
 api.onAuth(async () => {
   await ctx.refresh();
   // new accounts pick their roles first
-  if (ctx.user && !ctx.roles.length && !location.hash.startsWith('#/welcome') && !location.hash.startsWith('#/signin') && !location.hash.startsWith('#/pay/')) { ctx.go('#/welcome'); return; }
+  if (ctx.user && !ctx.roles.length && !location.hash.startsWith('#/welcome') && !location.hash.startsWith('#/signin') && !location.hash.startsWith('#/pay/') && !location.hash.startsWith('#/claim/')) { ctx.go('#/welcome'); return; }
   route();
 });
 if (!LIVE) console.info('Nightdrive is in demo mode. Fill in firebase-config.js to go live.');

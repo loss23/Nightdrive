@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v11', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v12', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -70,8 +70,23 @@ export const api = {
   listArtists: async () => all('artists', a => !a.hidden && !a.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveArtist: s(async data => { const id = need(); db.store.set(`artists/${id}`, { ...(db.read(`artists/${id}`) || {}), ...strip(data) }); }),
 
-  setPresaleCode: s(async (showId, code) => { db.put(`showSecrets/${showId}`, { presaleCode: code, artistId: need() }); }),
+  setPresaleCode: s(async (showId, code) => { db.put(`showSecrets/${showId}`, { ...(db.read(`showSecrets/${showId}`) || {}), presaleCode: code, artistId: need() }); }),
   getPresaleCode: async showId => db.read(`showSecrets/${showId}`)?.presaleCode || '',
+  setPromos: s(async (showId, promos) => { db.put(`showSecrets/${showId}`, { ...(db.read(`showSecrets/${showId}`) || {}), promos, artistId: need() }); }),
+  getSecrets: async showId => structuredClone(db.read(`showSecrets/${showId}`) || {}),
+  promoQuote: async data => server.promoQuote(user(), data),
+  transferTicket: s(async (code, email = '') => { const r = await server.transferTicket(user(), { code, email }); return { ...r, link: location.href.split('#')[0] + '#/claim/' + r.id }; }),
+  cancelTransfer: s(async id => server.cancelTransfer(user(), { id })),
+  claimTransfer: s(async id => server.claimTransfer(user(), { id })),
+  getTransfer: async id => one(`transfers/${id}`),
+  myTransfers: async () => uid ? all('transfers', t => t.fromUid === uid && t.status === 'pending') : [],
+  postReview: s(async (showId, rating, text) => server.postReview(user(), { showId, rating, text })),
+  reviewsFor: async (field, id) => all('reviews', r => r[field] === id).sort((a, b) => (b.at || 0) - (a.at || 0)),
+  replyReview: s(async (id, reply) => { const r = db.read(`reviews/${id}`); if (r?.artistId !== need()) throw new Error('Not your show.'); db.put(`reviews/${id}`, { ...r, reply, repliedAt: Date.now() }); }),
+  deleteReview: s(async id => { db.store.delete(`reviews/${id}`); }),
+  messageFans: s(async data => server.messageFans(user(), data)),
+  myMessages: async () => uid ? all('messages', m => (m.to || []).includes(uid)).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
+  sentMessages: async () => all('messages', m => m.fromId === uid).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
   giveawaysFor: async (field, id) => all('giveaways', g => g[field] === id).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
   openGiveaways: async () => all('giveaways', g => g.status === 'open' && toMs(g.endsAt) > Date.now()).sort((a, b) => toMs(a.endsAt) - toMs(b.endsAt)),
   createGiveaway: s(async g => { const id = 'gw_' + rid(); db.put(`giveaways/${id}`, { ...strip(g), hostId: need(), status: 'open', createdAt: Date.now() }); return id; }),
@@ -364,6 +379,28 @@ function seed() {
   put('giveaways/gw-demo', { hostId: 'demo-artist', hostName: 'Nova Reyes', kind: 'tickets', showId: 'sh1', showTitle: 'Static Bloom release night', qtyEach: 2, winners: 2, endsAt: Date.now() + 36 * 3600e3, details: 'Two pairs for release night.', status: 'open', createdAt: Date.now() - 7200e3 });
   put('giveaways/gw-demo-tee', { hostId: 'demo-artist', hostName: 'Nova Reyes', kind: 'merch', itemName: 'Static Bloom tour tee', winners: 1, endsAt: Date.now() + 4 * 86400e3, status: 'open', createdAt: Date.now() - 3600e3 });
   for (const [u, n] of [['f2', 'Lena M.'], ['f3', 'Theo'], ['f4', 'Priya S.']]) put(`giveaways/gw-demo/entries/${u}`, { uid: u, name: n, contact: '', at: Date.now() });
+  // sales history for the sales page: early-bird, promo codes, door sales, a few guest list tickets
+  {
+    const names = ['Ari L.', 'Sam K.', 'Lena M.', 'Theo', 'Priya S.', 'Marcus D.', 'Jo B.', 'Ken W.', 'Bea R.', 'Omar F.'];
+    const r = (() => { let x = 7; return () => (x = (x * 9301 + 49297) % 233280) / 233280; })();
+    for (const [sid, n, start] of [['sh1', 140, 12], ['sh-past', 131, 30]]) {
+      const sh = db.read(`shows/${sid}`), t0 = toMs(sh.startsAt) - start * 86400e3;
+      for (let i = 0; i < n; i++) {
+        const code = ticketCode(r), early = i < 60, promo = !early && r() < 0.12 ? 'NOVA20' : '', door = sid === 'sh-past' && i > n - 25;
+        const list = early ? sh.price - 500 : sh.price, price = promo ? Math.round(list * 0.8) : list;
+        const at = door ? toMs(sh.startsAt) + r() * 7200e3 : t0 + Math.pow(i / n, 0.7) * (toMs(sh.startsAt) - t0 - 3600e3);
+        put(`tickets/${code}`, { code, showId: sid, artistId: sh.artistId, fanId: 'f' + i, fanName: names[i % names.length], showTitle: sh.title, artistName: sh.artistName, venue: sh.venue, startsAt: sh.startsAt, price: door ? 2000 : price,
+          status: sid === 'sh-past' && i < 118 ? 'used' : 'valid', paymentIntent: 'pi_demo_' + sid + Math.floor(i / 2), sessionId: 'cs_demo_' + sid + Math.floor(i / 2), createdAt: at,
+          ...(early && !door ? { early: true } : {}), ...(promo ? { promo, listPrice: list } : {}), ...(door ? { door: true, paidMethod: r() < 0.6 ? 'cash' : 'card', usedAt: at } : {}) });
+      }
+    }
+    put('shows/sh1', { ...db.read('shows/sh1'), earlyPrice: 1500, earlyQty: 75, earlyUntil: Date.now() + 2 * 86400e3, earlySold: { ga: 60 } });
+    put('showSecrets/sh1', { artistId: 'demo-artist', promos: [{ code: 'NOVA20', type: 'pct', amount: 20, max: 50, until: 0 }, { code: 'CREW', type: 'pct', amount: 100, max: 6, until: 0 }], promoUsed: { NOVA20: 9 } });
+    // reviews of the past show, and a message to ticket holders
+    const rv = [['f2', 'Lena M.', 5, 'Best show I’ve seen this year. The keys solo during Static Bloom gave me chills.'], ['f3', 'Theo', 4, 'Great set, sound was a little loud near the front.'], ['f5', 'Marcus D.', 5, ''], ['f7', 'Ken W.', 4, 'Fun crowd, started a bit late.']];
+    rv.forEach(([u, n, rating, text], i) => put(`reviews/sh-past_${u}`, { showId: 'sh-past', showTitle: 'Winter warm-up', artistId: 'demo-artist', hostGroup: '', uid: u, name: n, rating, text, at: Date.now() - (i + 2) * 86400e3, createdAt: Date.now() - (i + 2) * 86400e3, ...(i === 1 ? { reply: 'Thanks Theo, we’ll turn it down a notch next time.' } : {}) }));
+    put('messages/msg-demo', { fromId: 'demo-artist', fromName: 'Nova Reyes', audience: 'tickets', showId: 'sh1', showTitle: 'Static Bloom release night', title: 'Doors moved to 7 PM', body: 'Doors open at 7 now, an hour earlier, so come early for the openers. Bring an ID, it’s 21+ at the bar.', to: ['demo-fan', 'f2', 'f3'], count: 3, at: Date.now() - 5 * 3600e3, createdAt: Date.now() - 5 * 3600e3 });
+  }
   tix('sh0', 'demo-fan', 2); tix('sh1', 'demo-fan', 2); tix('sh3', 'demo-fan', 1); tix('sh-past', 'demo-fan', 1);
   for (const a of ['demo-artist', 'a-kilo', 'a-paper']) put(`follows/demo-fan_${a}`, { fanId: 'demo-fan', artistId: a, artistName: art[a][1], at: Date.now() });
   for (let i = 0; i < 412; i++) put(`follows/f${i}_demo-artist`, { fanId: 'f' + i, artistId: 'demo-artist', artistName: 'Nova Reyes', at: Date.now() });
