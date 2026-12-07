@@ -119,6 +119,7 @@ export const api = {
   listUpcomingShows: async () => all('shows', x => toMs(x.startsAt) > Date.now() - 6 * 3600e3 && x.status !== 'cancelled' && !x.hidden && (isAnnounced(x) || x.artistId === uid)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   getShow: async id => one(`shows/${id}`),
   setShowHostKind: s(async (id, hostKind) => { db.store.set(`shows/${id}`, { ...db.read(`shows/${id}`), hostKind }); }),
+  showsByGroup: async gid => all('shows', x => x.hostGroup === gid && !x.hidden).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   showsByArtist: async id => all('shows', x => x.artistId === id).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   saveShow: s(async sh => {
     const me = need(), id = sh.id || rid(), prev = db.read(`shows/${id}`) || { status: 'scheduled', sold: 0, gross: 0, checkedIn: 0 };

@@ -1,7 +1,9 @@
 // Public group page, e.g. #/group/rmp: who's in it and their upcoming shows.
 import { html, $, avatar, busy, toast, confirmBox } from '../ui.js';
-import { toMs } from '../logic.js';
-import { stubList, empty, verifiedMark } from './parts.js';
+import { toMs, isAnnounced } from '../logic.js';
+import { stubList, empty, verifiedMark, shareGroup } from './parts.js';
+import { giveawayCards } from './giveaways.js';
+import { profileReviews } from './reviews.js';
 import { merchSection, wireMerch } from './people.js';
 import { isGroupAdmin } from './groupmanage.js';
 
@@ -15,7 +17,10 @@ export async function page(ctx, params, id) {
   const forSale = merch.filter(m => m.active !== false);
   const shop = g.shopify?.domain && g.shopify?.token ? g.shopify : null;
   const member = !!ctx.artist && (ctx.artist.groups || []).includes(id);
-  const shows = (await Promise.all(members.map(m => ctx.api.showsByArtist(m.id)))).flat()
+  const own = await ctx.api.showsByGroup(id).catch(() => []);
+  const seen = new Set();
+  const shows = [...own, ...(await Promise.all(members.map(m => ctx.api.showsByArtist(m.id)))).flat()].filter(s => !seen.has(s.id) && seen.add(s.id))
+    .filter(s => isAnnounced(s) || s.artistId === ctx.user?.uid)
     .filter(s => toMs(s.startsAt) > Date.now() - 6 * 3600e3 && s.status !== 'cancelled').sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
   if (ctx.stale()) return;
   const safeColor = /^#[0-9a-f]{3,8}$/i.test(g.color || '') ? g.color : '#a875ff';
@@ -25,11 +30,12 @@ export async function page(ctx, params, id) {
       <div><h1 class="poster tight">${g.name}</h1>
         ${g.fullName ? html`<p class="muted">${g.fullName}</p>` : ''}
         <ul class="astats"><li><b id="gfans">${fans}</b> <span id="gfansL">fan${fans === 1 ? '' : 's'}</span></li><li><b>${members.length}</b> artist${members.length === 1 ? '' : 's'}</li><li><b>${shows.length}</b> upcoming show${shows.length === 1 ? '' : 's'}</li></ul>
-        <div class="row"><button class="btn" id="gfollow" hidden></button>${isGroupAdmin(ctx, g) ? html`<a class="btn ghost" href="#/group/${id}/manage">Manage</a>` : ''}${g.site ? html`<a class="btn ghost" href="${g.site.replace(/^https?:\/\/loss23\.github\.io\/RMPro\/?/i, 'https://remmed.io/')}" target="_blank" rel="noopener">Visit the ${g.name} site</a>` : ''}
+        <div class="row"><button class="btn" id="gfollow" hidden></button><button class="btn ghost" id="gshare">Share</button>${isGroupAdmin(ctx, g) ? html`<a class="btn ghost" href="#/group/${id}/manage">Manage</a>` : ''}${g.site ? html`<a class="btn ghost" href="${g.site.replace(/^https?:\/\/loss23\.github\.io\/RMPro\/?/i, 'https://remmed.io/')}" target="_blank" rel="noopener">Visit the ${g.name} site</a>` : ''}
           ${member && ctx.artist && g.ownerId !== ctx.user?.uid ? html`<button class="btn ghost" id="leaveG">Leave group</button>` : ''}</div>
       </div>
     </header>
     ${g.description ? html`<p class="prose">${g.description}</p>` : ''}
+    <div id="gives" class="givestrip"></div>
     <h2 class="h2">Artists</h2>
     ${members.length ? html`<ul class="roster">${members.map(a => html`<li><a href="#/artist/${a.id}">${avatar(a.name, a.photoURL)}<span><b>${a.name}${verifiedMark(a)}</b><span class="muted">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}</span></span></a></li>`)}</ul>` : empty('No artists in this group yet.')}
     <h2 class="h2">Upcoming shows</h2>
@@ -37,8 +43,12 @@ export async function page(ctx, params, id) {
     ${forSale.length && !g.payoutsReady ? html`<p class="note">${g.name} merch on Nightdrive goes on sale once the group finishes setting up payouts.</p>` : ''}
     ${merchSection({ items: forSale, shop, own: member || ctx.isAdmin,
       ownHint: html`${member ? html`<a class="btn" href="#/dash?tab=merch&new=1">List merch for ${g.name}</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost" href="#/admin?tab=groups&edit=${id}">Connect a Shopify store</a>` : ''}` })}
+    <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
   </section>`);
   wireMerch(ctx, { items: forSale, shop, name: g.name });
+  $('#gshare').onclick = () => shareGroup({ ...g, id });
+  giveawayCards(ctx, $('#gives'), { showIds: shows.filter(s => s.hostGroup === id).map(s => s.id) });
+  profileReviews(ctx, $('#reviews'), id, 'hostGroup');
   // fans follow groups like artists; group shows then show up for them
   const fb = $('#gfollow');
   const drawFollow = () => { fb.hidden = false; fb.textContent = following ? 'Following' : `Follow ${g.name}`; fb.classList.toggle('ghost', following); fb.setAttribute('aria-pressed', String(following)); };

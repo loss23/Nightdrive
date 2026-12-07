@@ -38,7 +38,7 @@ export async function me(ctx, params) {
   if (tab === 'updates') {
     body = messages.length ? html`<ul class="plain msglist">${messages.map(m => html`<li class="card msg ${m.at > seen ? 'new' : ''}">
         <div class="row between"><b>${m.title}</b><span class="small muted">${fmt.date(m.at)}, ${fmt.time(m.at)}</span></div>
-        <p class="small muted">From <a href="#/artist/${m.fromId}">${m.fromName}</a>${m.showId ? html`, about <a href="#/show/${m.showId}">${m.showTitle}</a>` : ''}</p>
+        <p class="small muted">From <a href="${m.groupId ? `#/group/${m.groupId}` : `#/artist/${m.fromId}`}">${m.fromName}</a>${m.showId ? html`, about <a href="#/show/${m.showId}">${m.showTitle}</a>` : ''}</p>
         <p class="prose">${m.body}</p></li>`)}</ul>`
       : empty('No updates yet. Artists and hosts can send news here, like set times or venue changes, to people with tickets and followers.');
     if (messages.length) localStorage.setItem(seenKey, String(messages[0].at));

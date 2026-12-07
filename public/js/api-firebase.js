@@ -90,6 +90,7 @@ export const api = {
   listUpcomingShows: async () => (await many(query(collection(db, 'shows'), where('startsAt', '>=', Timestamp.fromMillis(Date.now() - 6 * 3600e3)), orderBy('startsAt'), limit(400)))).filter(s => s.status !== 'cancelled' && !s.hidden && (isAnnounced(s) || s.artistId === current?.uid)),
   getShow: id => one(`shows/${id}`),
   setShowHostKind: (id, hostKind) => updateDoc(doc(db, 'shows', id), { hostKind }),
+  showsByGroup: async gid => (await many(query(collection(db, 'shows'), where('hostGroup', '==', gid), limit(300)))).filter(s => !s.hidden).sort(byStart),
   showsByArtist: async id => (await many(query(collection(db, 'shows'), where('artistId', '==', id), limit(300)))).sort(byStart),
   saveShow: guard(async sh => {
     const data = { ...strip(sh), artistId: need(), startsAt: Timestamp.fromMillis(toMs(sh.startsAt)) };

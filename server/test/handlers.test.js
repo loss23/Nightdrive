@@ -817,3 +817,18 @@ test('messages to fans: ticket holders or followers, own shows only, daily limit
   for (let i = 0; i < 8; i++) await h.messageFans(artist, { audience: 'followers', title: 't', body: 'b' });
   await assert.rejects(h.messageFans(artist, { audience: 'followers', title: 't', body: 'b' }), /10 messages a day/);
 });
+
+test('messages to fans as a group: admins only, group followers or group event ticket holders', async () => {
+  const { db, h } = setup();
+  db.put('groups/crew', { name: 'Crew', ownerId: 'art1', admins: ['art1'] });
+  db.put('follows/fan1_g_crew', { fanId: 'fan1', groupId: 'crew' });
+  const r = await h.messageFans(artist, { groupId: 'crew', audience: 'followers', title: 'Hi', body: 'News' });
+  assert.equal(r.sent, 1);
+  assert.equal(db.read(`messages/${r.id}`).fromName, 'Crew');
+  assert.equal(db.read(`messages/${r.id}`).groupId, 'crew');
+  await assert.rejects(h.messageFans(fan, { groupId: 'crew', audience: 'followers', title: 'x', body: 'x' }), /Only Crew’s admins/);
+  db.put('shows/g1', { artistId: 'other', artistName: 'Other', hostGroup: 'crew', title: 'Crew night', venue: 'Hall', startsAt: NOW + 86400e3, price: 0, sold: 0 });
+  await h.checkout(owner, { kind: 'ticket', showId: 'g1', qty: 1 });
+  assert.equal((await h.messageFans(artist, { groupId: 'crew', audience: 'tickets', showId: 'g1', title: 'Doors', body: '7 PM' })).sent, 1);
+  await assert.rejects(h.messageFans(artist, { audience: 'tickets', showId: 'g1', title: 'x', body: 'x' }), /isn’t your show/);
+});

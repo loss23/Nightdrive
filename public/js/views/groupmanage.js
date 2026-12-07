@@ -4,6 +4,7 @@
 import { html, $, $$, fmt, toast, busy, avatar, confirmBox, modal, shrinkImage, timeAgo } from '../ui.js';
 import { toMs } from '../logic.js';
 import { field, tabs, empty, feeTable } from './parts.js';
+import { groupSalesTab, messagesTab } from './sales.js';
 
 export const isGroupAdmin = (ctx, g) => !!ctx.user && (ctx.isAdmin || (g?.admins || []).includes(ctx.user.uid));
 const joinLink = (gid, token) => `${location.origin}${location.pathname}#/join/${gid}/${token}`;
@@ -78,14 +79,15 @@ export async function manage(ctx, params, id) {
   const g = await ctx.api.getGroup(id);
   if (!g) throw new Error('This group doesn’t exist.');
   if (!isGroupAdmin(ctx, g)) throw new Error(`Only ${g.name}’s admins can manage it.`);
-  const tab = ['profile', 'members', 'orders'].includes(params.tab) ? params.tab : 'profile';
+  const tab = ['profile', 'members', 'orders', 'sales', 'messages'].includes(params.tab) ? params.tab : 'profile';
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">${g.name}</h1><a class="linkish" href="#/group/${id}">Group page</a></div>
-    ${tabs([['profile', 'Profile'], ['members', 'Members'], ['orders', 'Orders']], tab, `#/group/${id}/manage`)}
+    ${tabs([['profile', 'Profile'], ['members', 'Members'], ['sales', 'Sales'], ['messages', 'Messages'], ['orders', 'Orders']], tab, `#/group/${id}/manage`)}
     <div id="gpane"><p class="muted">Loading…</p></div>
   </section>`);
   const pane = $('#gpane');
-  await ({ profile: profileTab, members: membersTab, orders: ordersTab }[tab])(ctx, pane, g, params);
+  const view = (fn) => async () => { const r = await fn(ctx, params, g); if (ctx.stale()) return; pane.innerHTML = String(r.html); r.wire?.(pane); };
+  await ({ profile: profileTab, members: membersTab, orders: ordersTab, sales: view(groupSalesTab), messages: view(messagesTab) }[tab])(ctx, pane, g, params);
 }
 
 export const canManagePayouts = (ctx, g) => !!ctx.user && (ctx.isAdmin || g.ownerId === ctx.user.uid || (g.payoutManagers || []).includes(ctx.user.uid));

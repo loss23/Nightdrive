@@ -128,15 +128,18 @@ export async function salesTab(ctx, params) {
   };
 }
 
-export async function messagesTab(ctx) {
-  const [list, sent] = await Promise.all([ctx.api.showsByArtist(ctx.user.uid), ctx.api.sentMessages().catch(() => [])]);
+// group: send as the group (its admins), to its followers or ticket holders of its events
+export async function messagesTab(ctx, params = {}, group = null) {
+  const [list, sentAll] = await Promise.all([group ? ctx.api.showsByGroup(group.id) : ctx.api.showsByArtist(ctx.user.uid), ctx.api.sentMessages().catch(() => [])]);
+  const sent = sentAll.filter(m => group ? m.groupId === group.id : !m.groupId);
+  const back = group ? `#/group/${group.id}/manage?tab=messages` : '#/dash?tab=messages';
   const now = Date.now();
   const up = list.filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > now - 2 * DAY && (s.sold || 0) > 0).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
   return {
     html: html`<form class="card form" id="msgForm">
-        <h2 class="h2 flush">Message your fans</h2>
-        <p class="muted">Send an update to everyone with a ticket to a show (a set time, a venue change, what to bring) or to everyone who follows you. Fans see it in My stuff under Updates.</p>
-        ${field('Send to', html`<select name="to">${up.map(s => html`<option value="show:${s.id}">Ticket holders: ${s.title} (${fmt.date(s.startsAt)})</option>`)}<option value="followers">Everyone who follows you</option></select>`)}
+        <h2 class="h2 flush">Message ${group ? `${group.name}’s fans` : 'your fans'}</h2>
+        <p class="muted">Send an update to everyone with a ticket to ${group ? 'a group event' : 'a show'} (a set time, a venue change, what to bring) or to everyone who follows ${group ? group.name : 'you'}. Fans see it in My stuff under Updates${group ? `, from ${group.name}` : ''}.</p>
+        ${field('Send to', html`<select name="to">${up.map(s => html`<option value="show:${s.id}">Ticket holders: ${s.title} (${fmt.date(s.startsAt)})</option>`)}<option value="followers">Everyone who follows ${group ? group.name : 'you'}</option></select>`)}
         ${field('Subject', html`<input name="title" required maxlength="100" placeholder="Doors moved to 7 PM">`)}
         ${field('Message', html`<textarea name="body" required rows="5" maxlength="2000"></textarea>`, 'Up to 10 messages a day. Don’t put anything private here, like a password or a home address.')}
         <div class="row end"><button class="btn">Send</button></div>
@@ -152,12 +155,37 @@ export async function messagesTab(ctx) {
         const v = Object.fromEntries(new FormData(f));
         const show = v.to.startsWith('show:') ? list.find(s => s.id === v.to.slice(5)) : null;
         busy(e.submitter, async () => {
-          if (!await confirmBox(show ? `Send “${v.title.trim()}” to everyone with a ticket to ${show.title}?` : `Send “${v.title.trim()}” to everyone who follows you?`, 'Send')) return;
-          const r = await ctx.api.messageFans({ audience: show ? 'tickets' : 'followers', showId: show?.id || '', title: v.title, body: v.body });
+          if (!await confirmBox(show ? `Send “${v.title.trim()}” to everyone with a ticket to ${show.title}?` : `Send “${v.title.trim()}” to everyone who follows ${group ? group.name : 'you'}?`, 'Send')) return;
+          const r = await ctx.api.messageFans({ audience: show ? 'tickets' : 'followers', showId: show?.id || '', title: v.title, body: v.body, ...(group ? { groupId: group.id } : {}) });
           toast(`Sent to ${r.sent} ${r.sent === 1 ? 'person' : 'people'}.`, 'good');
-          ctx.go(`#/dash?tab=messages&r=${Date.now()}`);
+          ctx.go(`${back}&r=${Date.now()}`);
         });
       };
     },
+  };
+}
+
+// A group's events, from the show records anyone on the team can see. Each event's full ticket-by-ticket
+// sales page is on the desk of the member who made it.
+export async function groupSalesTab(ctx, params, g) {
+  const list = (await ctx.api.showsByGroup(g.id)).sort((a, b) => toMs(b.startsAt) - toMs(a.startsAt));
+  if (!list.length) return { html: empty(`No ${g.name} events yet. Members pick “Hosted by ${g.name}” when they add a show.`) };
+  const live = list.filter(s => s.status !== 'cancelled');
+  const sum = k => live.reduce((a, s) => a + (s[k] || 0), 0);
+  const now = Date.now();
+  return {
+    html: html`<dl class="kpis">
+        <div><dt>Events</dt><dd>${live.length}</dd><span class="hint">${live.filter(s => toMs(s.startsAt) > now - 6 * 3600e3).length} upcoming</span></div>
+        <div><dt>Tickets</dt><dd>${sum('sold')}</dd></div>
+        <div><dt>Card sales</dt><dd>${money(sum('gross'))}</dd><span class="hint">paid into the group account</span></div>
+        <div><dt>Cash at the door</dt><dd>${money(sum('doorCash'))}</dd></div>
+        <div><dt>Checked in</dt><dd>${sum('checkedIn')}</dd></div>
+      </dl>
+      <p class="hint">Before fees. Each event’s full sales page, with promo codes and a CSV export, is on the Sales tab of the member who added it.</p>
+      <div class="tblwrap"><table class="tbl"><thead><tr><th>Date</th><th>Event</th><th class="num">Sold</th><th class="num">Card sales</th><th class="num">Cash</th><th class="num">Checked in</th><th></th></tr></thead><tbody>
+        ${list.map(s => { const types = tiersOf(s).filter(t => (s.tierSold || {})[t.id]).map(t => `${t.name} ${(s.tierSold || {})[t.id]}`); const early = Object.values(s.earlySold || {}).reduce((a, n) => a + n, 0);
+          return html`<tr class="${toMs(s.startsAt) < now - 6 * 3600e3 ? 'past' : ''}"><td>${fmt.date(s.startsAt)}</td><td><a href="#/show/${s.id}">${s.title}</a>${s.status === 'cancelled' ? html` <span class="chip cancelled">Cancelled</span>` : ''}<br><span class="small muted">${s.artistName}${types.length ? `. ${types.join(', ')}` : ''}${early ? `. ${early} early bird` : ''}</span></td>
+          <td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td class="num">${money(s.gross || 0)}</td><td class="num">${money(s.doorCash || 0)}</td><td class="num">${s.checkedIn || 0}</td>
+          <td>${s.artistId === ctx.user.uid ? html`<a href="#/dash?tab=sales&show=${s.id}">Full sales</a>` : ''}</td></tr>`; })}</tbody></table></div>`,
   };
 }

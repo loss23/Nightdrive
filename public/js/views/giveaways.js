@@ -9,9 +9,11 @@ const prize = g => g.kind === 'tickets' ? `${g.qtyEach > 1 ? `${g.qtyEach} ticke
 const winnersText = g => `${g.winners} winner${g.winners > 1 ? 's' : ''}`;
 
 // Public cards for open (and recently drawn) giveaways of a show or a host; fans enter here.
-export async function giveawayCards(ctx, box, { field: f, id }) {
+// showIds: every giveaway for any of these shows (a group's events)
+export async function giveawayCards(ctx, box, { field: f, id, showIds = null }) {
   if (!box) return;
-  const list = (await ctx.api.giveawaysFor(f, id).catch(() => [])).filter(g => g.status === 'open' ? toMs(g.endsAt) > Date.now() : g.status === 'drawn' && toMs(g.drawnAt) > Date.now() - 14 * 86400e3);
+  const fetched = showIds ? (await Promise.all(showIds.slice(0, 30).map(s => ctx.api.giveawaysFor('showId', s).catch(() => [])))).flat() : await ctx.api.giveawaysFor(f, id).catch(() => []);
+  const list = fetched.filter(g => g.status === 'open' ? toMs(g.endsAt) > Date.now() : g.status === 'drawn' && toMs(g.drawnAt) > Date.now() - 14 * 86400e3);
   if (!list.length || !box.isConnected) return;
   const entries = await Promise.all(list.map(g => g.status === 'open' ? ctx.api.myEntry(g.id) : null));
   box.innerHTML = String(html`${list.map((g, i) => {
@@ -28,8 +30,8 @@ export async function giveawayCards(ctx, box, { field: f, id }) {
     </div>`; })}`);
   $$('[data-sharegive]', box).forEach(b => b.onclick = () => shareGiveaway(list[+b.dataset.sharegive]));
   $$('[data-cd]', box).forEach(el => liveCountdown(el, Number(el.dataset.cd)));
-  $$('[data-enter]', box).forEach(b => b.onclick = () => { if (!ctx.requireUser()) return; enterModal(ctx, list[+b.dataset.enter], () => giveawayCards(ctx, box, { field: f, id })); });
-  $$('[data-leave]', box).forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.leaveGiveaway(b.dataset.leave); toast('You’re out of the giveaway.'); giveawayCards(ctx, box, { field: f, id }); }));
+  $$('[data-enter]', box).forEach(b => b.onclick = () => { if (!ctx.requireUser()) return; enterModal(ctx, list[+b.dataset.enter], () => giveawayCards(ctx, box, { field: f, id, showIds })); });
+  $$('[data-leave]', box).forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.leaveGiveaway(b.dataset.leave); toast('You’re out of the giveaway.'); giveawayCards(ctx, box, { field: f, id, showIds }); }));
 }
 
 function enterModal(ctx, g, done) {

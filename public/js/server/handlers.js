@@ -1187,26 +1187,31 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
   // ---------- messages to fans ----------
   // A host sends an update to everyone holding a ticket to one of their shows, or to their followers.
   // One message document lists its recipients; fans read the ones addressed to them.
-  async function messageFans(user, { showId = '', audience, title, body } = {}) {
+  // groupId: send as a group (its admins only): to the group's followers, or ticket holders of a group event.
+  async function messageFans(user, { showId = '', audience, title, body, groupId = '' } = {}) {
     title = String(title || '').trim(); body = String(body || '').trim();
     if (!title || title.length > 100) fail('invalid-argument', 'Add a subject (up to 100 characters).');
     if (!body || body.length > 2000) fail('invalid-argument', 'Write a message (up to 2,000 characters).');
     const me = await get(`artists/${user.uid}`);
-    if (!me) fail('permission-denied', 'Only artists, DJs and event coordinators can message fans.');
+    const group = groupId ? await get(`groups/${groupId}`) : null;
+    if (groupId && !group) fail('not-found', 'That group doesn’t exist.');
+    const groupAdmin = !!group && (group.ownerId === user.uid || (group.admins || []).includes(user.uid) || !!(await get(`admins/${user.uid}`)));
+    if (group && !groupAdmin) fail('permission-denied', `Only ${group.name}’s admins can message its fans.`);
+    if (!me && !group) fail('permission-denied', 'Only artists, DJs and event coordinators can message fans.');
     const recent = (await db.collection('messages').where('fromId', '==', user.uid).get()).docs.filter(d => (d.data().at || 0) > now() - 86400e3).length;
     if (recent >= 10) fail('resource-exhausted', 'You can send up to 10 messages a day. Try again tomorrow.');
     let to = [], show = null;
     if (audience === 'tickets') {
       show = showId && await get(`shows/${showId}`);
-      if (!show || show.artistId !== user.uid) fail('permission-denied', 'That isn’t your show.');
+      if (!show || !(group ? show.hostGroup === groupId : show.artistId === user.uid)) fail('permission-denied', group ? `That isn’t a ${group.name} event.` : 'That isn’t your show.');
       to = (await db.collection('tickets').where('showId', '==', showId).get()).docs.map(d => d.data()).filter(t => t.status !== 'refunded' && t.fanId).map(t => t.fanId);
     } else if (audience === 'followers') {
-      to = (await db.collection('follows').where('artistId', '==', user.uid).get()).docs.map(d => d.data().fanId).filter(Boolean);
+      to = (await db.collection('follows').where(group ? 'groupId' : 'artistId', '==', group ? groupId : user.uid).get()).docs.map(d => d.data().fanId).filter(Boolean);
     } else fail('invalid-argument', 'Choose who gets the message.');
     to = [...new Set(to)].filter(u => u !== user.uid).slice(0, 20000);
-    if (!to.length) fail('failed-precondition', audience === 'tickets' ? 'Nobody has a ticket to this show yet.' : 'Nobody follows you yet.');
+    if (!to.length) fail('failed-precondition', audience === 'tickets' ? 'Nobody has a ticket to this show yet.' : group ? `Nobody follows ${group.name} yet.` : 'Nobody follows you yet.');
     const ref = db.collection('messages').doc();
-    await ref.set({ fromId: user.uid, fromName: me.name || '', audience, showId: show ? showId : '', showTitle: show?.title || '', title, body, to, count: to.length, at: now(), createdAt: ts() });
+    await ref.set({ fromId: user.uid, fromName: group ? group.name : me.name || '', ...(group ? { groupId } : {}), audience, showId: show ? showId : '', showTitle: show?.title || '', title, body, to, count: to.length, at: now(), createdAt: ts() });
     return { sent: to.length, id: ref.id };
   }
 

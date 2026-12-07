@@ -53,16 +53,16 @@ export async function showReviews(ctx, box, show, mine) {
 }
 
 // On an artist or coordinator page: their average across shows, and the latest reviews.
-export async function profileReviews(ctx, box, artistId) {
+// field: 'artistId' (an artist's or coordinator's shows) or 'hostGroup' (a group's events)
+export async function profileReviews(ctx, box, id, field = 'artistId') {
   if (!box) return;
-  const list = await ctx.api.reviewsFor('artistId', artistId).catch(() => []);
+  const list = await ctx.api.reviewsFor(field, id).catch(() => []);
   if (ctx.stale() || !list.length) { box.innerHTML = ''; return; }
-  const own = ctx.user?.uid === artistId;
   let shown = list.slice(0, 5);
   box.innerHTML = String(html`<div class="gal-head"><h2 class="h2">Reviews</h2>${ratingSummary(list)}</div>
-    <ul class="plain reviews">${shown.map(r => reviewItem(r, { canReply: own, canDelete: x => ctx.isAdmin, showTitle: true }))}</ul>
+    <ul class="plain reviews">${shown.map(r => reviewItem(r, { canReply: r.artistId === ctx.user?.uid, canDelete: x => ctx.isAdmin, showTitle: true }))}</ul>
     ${list.length > 5 ? html`<p class="small muted">Showing the latest 5. Each show page has all of its reviews.</p>` : ''}`);
-  wireActions(ctx, box, () => list, () => profileReviews(ctx, box, artistId));
+  wireActions(ctx, box, () => list, () => profileReviews(ctx, box, id, field));
 }
 
 function wireActions(ctx, box, get, set) {
