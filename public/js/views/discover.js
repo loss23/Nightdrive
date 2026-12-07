@@ -123,6 +123,7 @@ export async function home(ctx, params) {
       </form>
     </header>
     ${rmpBanner(shows)}
+    <div id="giveBand"></div>
     <div class="filters" role="group" aria-label="Filter shows">
       <div class="seg" role="radiogroup" aria-label="When">
         ${[['all', 'Any date'], ['week', 'Next 7 days'], ['weekend', 'This weekend']].map(([k, l]) => html`<button role="radio" aria-checked="${st.when === k}" data-when="${k}">${l}</button>`)}
@@ -183,6 +184,16 @@ export async function home(ctx, params) {
   $('#fol')?.addEventListener('change', e => { st.following = e.target.checked; draw(); });
   parallax($('.hero'));
   draw();
+  // open giveaways: a band linking to them
+  ctx.api.openGiveaways().then(gs => {
+    const box = $('#giveBand');
+    if (!gs.length || !box || ctx.stale()) return;
+    const top = gs[0], name = top.kind === 'tickets' ? `${top.qtyEach > 1 ? `${top.qtyEach} tickets` : 'a ticket'} to ${top.showTitle}` : top.itemName;
+    box.innerHTML = String(html`<a class="giveband" href="${gs.length === 1 ? `#/giveaway/${top.id}` : '#/giveaways'}">
+      <span class="gb-lbl">${gs.length === 1 ? 'Giveaway' : `${gs.length} giveaways open`}</span>
+      <span class="gb-txt">Win ${name}${gs.length > 1 ? ' and more' : ''}. Free to enter.</span>
+      <span class="btn sm gold">${gs.length === 1 ? 'Enter' : 'See giveaways'}</span></a>`);
+  }).catch(() => {});
 }
 
 export async function show(ctx, params, id) {

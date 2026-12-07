@@ -32,7 +32,7 @@ enableTilt();
 // Shared state every view can read: who is signed in and which profiles they have.
 meta.instrument(api);
 export const ctx = {
-  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [], lineupInvites: 0, ban: null, feeBreak: null,
+  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [], lineupInvites: 0, openGives: 0, ban: null, feeBreak: null,
   get roles() { return this.profile?.roles || []; },
   async refresh() {
     const u = api.user;
@@ -57,6 +57,8 @@ export const ctx = {
       this.lineupInvites = this.artist && this.artist.kind !== 'organizer' ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
     } else { this.profile = this.artist = this.studio = this.artistDoc = this.studioDoc = this.creator = this.creatorDoc = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; this.feeBreak = null; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
+    // open giveaways, counted on the nav link
+    try { this.openGives = (await api.openGiveaways()).length; } catch { this.openGives = 0; }
     this.groupMap = Object.fromEntries(this.groups.map(g => [g.id, g]));
     setGroupMap(this.groupMap);
     renderNav();
@@ -110,14 +112,14 @@ const routes = [
 
 function renderNav() {
   const co = coordOnly(ctx); // coordinators: events, artists and shows only
-  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/media', 'Media']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/media', 'Media'], ['#/studios', 'Studios']];
+  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media'], ['#/studios', 'Studios']];
   if (ctx.user && !co) links.push(['#/forum', 'Forum']);
   if (ctx.artist) links.push(['#/dash', 'Desk']);
   else if (ctx.studio) links.push(['#/studio-dash', 'Desk']);
   else if (ctx.creator) links.push(['#/media-desk', 'Desk']);
   if (ctx.doorTeams.length && !ctx.artist) links.push(['#/scan', 'Scan']);
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
-  $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}${h === '#/dash' && ctx.lineupInvites ? html`<span class="navdot" title="${ctx.lineupInvites} invitation${ctx.lineupInvites === 1 ? '' : 's'} to perform">${ctx.lineupInvites}</span>` : ''}</a>`)}
+  $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}${h === '#/dash' && ctx.lineupInvites ? html`<span class="navdot" title="${ctx.lineupInvites} invitation${ctx.lineupInvites === 1 ? '' : 's'} to perform">${ctx.lineupInvites}</span>` : ''}${h === '#/giveaways' && ctx.openGives ? html`<span class="navdot gold" title="${ctx.openGives} open giveaway${ctx.openGives === 1 ? '' : 's'}">${ctx.openGives}</span>` : ''}</a>`)}
     ${ctx.user ? html`<a class="btn sm ghost" href="#/me" ${cur === '#/me' ? html`aria-current="page"` : ''}>My stuff</a>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;
   renderTabbar(cur);
   tonight.renderStrip(ctx);

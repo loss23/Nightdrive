@@ -1177,3 +1177,10 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .givehero { display: grid; gap: 12px; padding: 24px; }
 .givehero .giveimg { width: 100%; max-height: 320px; object-fit: cover; border-radius: var(--r); }
 .givehero .poster { margin: 0; }
+.navdot.gold { background: var(--gold); color: #120826; }
+.giveband { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 18px; padding: 14px 18px; border: 1px solid rgba(255, 212, 71, .55); border-radius: var(--r); background: linear-gradient(100deg, rgba(255, 212, 71, .14), rgba(255, 79, 163, .1)); color: var(--text); text-decoration: none; box-shadow: 0 0 22px rgba(255, 212, 71, .15); }
+.giveband:hover { border-color: var(--gold); }
+.giveband .gb-lbl { font: 400 22px/1 var(--display); color: var(--gold); text-transform: uppercase; letter-spacing: .5px; }
+.giveband .gb-txt { flex: 1; min-width: 200px; }
+.givecard.link { position: relative; }
+.gchip { position: absolute; top: 12px; right: 12px; }

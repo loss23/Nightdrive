@@ -54,10 +54,11 @@ function enterModal(ctx, g, done) {
 // #/giveaways: every open giveaway
 export async function list(ctx) {
   const all = await ctx.api.openGiveaways();
+  const entered = ctx.user ? await Promise.all(all.map(g => ctx.api.myEntry(g.id).catch(() => null))) : [];
   if (ctx.stale()) return;
   ctx.main.innerHTML = String(html`<section class="page"><h1 class="poster tight">Giveaways</h1>
     <p class="lede">Win tickets and merch from artists, DJs and event coordinators. Enter before the countdown ends.</p>
-    ${all.length ? html`<div class="givegrid">${all.map(g => html`<a class="card givecard link" href="#/giveaway/${g.id}">
+    ${all.length ? html`<div class="givegrid">${all.map((g, i) => html`<a class="card givecard link" href="#/giveaway/${g.id}">${entered[i] ? html`<span class="chip valid gchip">Entered</span>` : ''}
       ${g.photoURL ? html`<img src="${g.photoURL}" alt="" class="giveimg">` : ''}<p class="lbl">${g.hostName}</p><h2 class="h3 flush">Win ${prize(g).replace(/^A /, 'a ')}</h2>
       <p class="small muted">${winnersText(g)}. Closes ${shortWhen(g.endsAt)}.</p></a>`)}</div>` : empty('No giveaways are open right now. Follow artists to hear about the next one.')}
   </section>`);
