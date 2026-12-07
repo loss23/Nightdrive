@@ -1,4 +1,4 @@
-/* Nightdrive by RMP: synthwave in deep space, in Remunerative Media Productions' colors and type.
+/* Nightdrive: synthwave in deep space, in Remunerative Media Productions' colors and type.
    VOICE  late-night, neon, cinematic; still a working app underneath.
    IDEA   the outrun horizon seen from orbit: a live starfield behind everything, a striped sun and
           a ringed planet over a neon grid on the home page, shows as planets on an orbit map,
@@ -934,7 +934,7 @@ h1 .verified { font-size: .5em; }
   margin-top: 48px; padding: 18px clamp(16px, 4vw, 40px); border-top: 1px solid var(--line); background: rgba(4, 3, 10, .6); font-size: 14px; color: var(--muted); }
 .foot.slim::before, .foot.slim::after { content: none; }
 .foot-id { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); text-decoration: none; }
-.foot-id img { width: 36px; height: 36px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255, 138, 61, .6); }
+.foot-id img { width: 36px; height: 36px; }
 .foot-id b { color: var(--text); font-weight: 600; }
 .foot-id:hover b { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .foot-nav { display: flex; flex-wrap: wrap; gap: 6px 20px; }
