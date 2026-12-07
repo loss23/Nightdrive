@@ -876,7 +876,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     if (!(await get('groups/rmp'))) {
       await db.doc('groups/rmp').set({
         name: 'RMP', fullName: 'Remunerative Media Productions', color: '#ff4fa3', logoURL: 'images/rmp-logo.jpg',
-        site: 'https://loss23.github.io/RMPro/', description: 'A joint venture production team in Huntsville, Alabama and Atlanta, Georgia, supporting artists in music and media.',
+        site: 'https://remmed.io/', description: 'A joint venture production team in Huntsville, Alabama and Atlanta, Georgia, supporting artists in music and media.',
         createdAt: ts(),
       });
     }

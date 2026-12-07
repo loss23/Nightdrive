@@ -3,7 +3,7 @@
 export const RMP = {
   name: 'Remunerative Media Productions',
   short: 'RMP',
-  site: 'https://loss23.github.io/RMPro/',
+  site: 'https://remmed.io/',
   email: 'Remunerativerecords@gmail.com',
   // RMP's own account names count too, for events RMP presents
   roster: ['RMP', 'Remunerative Media Productions', 'CUDDiE', 'Apollyon', 'Michael Ville', 'DeeRob', 'E.A.Z.E'],

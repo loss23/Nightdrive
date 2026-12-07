@@ -25,7 +25,7 @@ export async function page(ctx, params, id) {
       <div><h1 class="poster tight">${g.name}</h1>
         ${g.fullName ? html`<p class="muted">${g.fullName}</p>` : ''}
         <ul class="astats"><li><b id="gfans">${fans}</b> <span id="gfansL">fan${fans === 1 ? '' : 's'}</span></li><li><b>${members.length}</b> artist${members.length === 1 ? '' : 's'}</li><li><b>${shows.length}</b> upcoming show${shows.length === 1 ? '' : 's'}</li></ul>
-        <div class="row"><button class="btn" id="gfollow" hidden></button>${isGroupAdmin(ctx, g) ? html`<a class="btn ghost" href="#/group/${id}/manage">Manage</a>` : ''}${g.site ? html`<a class="btn ghost" href="${g.site}" target="_blank" rel="noopener">Visit the ${g.name} site</a>` : ''}
+        <div class="row"><button class="btn" id="gfollow" hidden></button>${isGroupAdmin(ctx, g) ? html`<a class="btn ghost" href="#/group/${id}/manage">Manage</a>` : ''}${g.site ? html`<a class="btn ghost" href="${g.site.replace(/^https?:\/\/loss23\.github\.io\/RMPro\/?/i, 'https://remmed.io/')}" target="_blank" rel="noopener">Visit the ${g.name} site</a>` : ''}
           ${member && ctx.artist && g.ownerId !== ctx.user?.uid ? html`<button class="btn ghost" id="leaveG">Leave group</button>` : ''}</div>
       </div>
     </header>

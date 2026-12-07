@@ -382,7 +382,7 @@ function seed() {
   // admins, the RMP group and members, forum
   put('admins/demo-artist', { name: 'Nova Reyes', email: 'demo-artist@demo.nightdrive', addedBy: 'server', at: Date.now() });
   put('doorStaff/demo-artist_demo-fan', { artistId: 'demo-artist', artistName: 'Nova Reyes', uid: 'demo-fan', name: 'Jay Park', email: '', all: true, shows: [], invites: [], label: 'Door', joinedAt: Date.now() });
-  put('groups/rmp', { name: 'RMP', fullName: 'Remunerative Media Productions', color: '#ff4fa3', logoURL: 'images/rmp-logo.jpg', site: 'https://loss23.github.io/RMPro/', description: 'A joint venture production team in Huntsville, Alabama and Atlanta, Georgia, supporting artists in music and media.' });
+  put('groups/rmp', { name: 'RMP', fullName: 'Remunerative Media Productions', color: '#ff4fa3', logoURL: 'images/rmp-logo.jpg', site: 'https://remmed.io/', description: 'A joint venture production team in Huntsville, Alabama and Atlanta, Georgia, supporting artists in music and media.' });
   for (const id of ['demo-artist', 'a-kilo']) {
     put(`artists/${id}`, { ...db.read(`artists/${id}`), groups: ['rmp'], verified: true });
     for (const [p, d] of [...db.store]) if (p.startsWith('shows/') && d.artistId === id) put(p, { ...d, groups: ['rmp'] });

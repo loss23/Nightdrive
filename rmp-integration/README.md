@@ -1,4 +1,4 @@
-# Connecting the RMP site (loss23/RMPro) to Nightdrive
+# Connecting the RMP site (loss23/RMPro, live at remmed.io) to Nightdrive
 
 These files make the RMP site list RMP artists' Nightdrive shows under "Upcoming shows" with a
 Get tickets button, add a "Tickets" link to the menu, and add a "Book studio time" link to the
