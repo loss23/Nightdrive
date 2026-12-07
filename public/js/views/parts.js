@@ -224,6 +224,13 @@ export function shareShow(s) {
   return shareQr({ url: showLink(s.id), heading: 'Share this show', title: s.title, sub: `${when}${s.venue ? `, ${s.venue}` : ''}`, text: `${s.title}, ${when}`, file: 'show',
     hint: 'Point a phone camera at the code to open the show. Put it on flyers, posters or a screen at the venue.' });
 }
+export function shareGiveaway(g) {
+  const prize = g.kind === 'tickets' ? `${g.qtyEach > 1 ? `${g.qtyEach} tickets` : 'a ticket'} to ${g.showTitle}` : g.itemName;
+  const closes = new Date(toMs(g.endsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return shareQr({ url: appLink(`giveaway/${g.id}`), heading: 'Share this giveaway', title: `Win ${prize}`, sub: `From ${g.hostName || 'the host'}. Entries close ${closes}.`,
+    text: `Win ${prize} from ${g.hostName || 'Nightdrive'}. Enter free:`, file: 'giveaway',
+    hint: 'Point a phone camera at the code to open the giveaway and enter. Put it in your story, on flyers or on the screen at a show.' });
+}
 // artists, DJs and event coordinators (artists/{uid}); media creators use kind 'media'
 export function shareProfile(a, id) {
   const media = a.kind === 'media', co = a.kind === 'organizer';

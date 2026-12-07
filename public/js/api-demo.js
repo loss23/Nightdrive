@@ -87,6 +87,7 @@ export const api = {
   messageFans: s(async data => server.messageFans(user(), data)),
   myMessages: async () => uid ? all('messages', m => (m.to || []).includes(uid)).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
   sentMessages: async () => all('messages', m => m.fromId === uid).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
+  getGiveaway: async id => one(`giveaways/${id}`),
   giveawaysFor: async (field, id) => all('giveaways', g => g[field] === id).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
   openGiveaways: async () => all('giveaways', g => g.status === 'open' && toMs(g.endsAt) > Date.now()).sort((a, b) => toMs(a.endsAt) - toMs(b.endsAt)),
   createGiveaway: s(async g => { const id = 'gw_' + rid(); db.put(`giveaways/${id}`, { ...strip(g), hostId: need(), status: 'open', createdAt: Date.now() }); return id; }),

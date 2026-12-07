@@ -124,6 +124,7 @@ export const api = {
   sentMessages: async () => (await many(query(collection(db, 'messages'), where('fromId', '==', need()), limit(100)))).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
 
   // giveaways: a host gives away tickets or merch; fans enter (entries/{uid}); the server draws winners
+  getGiveaway: id => one(`giveaways/${id}`),
   giveawaysFor: async (field, id) => (await many(query(collection(db, 'giveaways'), where(field, '==', id), limit(100)))).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
   openGiveaways: async () => (await many(query(collection(db, 'giveaways'), where('status', '==', 'open'), limit(200)))).filter(g => toMs(g.endsAt) > Date.now()).sort((a, b) => toMs(a.endsAt) - toMs(b.endsAt)),
   createGiveaway: guard(async g => (await addDoc(collection(db, 'giveaways'), { ...strip(g), hostId: need(), status: 'open', createdAt: serverTimestamp() })).id),

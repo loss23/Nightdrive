@@ -76,6 +76,7 @@ const routes = [
   [/^\/studios$/, studios.list],
   [/^\/media$/, media.list],
   [/^\/giveaways$/, gives.list],
+  [/^\/giveaway\/([A-Za-z0-9_-]+)$/, gives.page],
   [/^\/media\/([^/]+)$/, media.creator],
   [/^\/media-desk$/, media.desk],
   [/^\/studio\/([^/]+)$/, studios.studio],

@@ -1174,3 +1174,6 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 @media (max-width: 640px) { .promorow { grid-template-columns: 1fr 1fr; } }
 .ticket.dim .btn { opacity: 1; }
 .msglist .msg { padding: 16px 18px; }
+.givehero { display: grid; gap: 12px; padding: 24px; }
+.givehero .giveimg { width: 100%; max-height: 320px; object-fit: cover; border-radius: var(--r); }
+.givehero .poster { margin: 0; }
