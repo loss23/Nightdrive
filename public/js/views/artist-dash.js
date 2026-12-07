@@ -1,7 +1,7 @@
 // Artist desk: shows (with guest lists and door check-in per show), stats, merch + orders, studio sessions, profile.
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer, cityAutocomplete } from '../ui.js';
 import { toMs, hourLabel, normalizeCode, FEES } from '../logic.js';
-import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFeeHints, sellerPct, breakNote, shareShow } from './parts.js';
+import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFeeHints, sellerPct, breakNote, shareShow, shareProfile } from './parts.js';
 import { scanPanel, doorTab } from './door.js';
 
 const TABS = [['shows', 'Shows'], ['door', 'Door'], ['stats', 'Stats'], ['merch', 'Merch'], ['sessions', 'Sessions'], ['profile', 'Profile']];
@@ -19,11 +19,12 @@ export async function dash(ctx, params) {
   if (ctx.stale()) return;
   const a = ctx.artist;
   ctx.main.innerHTML = String(html`<section class="page">
-    <div class="deskhead"><h1 class="poster tight">${a.name}</h1>${isCoordinator(a) ? html`<span class="chip">Event coordinator</span>` : ''}<a class="linkish" href="#/${isCoordinator(a) ? 'coordinator' : 'artist'}/${ctx.user.uid}">Public page</a></div>
+    <div class="deskhead"><h1 class="poster tight">${a.name}</h1>${isCoordinator(a) ? html`<span class="chip">Event coordinator</span>` : ''}<a class="linkish" href="#/${isCoordinator(a) ? 'coordinator' : 'artist'}/${ctx.user.uid}">Public page</a><button class="btn ghost sm" id="shareMe">Share by QR code</button></div>
     ${!a.payoutsReady ? html`<p class="note">To sell tickets and merch, <a href="#/payouts">set up payouts</a>.</p>` : ''}
     ${['guests', 'checkin'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=door${params.show ? `&show=${params.show}` : ''}">Back to the door page</a>` : tabs(isCoordinator(a) ? CO_TABS : TABS, tab, '#/dash')}
     <div id="tab">${body.html}</div>
   </section>`);
+  $('#shareMe').onclick = () => shareProfile(a, ctx.user.uid);
   body.wire?.(ctx.main);
 }
 

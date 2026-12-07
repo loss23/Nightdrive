@@ -2,7 +2,7 @@
 // Directory (#/media), profile page with portfolio and coverage requests (#/media/:id), and their desk (#/media-desk).
 import { html, $, $$, fmt, toast, busy, avatar, modal, confirmBox, cityAutocomplete, placeFrom, timeAgo } from '../ui.js';
 import { toMs, distanceMiles } from '../logic.js';
-import { field, empty, tabs, photoInput, wirePhotos } from './parts.js';
+import { field, empty, tabs, photoInput, wirePhotos, shareProfile } from './parts.js';
 import { photoDataUrl } from './discover.js';
 
 export const SPECIALTIES = [['photo', 'Photography'], ['video', 'Video'], ['content', 'Social content'], ['design', 'Flyers and design']];
@@ -61,7 +61,7 @@ export async function creator(ctx, params, id) {
         <p class="ameta">${[specList(c) || 'Media creator', c.city].filter(Boolean).join(', ')}</p>
         <p class="${c.available === false ? 'muted' : 'avail'}">${c.available === false ? 'Not taking requests right now' : 'Taking requests'}</p>
         <div class="row">${own ? html`<a class="btn" href="#/media-desk?tab=profile">Edit profile</a><a class="btn ghost" href="#/media-desk">Requests</a>`
-          : c.available === false ? '' : html`<button class="btn" id="ask">Ask ${c.name} to cover a show</button>`}</div>
+          : c.available === false ? '' : html`<button class="btn" id="ask">Ask ${c.name} to cover a show</button>`}<button class="btn ghost" id="shareMe">Share</button></div>
       </div>
     </header>
     ${c.bio || links.length || c.rates ? html`<section class="about" aria-label="About ${c.name}">
@@ -78,6 +78,7 @@ export async function creator(ctx, params, id) {
         ${r.status === 'new' ? html`<button class="linkish" data-withdraw="${r.id}">Withdraw</button>` : ''}</li>`)}</ul>` : ''}
   </section>`);
   $$('.gal-thumb').forEach(b => b.onclick = () => lightbox(work, +b.dataset.i, c.name));
+  $('#shareMe').onclick = () => shareProfile({ ...c, kind: 'media' }, id);
   $('#ask')?.addEventListener('click', () => { if (!ctx.requireUser()) return; askModal(ctx, c); });
   $$('[data-withdraw]').forEach(b => b.onclick = async () => {
     if (!await confirmBox('Withdraw this request?', 'Withdraw', true)) return;
@@ -190,11 +191,12 @@ export async function desk(ctx, params) {
   if (tab === 'profile') body = html`${creatorForm(ctx.creator, 'Save profile')}<p class="hint">Registered as a media creator. <a href="#/me?tab=account">Change what you’re registered as</a></p>`;
 
   ctx.main.innerHTML = String(html`<section class="page">
-    <div class="deskhead"><h1 class="poster tight">Media desk</h1><a class="btn ghost sm" href="#/media/${ctx.user.uid}">View your page</a></div>
+    <div class="deskhead"><h1 class="poster tight">Media desk</h1><a class="btn ghost sm" href="#/media/${ctx.user.uid}">View your page</a><button class="btn ghost sm" id="shareMe">Share by QR code</button></div>
     ${tabs([['requests', `Requests${fresh.length ? ` (${fresh.length})` : ''}`], ['work', `Work (${work.length})`], ['profile', 'Profile']], tab, '#/media-desk')}
     ${body}
   </section>`);
   const back = () => ctx.go(`#/media-desk?tab=${tab}&r=${Date.now()}`);
+  $('#shareMe').onclick = () => shareProfile({ ...ctx.creator, kind: 'media' }, ctx.user.uid);
   if (tab === 'profile') wireCreatorForm(ctx, ctx.main, () => { toast('Profile saved.', 'good'); back(); });
   $$('[data-ans]').forEach(b => b.onclick = () => {
     const yes = b.dataset.ans === 'accepted';

@@ -1,7 +1,7 @@
 // Artists directory, artist page (follow, shows, merch) and the merch cart.
 import { html, $, $$, money, toast, busy, avatar, confirmBox, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs } from '../logic.js';
-import { stubList, followButton, empty, rmpBadge, groupBadges, verifiedMark, inGroup, isCoord, kindLabel, isDj } from './parts.js';
+import { stubList, followButton, empty, rmpBadge, groupBadges, verifiedMark, inGroup, isCoord, kindLabel, isDj, shareProfile } from './parts.js';
 import { groupsModal, banModal } from './admin.js';
 import { isRmp, RMP } from '../brand.js';
 import { addToCart } from '../meta.js';
@@ -147,11 +147,7 @@ export async function coordinator(ctx, params, id) {
 
   </section>`);
   $('#adminBan')?.addEventListener('click', () => banModal(ctx, { uid: a.id, name: a.name, isArtist: true }, () => ctx.go('#/admin?tab=bans')));
-  $('#shareArtist').onclick = async () => {
-    const url = location.href.split('?')[0];
-    if (navigator.share) { try { await navigator.share({ title: a.name, text: `${a.name} on Nightdrive`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-    try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { prompt('Copy this link:', url); }
-  };
+  $('#shareArtist').onclick = () => shareProfile(a, id);
   followButton(ctx, a, $('#follow'));
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/coordinator/${id}?r=${Date.now()}`)));
   $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });
@@ -203,11 +199,7 @@ export async function artist(ctx, params, id) {
 
   wireMerch(ctx, { items: forSale, shop, name: a.name });
   $('#adminBan')?.addEventListener('click', () => banModal(ctx, { uid: a.id, name: a.name, isArtist: true }, () => ctx.go('#/admin?tab=bans')));
-  $('#shareArtist').onclick = async () => {
-    const url = location.href.split('?')[0];
-    if (navigator.share) { try { await navigator.share({ title: a.name, text: `${a.name} on Nightdrive`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-    try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { prompt('Copy this link:', url); }
-  };
+  $('#shareArtist').onclick = () => shareProfile(a, id);
   followButton(ctx, a, $('#follow'));
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/artist/${id}?r=${Date.now()}`)));
   $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });

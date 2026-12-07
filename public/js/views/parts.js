@@ -163,19 +163,18 @@ export const kindLabel = a => a?.kind === 'organizer' ? 'Event coordinator' : a?
 export const isDj = a => a?.kind === 'dj' || !!a?.dj;
 export const coordOnly = ctx => isCoord(ctx) && !ctx.studio;
 
-// ---------- share a show ----------
-// A QR code with the Nightdrive logo for flyers and screens, plus copy and share buttons.
-export const showLink = id => `${location.origin}${location.pathname}#/show/${id}`;
-export async function shareShow(s) {
+// ---------- sharing by QR code ----------
+// A QR code with the Nightdrive logo for flyers, merch tables and screens, plus copy, share and download.
+const appLink = path => `${location.origin}${location.pathname}#/${path}`;
+export const showLink = id => appLink(`show/${id}`);
+async function shareQr({ url, heading, title, sub = '', hint, text, file }) {
   const { qrSvg } = await import('../qr.js');
-  const url = showLink(s.id);
-  const svg = qrSvg(url, { logo: true, label: `QR code for ${s.title}` });
-  const when = new Date(toMs(s.startsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const svg = qrSvg(url, { logo: true, label: `QR code for ${title}` });
   const d = modal(html`<div class="sharebox">
-    <h2 class="h2 flush">Share this show</h2>
-    <p class="muted">${s.title}<br>${when}${s.venue ? `, ${s.venue}` : ''}</p>
+    <h2 class="h2 flush">${heading}</h2>
+    <p class="muted">${title}${sub ? html`<br>${sub}` : ''}</p>
     <div class="shareqr">${raw(svg)}</div>
-    <p class="hint">Point a phone camera at the code to open the show. Put it on flyers, posters or a screen at the venue.</p>
+    <p class="hint">${hint}</p>
     <label class="field"><span class="lbl">Link</span><input id="shareUrl" readonly value="${url}"></label>
     <div class="row wrap">
       <button class="btn" id="copyLink">Copy link</button>
@@ -185,7 +184,7 @@ export async function shareShow(s) {
     </div></div>`);
   d.querySelector('#shareUrl').onfocus = e => e.target.select();
   d.querySelector('#copyLink').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { d.querySelector('#shareUrl').select(); } };
-  d.querySelector('#nativeShare')?.addEventListener('click', async () => { try { await navigator.share({ title: s.title, text: `${s.title}, ${when}`, url }); } catch { /* cancelled */ } });
+  d.querySelector('#nativeShare')?.addEventListener('click', async () => { try { await navigator.share({ title, text, url }); } catch { /* cancelled */ } });
   d.querySelector('#dlQr').onclick = async () => {
     // a big PNG, ready to print: the code on white with room around it
     const img = new Image();
@@ -196,7 +195,21 @@ export async function shareShow(s) {
     URL.revokeObjectURL(img.src);
     const a = document.createElement('a');
     a.href = c.toDataURL('image/png');
-    a.download = `${String(s.title).replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'show'}-qr.png`;
+    a.download = `${String(title).replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || file}-qr.png`;
     document.body.append(a); a.click(); a.remove();
   };
+}
+export function shareShow(s) {
+  const when = new Date(toMs(s.startsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return shareQr({ url: showLink(s.id), heading: 'Share this show', title: s.title, sub: `${when}${s.venue ? `, ${s.venue}` : ''}`, text: `${s.title}, ${when}`, file: 'show',
+    hint: 'Point a phone camera at the code to open the show. Put it on flyers, posters or a screen at the venue.' });
+}
+// artists, DJs and event coordinators (artists/{uid}); media creators use kind 'media'
+export function shareProfile(a, id) {
+  const media = a.kind === 'media', co = a.kind === 'organizer';
+  const what = media ? 'media creator' : co ? 'event coordinator' : a.kind === 'dj' ? 'DJ' : 'artist';
+  return shareQr({ url: appLink(`${media ? 'media' : co ? 'coordinator' : 'artist'}/${id}`), heading: `Share this ${what}`, title: a.name, sub: [a.genre, a.hood || a.city].filter(Boolean).join(', '),
+    text: `${a.name} on Nightdrive`, file: 'profile',
+    hint: media ? 'Point a phone camera at the code to see their work. Put it on business cards or your camera bag.'
+      : `Point a phone camera at the code to open the page and follow. Put it on merch tables, flyers or the screen during ${co ? 'your events' : 'your set'}.` });
 }
