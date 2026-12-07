@@ -78,6 +78,7 @@ const routes = [
   [/^\/studios$/, studios.list],
   [/^\/media$/, media.list],
   [/^\/giveaways$/, gives.list],
+  [/^\/groups$/, groups.list],
   [/^\/giveaway\/([A-Za-z0-9_-]+)$/, gives.page],
   [/^\/media\/([^/]+)$/, media.creator],
   [/^\/media-desk$/, media.desk],
@@ -112,7 +113,7 @@ const routes = [
 
 function renderNav() {
   const co = coordOnly(ctx); // coordinators: events, artists and shows only
-  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media'], ['#/studios', 'Studios']];
+  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media'], ['#/studios', 'Studios']];
   if (ctx.user && !co) links.push(['#/forum', 'Forum']);
   if (ctx.artist) links.push(['#/dash', 'Desk']);
   else if (ctx.studio) links.push(['#/studio-dash', 'Desk']);

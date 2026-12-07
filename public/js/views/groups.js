@@ -8,11 +8,29 @@ import { merchSection, wireMerch } from './people.js';
 import { isGroupAdmin } from './groupmanage.js';
 
 
+// #/groups: every group
+export async function list(ctx) {
+  const groups = ctx.groups.filter(g => !g.hidden);
+  const [counts, creators] = await Promise.all([Promise.all(groups.map(g => ctx.api.groupMembers(g.id).then(m => m.length).catch(() => null))), ctx.api.listCreators().catch(() => [])]);
+  if (ctx.stale()) return;
+  const media = new Set(creators.filter(c => c.groupId).map(c => c.groupId));
+  ctx.main.innerHTML = String(html`<section class="page">
+    <div class="deskhead"><h1 class="poster tight">Groups</h1>${ctx.artist && ctx.artist.kind !== 'organizer' ? html`<a class="btn ghost" href="#/groups/new">Start a group</a>` : ''}</div>
+    <p class="lede">Crews, labels and collectives on Nightdrive. Follow one to see all of its shows.</p>
+    ${groups.length ? html`<ul class="groupdir">${groups.map((g, i) => { const color = /^#[0-9a-f]{3,8}$/i.test(g.color || '') ? g.color : '#a875ff'; return html`<li><a class="card grouprow" href="#/group/${g.id}" style="--gc:${color}">
+        ${g.logoURL ? html`<img class="glogo" src="${g.logoURL}" alt="">` : html`<span class="glogo dot"></span>`}
+        <span class="gtext"><b>${g.name}</b>${g.fullName ? html`<span class="muted">${g.fullName}</span>` : ''}
+          ${g.description ? html`<span class="small">${g.description.length > 140 ? g.description.slice(0, 137).trimEnd() + '…' : g.description}</span>` : ''}
+          <span class="small muted">${counts[i] != null ? `${counts[i]} artist${counts[i] === 1 ? '' : 's'}` : ''}${media.has(g.id) ? ', offers media services' : ''}</span></span></a></li>`; })}</ul>`
+      : empty('No groups yet.', ctx.artist && ctx.artist.kind !== 'organizer' ? html`<a class="btn" href="#/groups/new">Start one</a>` : '')}
+  </section>`);
+}
+
 export async function page(ctx, params, id) {
   const g = await ctx.api.getGroup(id);
   if (!g) throw new Error('This group doesn’t exist.');
-  const [members, merch, fans, follows] = await Promise.all([ctx.api.groupMembers(id), ctx.api.groupMerch(id).catch(() => []),
-    ctx.api.groupFollowerCount(id).catch(() => 0), ctx.user ? ctx.api.myFollows().catch(() => []) : []]);
+  const [members, merch, fans, follows, mediaProfile] = await Promise.all([ctx.api.groupMembers(id), ctx.api.groupMerch(id).catch(() => []),
+    ctx.api.groupFollowerCount(id).catch(() => 0), ctx.user ? ctx.api.myFollows().catch(() => []) : [], ctx.api.getCreator(`g_${id}`).catch(() => null)]);
   let following = follows.some(f => f.groupId === id);
   const forSale = merch.filter(m => m.active !== false);
   const shop = g.shopify?.domain && g.shopify?.token ? g.shopify : null;
@@ -30,7 +48,7 @@ export async function page(ctx, params, id) {
       <div><h1 class="poster tight">${g.name}</h1>
         ${g.fullName ? html`<p class="muted">${g.fullName}</p>` : ''}
         <ul class="astats"><li><b id="gfans">${fans}</b> <span id="gfansL">fan${fans === 1 ? '' : 's'}</span></li><li><b>${members.length}</b> artist${members.length === 1 ? '' : 's'}</li><li><b>${shows.length}</b> upcoming show${shows.length === 1 ? '' : 's'}</li></ul>
-        <div class="row"><button class="btn" id="gfollow" hidden></button><button class="btn ghost" id="gshare">Share</button>${isGroupAdmin(ctx, g) ? html`<a class="btn ghost" href="#/group/${id}/manage">Manage</a>` : ''}${g.site ? html`<a class="btn ghost" href="${g.site.replace(/^https?:\/\/loss23\.github\.io\/RMPro\/?/i, 'https://remmed.io/')}" target="_blank" rel="noopener">Visit the ${g.name} site</a>` : ''}
+        <div class="row"><button class="btn" id="gfollow" hidden></button><button class="btn ghost" id="gshare">Share</button>${mediaProfile && !mediaProfile.retired ? html`<a class="btn ghost" href="#/media/g_${id}">Media services</a>` : ''}${isGroupAdmin(ctx, g) ? html`<a class="btn ghost" href="#/group/${id}/manage">Manage</a>` : ''}${g.site ? html`<a class="btn ghost" href="${g.site.replace(/^https?:\/\/loss23\.github\.io\/RMPro\/?/i, 'https://remmed.io/')}" target="_blank" rel="noopener">Visit the ${g.name} site</a>` : ''}
           ${member && ctx.artist && g.ownerId !== ctx.user?.uid ? html`<button class="btn ghost" id="leaveG">Leave group</button>` : ''}</div>
       </div>
     </header>

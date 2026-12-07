@@ -11,6 +11,8 @@ const specList = c => (c.specialties || []).map(specName).join(', ');
 const MAX_WORK = 12;
 const REQ = { new: 'New', accepted: 'Accepted', declined: 'Declined', withdrawn: 'Withdrawn' };
 const reqChip = st => html`<span class="chip req-${st}">${REQ[st] || st}</span>`;
+const groupAdmin = (ctx, gid) => !!ctx.user && (ctx.isAdmin || (ctx.groupMap[gid]?.admins || []).includes(ctx.user.uid));
+const editHref = (c, id, tab) => c.groupId ? `#/group/${c.groupId}/manage?tab=media` : `#/media-desk?tab=${tab}`;
 const linkList = c => String(c.links || '').split(/[\s,]+/).filter(l => /^https?:\/\//.test(l)).map(l => { try { return new URL(l); } catch { return null; } }).filter(Boolean);
 
 // ---------- directory ----------
@@ -37,7 +39,7 @@ export async function list(ctx, params) {
       .map(c => ({ c, d: distanceMiles(loc, c) }))
       .sort((a, b) => (b.c.available !== false) - (a.c.available !== false) || (a.d ?? 1e9) - (b.d ?? 1e9));
     $('#roster').innerHTML = hits.length ? String(html`${hits.map(({ c, d }) => html`<li><a href="#/media/${c.id}">${avatar(c.name, c.photoURL)}<span><b>${c.name}</b>
-        <span class="muted">${[specList(c), c.city, d != null ? fmt.miles(d) : ''].filter(Boolean).join(', ')}</span>${c.available === false ? html`<span class="small muted">Not taking requests right now</span>` : ''}</span></a></li>`)}`)
+        <span class="muted">${[c.groupId ? 'Group' : '', specList(c), c.city, d != null ? fmt.miles(d) : ''].filter(Boolean).join(', ')}</span>${c.available === false ? html`<span class="small muted">Not taking requests right now</span>` : ''}</span></a></li>`)}`)
       : String(html`<li class="empty">${creators.length ? 'No one matches. Try another filter.' : 'No media creators have joined yet.'}</li>`);
   };
   $('#q').oninput = draw;
@@ -48,19 +50,19 @@ export async function list(ctx, params) {
 // ---------- profile page ----------
 export async function creator(ctx, params, id) {
   const c = await ctx.api.getCreator(id);
-  if (!c || (c.retired && ctx.user?.uid !== id) || (c.hidden && !ctx.isAdmin)) throw new Error('This media profile isn’t available.');
-  const [work, mine] = await Promise.all([ctx.api.listCreatorWork(id), ctx.user && ctx.user.uid !== id ? ctx.api.mediaRequestsFromMe(id).catch(() => []) : []]);
+  const own = ctx.user?.uid === id || (!!c?.groupId && groupAdmin(ctx, c.groupId));
+  if (!c || (c.retired && !own) || (c.hidden && !ctx.isAdmin)) throw new Error('This media profile isn’t available.');
+  const [work, mine] = await Promise.all([ctx.api.listCreatorWork(id), ctx.user && !own ? ctx.api.mediaRequestsFromMe(id).catch(() => []) : []]);
   if (ctx.stale()) return;
-  const own = ctx.user?.uid === id;
   const links = linkList(c);
   ctx.main.innerHTML = String(html`<section class="page artistpage">
     <header class="profile">
       ${avatar(c.name, c.photoURL, 'xl')}
       <div>
         <h1 class="poster tight">${c.name}</h1>
-        <p class="ameta">${[specList(c) || 'Media creator', c.city].filter(Boolean).join(', ')}</p>
+        <p class="ameta">${[specList(c) || 'Media creator', c.city].filter(Boolean).join(', ')}${c.groupId && ctx.groupMap[c.groupId] ? html` <a class="pill" href="#/group/${c.groupId}">Group: ${ctx.groupMap[c.groupId].name}</a>` : ''}</p>
         <p class="${c.available === false ? 'muted' : 'avail'}">${c.available === false ? 'Not taking requests right now' : 'Taking requests'}</p>
-        <div class="row">${own ? html`<a class="btn" href="#/media-desk?tab=profile">Edit profile</a><a class="btn ghost" href="#/media-desk">Requests</a>`
+        <div class="row">${own ? html`<a class="btn" href="${editHref(c, id, 'profile')}">Edit profile</a><a class="btn ghost" href="${editHref(c, id, 'requests')}">Requests</a>`
           : c.available === false ? '' : html`<button class="btn" id="ask">Ask ${c.name} to cover a show</button>`}<button class="btn ghost" id="shareMe">Share</button></div>
       </div>
     </header>
@@ -71,7 +73,7 @@ export async function creator(ctx, params, id) {
     </section>` : ''}
     <h2 class="h2">Work</h2>
     ${work.length ? html`<ul class="gal">${work.map((w, i) => html`<li><button class="gal-thumb" data-i="${i}" aria-label="Open picture ${i + 1} of ${work.length}"><img src="${w.photo}" alt="${w.caption || `Work by ${c.name}`}" loading="lazy" decoding="async"></button></li>`)}</ul>`
-      : empty(own ? 'Add your best shots so people can see your style.' : 'No work posted yet.', own ? html`<a class="btn" href="#/media-desk?tab=work">Add work</a>` : '')}
+      : empty(own ? 'Add your best shots so people can see your style.' : 'No work posted yet.', own ? html`<a class="btn" href="${editHref(c, id, 'work')}">Add work</a>` : '')}
     ${mine.length ? html`<h2 class="h2">Your requests to ${c.name}</h2>
       <ul class="plain reqlist">${mine.map(r => html`<li class="card"><div class="row between"><b>${specName(r.kind)} on ${fmt.dayOf(r.date)}</b>${reqChip(r.status)}</div>
         ${r.showTitle ? html`<p class="small muted">${r.showTitle}</p>` : ''}${r.reply ? html`<p class="small">“${r.reply}”</p>` : ''}
@@ -120,7 +122,7 @@ async function askModal(ctx, c) {
       const v = Object.fromEntries(new FormData(f));
       const show = shows.find(s => s.id === v.showId);
       await ctx.api.sendMediaRequest({ toId: c.id, toName: c.name, kind: v.kind, date: v.date, message: v.message.trim(), contact: v.contact.trim(),
-        fromName: ctx.artist?.name || ctx.profile?.name || ctx.user.name || '', showId: show?.id || '', showTitle: show ? show.title.slice(0, 80) : '' });
+        fromName: ctx.artist?.name || ctx.profile?.name || ctx.user.name || '', showId: show?.id || '', showTitle: show ? show.title.slice(0, 80) : '', ...(c.groupId ? { toGroup: c.groupId } : {}) });
       d.close();
       toast(`Sent. ${c.name} will get back to you.`, 'good');
       ctx.go(`#/media/${c.id}?r=${Date.now()}`);
@@ -143,7 +145,8 @@ export function creatorForm(c = {}, cta = 'Save') {
     <div class="row end"><button class="btn">${cta}</button></div>
   </form>`;
 }
-export function wireCreatorForm(ctx, root, done) {
+// groupId: saving a group's media profile (its admins); current: the saved profile, if any
+export function wireCreatorForm(ctx, root, done, { groupId = '', current = ctx.creatorDoc } = {}) {
   const f = $('#creatorForm', root);
   wirePhotos(root, ctx);
   cityAutocomplete(f.city, p => { f.city.value = p.city; });
@@ -156,10 +159,10 @@ export function wireCreatorForm(ctx, root, done) {
       const city = String(v.get('city') || '').trim();
       // the city's location (about a kilometer) lets people sort by distance
       let geo = {};
-      if (city && city !== ctx.creatorDoc?.city) { const g = await placeFrom(f.city).catch(() => null); if (g) geo = { lat: Math.round(g.lat * 100) / 100, lng: Math.round(g.lng * 100) / 100 }; }
+      if (city && city !== current?.city) { const g = await placeFrom(f.city).catch(() => null); if (g) geo = { lat: Math.round(g.lat * 100) / 100, lng: Math.round(g.lng * 100) / 100 }; }
       await ctx.api.saveCreator({ name: String(v.get('name')).trim(), specialties, city, bio: String(v.get('bio')).trim(), rates: String(v.get('rates')).trim(),
-        links: String(v.get('links')).trim(), photoURL: v.get('photoURL') || '', available: v.get('available') === 'on', ...geo });
-      await ctx.refresh();
+        links: String(v.get('links')).trim(), photoURL: v.get('photoURL') || '', available: v.get('available') === 'on', ...geo }, groupId);
+      if (!groupId) await ctx.refresh();
       done();
     });
   };
@@ -213,4 +216,58 @@ export async function desk(ctx, params) {
     if (added) { toast(`${added} picture${added > 1 ? 's' : ''} added.`, 'good'); back(); }
   };
   $$('.gal-del').forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.deleteCreatorWork(b.dataset.del); back(); }));
+}
+
+// ---------- a group's media profile (group Manage, Media tab) ----------
+// Group admins run it together: profile, work and the coverage requests sent to the group.
+export async function groupMediaTab(ctx, params, g) {
+  const id = `g_${g.id}`, back = `#/group/${g.id}/manage?tab=media`;
+  const c = await ctx.api.getCreator(id);
+  const [reqs, work] = c ? await Promise.all([ctx.api.mediaRequestsToGroup(g.id).catch(() => []), ctx.api.listCreatorWork(id)]) : [[], []];
+  const fresh = reqs.filter(r => r.status === 'new');
+  const sorted = [...fresh.sort((a, b) => a.date.localeCompare(b.date)), ...reqs.filter(r => r.status !== 'new').sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt))];
+  if (!c) return {
+    html: html`<div class="card"><h2 class="h2 flush">Offer media services as ${g.name}</h2>
+        <p class="muted">Photography, video, social content or flyers: give ${g.name} a media profile. It’s listed on the Media page, people can send ${g.name} coverage requests, and every group admin can answer them.</p></div>
+      ${creatorForm({ name: g.name, photoURL: g.logoURL || '', bio: g.description || '' }, 'Start the media profile')}`,
+    wire(root) { wireCreatorForm(ctx, root, () => { toast(`${g.name} is listed on the Media page.`, 'good'); ctx.go(`${back}&r=${Date.now()}`); }, { groupId: g.id, current: null }); },
+  };
+  return {
+    html: html`<div class="row"><a class="btn ghost sm" href="#/media/${id}">View the media page</a><button class="btn ghost sm" id="shareMedia">Share by QR code</button></div>
+      <h2 class="h2">Requests${fresh.length ? ` (${fresh.length} new)` : ''}</h2>
+      ${sorted.length ? html`<ul class="plain reqlist">${sorted.map(r => html`<li class="card">
+          <div class="row between"><b>${specName(r.kind)} on ${fmt.dayOf(r.date)}</b>${reqChip(r.status)}</div>
+          <p class="small muted">From ${r.fromName || 'someone'}${r.showTitle ? html`, for <a href="#/show/${r.showId}">${r.showTitle}</a>` : ''}, ${timeAgo(r.createdAt)}</p>
+          <p class="prose">${r.message}</p>
+          <p class="small">Reach them: ${/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.contact) ? html`<a href="mailto:${r.contact}">${r.contact}</a>` : r.contact}</p>
+          ${r.reply ? html`<p class="small muted">${g.name} replied: “${r.reply}”</p>` : ''}
+          ${r.status === 'new' ? html`<div class="row"><button class="btn sm" data-ans="accepted" data-id="${r.id}">Accept</button><button class="btn ghost sm" data-ans="declined" data-id="${r.id}">Decline</button></div>` : ''}
+        </li>`)}</ul>` : html`<p class="muted">No requests yet. People find ${g.name} on the Media page.</p>`}
+      <h2 class="h2">Work (${work.length})</h2>
+      <p class="muted">Up to ${MAX_WORK} pictures: stills, frames from videos, flyers.</p>
+      <label class="btn" ${work.length >= MAX_WORK ? 'hidden' : ''}>Add pictures<input type="file" accept="image/*" multiple hidden id="addWork"></label>
+      ${work.length ? html`<ul class="gal">${work.map((w, i) => html`<li><img src="${w.photo}" alt="${w.caption || `Picture ${i + 1}`}" loading="lazy"><button class="gal-del" data-del="${w.id}" aria-label="Delete picture ${i + 1}">Delete</button></li>`)}</ul>` : ''}
+      <h2 class="h2">Media profile</h2>
+      ${creatorForm(c, 'Save profile')}`,
+    wire(root) {
+      const reload = () => ctx.go(`${back}&r=${Date.now()}`);
+      $('#shareMedia', root).onclick = () => shareProfile({ ...c, kind: 'media' }, id);
+      wireCreatorForm(ctx, root, () => { toast('Media profile saved.', 'good'); reload(); }, { groupId: g.id, current: c });
+      $$('[data-ans]', root).forEach(b => b.onclick = () => {
+        const yes = b.dataset.ans === 'accepted';
+        const d = modal(html`<form class="form" id="ansf"><h2 class="h2 flush">${yes ? 'Accept' : 'Decline'} this request</h2>
+          ${field('Note for them (optional)', html`<textarea name="reply" rows="3" maxlength="500"></textarea>`)}
+          <div class="row end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">${yes ? 'Accept' : 'Decline'}</button></div></form>`);
+        $('#ansf', d).onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await ctx.api.answerMediaRequest(b.dataset.id, b.dataset.ans, e.target.reply.value.trim()); d.close(); toast(yes ? 'Accepted. Reach out to set it up.' : 'Declined.', 'good'); reload(); }); };
+      });
+      const input = $('#addWork', root);
+      if (input) input.onchange = async () => {
+        const files = [...input.files].filter(f => f.type.startsWith('image/')).slice(0, MAX_WORK - work.length);
+        let added = 0;
+        for (const file of files) { try { await ctx.api.addCreatorWork(await photoDataUrl(file), '', g.id); added++; } catch (e) { toast(e.message, 'bad'); } }
+        if (added) { toast(`${added} picture${added > 1 ? 's' : ''} added.`, 'good'); reload(); }
+      };
+      $$('.gal-del', root).forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.deleteCreatorWork(b.dataset.del); reload(); }));
+    },
+  };
 }

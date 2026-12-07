@@ -453,34 +453,46 @@ service cloud.firestore {
     }
 
     // Media creators (photographers, videographers, content creators): public profiles, edited by their owner
+    // A group can have a media profile too: the document id is 'g_' + the group id, edited by the group's admins.
+    function groupCreator(id) {
+      return signedIn() && 'groupId' in incoming() && incoming().groupId is string && incoming().groupId.size() > 0
+        && id == 'g_' + incoming().groupId && isGroupAdmin(incoming().groupId)
+        && (resource == null || resource.data.get('groupId', '') == incoming().groupId);
+    }
     match /creators/{uid} {
       allow read: if true;
-      allow create: if isMe(uid) && lacks(['hidden', 'verified']) && validCreator();
-      allow update: if isMe(uid) && untouched(['hidden', 'verified']) && validCreator();
+      allow create: if ((isMe(uid) && lacks(['groupId'])) || groupCreator(uid)) && lacks(['hidden', 'verified']) && validCreator();
+      allow update: if ((isMe(uid) && lacks(['groupId'])) || groupCreator(uid)) && untouched(['hidden', 'verified']) && validCreator();
       allow delete: if false;
     }
     // their portfolio: one picture per document, like event pictures
     match /creatorWork/{id} {
       allow read: if true;
-      allow create: if signedIn() && incoming().creatorId == request.auth.uid
-        && exists(/databases/$(database)/documents/creators/$(request.auth.uid))
-        && incoming().photo is string && incoming().photo.size() <= 350000
-        && optText('caption', 200) && incoming().keys().hasOnly(['creatorId', 'photo', 'caption', 'at']);
-      allow delete: if signedIn() && (resource.data.creatorId == request.auth.uid || isAdmin());
+      allow create: if signedIn() && incoming().photo is string && incoming().photo.size() <= 350000 && optText('caption', 200)
+        && exists(/databases/$(database)/documents/creators/$(incoming().creatorId))
+        && ((incoming().creatorId == request.auth.uid && incoming().keys().hasOnly(['creatorId', 'photo', 'caption', 'at']))
+          // a group's media profile: its admins post the work
+          || ('groupId' in incoming() && incoming().groupId is string && incoming().groupId.size() > 0 && incoming().creatorId == 'g_' + incoming().groupId
+            && isGroupAdmin(incoming().groupId) && incoming().keys().hasOnly(['creatorId', 'groupId', 'photo', 'caption', 'at'])));
+      allow delete: if signedIn() && (resource.data.creatorId == request.auth.uid || isAdmin()
+        || (resource.data.get('groupId', '') != '' && isGroupAdmin(resource.data.groupId)));
     }
     // Requests to cover a show: seen only by who sent it and the creator. The creator accepts or declines;
     // the sender can withdraw.
     match /mediaRequests/{id} {
-      allow read: if signedIn() && (resource.data.fromId == request.auth.uid || resource.data.toId == request.auth.uid);
+      // toGroup: the request went to a group's media profile, so the group's admins see and answer it
+      allow read: if signedIn() && (resource.data.fromId == request.auth.uid || resource.data.toId == request.auth.uid
+        || (resource.data.get('toGroup', '') != '' && isGroupAdmin(resource.data.toGroup)));
       allow create: if signedIn() && incoming().fromId == request.auth.uid && incoming().toId != request.auth.uid
         && exists(/databases/$(database)/documents/creators/$(incoming().toId))
+        && incoming().get('toGroup', '') == get(/databases/$(database)/documents/creators/$(incoming().toId)).data.get('groupId', '')
         && incoming().status == 'new' && incoming().kind in ['photo', 'video', 'content', 'design']
         && incoming().date is string && incoming().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && isText(incoming().message, 1500) && incoming().message.size() > 0 && isText(incoming().contact, 120)
         && optText('fromName', 80) && optText('toName', 80) && optText('showId', 64) && optText('showTitle', 80)
-        && incoming().keys().hasOnly(['fromId', 'fromName', 'toId', 'toName', 'kind', 'date', 'message', 'contact', 'showId', 'showTitle', 'status', 'createdAt']);
+        && incoming().keys().hasOnly(['fromId', 'fromName', 'toId', 'toName', 'kind', 'date', 'message', 'contact', 'showId', 'showTitle', 'toGroup', 'status', 'createdAt']);
       allow update: if signedIn() && (
-          (resource.data.toId == request.auth.uid && onlyChanged(['status', 'reply', 'respondedAt'])
+          ((resource.data.toId == request.auth.uid || (resource.data.get('toGroup', '') != '' && isGroupAdmin(resource.data.toGroup))) && onlyChanged(['status', 'reply', 'respondedAt'])
             && incoming().status in ['accepted', 'declined'] && optText('reply', 500))
           || (resource.data.fromId == request.auth.uid && onlyChanged(['status']) && resource.data.status == 'new' && incoming().status == 'withdrawn'));
       allow delete: if false;

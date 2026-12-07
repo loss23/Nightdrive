@@ -65,12 +65,14 @@ export const api = {
   // media creators (photographers, videographers, content creators), their portfolio pictures and coverage requests
   getCreator: id => one(`creators/${id}`),
   listCreators: async () => (await many(query(collection(db, 'creators'), limit(500)))).filter(c => !c.hidden && !c.retired).sort((a, b) => a.name.localeCompare(b.name)),
-  saveCreator: guard(async data => setDoc(doc(db, 'creators', need()), strip(data), { merge: true })),
+  // a group's media profile is creators/g_<groupId>, saved by its admins (groupId set)
+  saveCreator: guard(async (data, groupId = '') => setDoc(doc(db, 'creators', groupId ? `g_${groupId}` : need()), { ...strip(data), ...(groupId ? { groupId } : {}) }, { merge: true })),
   listCreatorWork: async id => (await many(query(collection(db, 'creatorWork'), where('creatorId', '==', id)))).sort((a, b) => toMs(a.at) - toMs(b.at)),
-  addCreatorWork: guard(async (photo, caption = '') => (await addDoc(collection(db, 'creatorWork'), { creatorId: need(), photo, caption, at: serverTimestamp() })).id),
+  addCreatorWork: guard(async (photo, caption = '', groupId = '') => (await addDoc(collection(db, 'creatorWork'), { creatorId: groupId ? `g_${groupId}` : need(), ...(groupId ? { groupId } : {}), photo, caption, at: serverTimestamp() })).id),
   deleteCreatorWork: guard(id => deleteDoc(doc(db, 'creatorWork', id))),
   sendMediaRequest: guard(async r => (await addDoc(collection(db, 'mediaRequests'), { ...r, fromId: need(), status: 'new', createdAt: serverTimestamp() })).id),
   mediaRequestsToMe: async () => many(query(collection(db, 'mediaRequests'), where('toId', '==', need()))),
+  mediaRequestsToGroup: async gid => many(query(collection(db, 'mediaRequests'), where('toGroup', '==', gid))),
   mediaRequestsFromMe: async toId => (await many(query(collection(db, 'mediaRequests'), where('fromId', '==', need())))).filter(r => !toId || r.toId === toId).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
   answerMediaRequest: guard((id, status, reply = '') => updateDoc(doc(db, 'mediaRequests', id), { status, reply, respondedAt: serverTimestamp() })),
   withdrawMediaRequest: guard(id => updateDoc(doc(db, 'mediaRequests', id), { status: 'withdrawn' })),
