@@ -156,7 +156,8 @@ async function render(canvas, s, st, photo) {
   const titleBottom = y + tf.size * F.lh * tf.lines.length;
 
   const ink = backdrop(g, W, H, st, col, photo, { horizon: dateTop - (story ? 46 : 34), sunTop: titleBottom + extraH + 24 });
-  const accent = ink.dark ? '#120826' : col[0];
+  // on a bold color background the accent color is the background, so write in the ink instead
+  const onColor = st.style === 'bold', accent = onColor ? ink.ink : col[0];
   g.textBaseline = 'alphabetic';
   if (hf) { g.font = `600 ${hf.size}px ${BODY}`; g.fillStyle = accent; write(hf.lines[0], X, top + hf.size); }
   g.font = F.css(tf.size); g.fillStyle = ink.ink;
@@ -195,7 +196,7 @@ async function render(canvas, s, st, photo) {
   if (df) {
     g.font = F.css(df.size); g.textAlign = 'left';
     const full = g.measureText(dateLine).width, x0 = center ? (W - full) / 2 : pad - 2;
-    g.fillStyle = ink.dark ? ink.ink : grad(g, x0, 0, x0 + g.measureText(when).width, 0, ['#ffd447', col[0]]);
+    g.fillStyle = onColor ? ink.ink : grad(g, x0, 0, x0 + g.measureText(when).width, 0, ['#ffd447', col[0]]);
     g.fillText(when, x0, wy);
     if (t.time) { g.fillStyle = ink.ink; g.fillText(up(t.time), x0 + g.measureText(when ? `${when}  ` : '').width, wy); }
   }
