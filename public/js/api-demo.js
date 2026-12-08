@@ -90,6 +90,7 @@ export const api = {
   joinWaitlist: s(async (showId, qty) => server.joinWaitlist(user(), { showId, qty })),
   leaveWaitlist: s(async showId => server.leaveWaitlist(user(), { showId })),
   offerWaitlist: s(async (showId, count, hours) => server.offerWaitlist(user(), { showId, count, hours })),
+  calendarLink: s(async (reset = false) => server.calendarLink(user(), { reset })),
   myWaitlist: async () => uid ? all('waitlist', w => w.uid === uid && ['waiting', 'offered'].includes(w.status)) : [],
   myWaitSpot: async showId => uid ? one(`waitlist/${showId}_${uid}`) : null,
   waitlistFor: async showId => all('waitlist', w => w.showId === showId && w.artistId === need()).sort((a, b) => a.at - b.at),

@@ -1,4 +1,5 @@
 // Fans: shows near me, and the show page with tickets.
+import * as cal from './calendar.js';
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY } from '../logic.js';
 import { setTimesBlock } from './settimes.js';
@@ -276,6 +277,7 @@ export async function show(ctx, params, id) {
           <button class="btn ghost" id="ics">Add to calendar</button>
           ${!past && s.status !== 'cancelled' && !myT.length ? html`<span id="keen"></span>` : ''}
           ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="inviteBtn">Invite friends</button>` : ''}
+          ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="calBtn">Add to calendar</button>` : ''}
           ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : html`<span id="follow"></span>`}
           ${canPics ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
           ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
@@ -334,6 +336,7 @@ export async function show(ctx, params, id) {
   inviteBanner(ctx, $('#invBanner'), { ...s, id });
   interestedButton(ctx, $('#keen'), { ...s, id });
   $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));
+  $('#calBtn')?.addEventListener('click', () => cal.addShow({ ...s, id }));
   showReviews(ctx, $('#reviews'), { ...s, id }, myT).then(() => { if (params.review) $('#reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   const form = $('#buy');
   if (form) {

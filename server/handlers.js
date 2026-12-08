@@ -1210,6 +1210,57 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { code: newCode, showId: tr.showId };
   }
 
+  // ---------- calendar feeds ----------
+  // Each person gets a private feed address (/cal/<key>.ics) with their tickets and the artists and groups they
+  // follow. The key is the only thing that unlocks it; making a new one stops the old address working.
+  async function calendarLink(user, { reset = false } = {}) {
+    if (!user) fail('unauthenticated', 'Sign in first.');
+    const ref = db.doc(`calendars/${user.uid}`), cur = await ref.get();
+    if (cur.exists && cur.data().key && !reset) return { key: cur.data().key };
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', bytes = new Uint8Array(28);
+    (globalThis.crypto?.getRandomValues ? globalThis.crypto.getRandomValues(bytes) : bytes.forEach((_, i) => { bytes[i] = Math.floor(rand() * 256); }));
+    let key = ''; bytes.forEach(b => { key += abc[b % abc.length]; });
+    await ref.set({ key, createdAt: ts() });
+    return { key };
+  }
+  // kind: 'me' (id is a feed key), 'artist' or 'group'. Returns { name, shows: [{ ...show, id, mine }] } or null.
+  async function calendarFeed(kind, id) {
+    const from = now() - 30 * 86400e3, to = now() + 400 * 86400e3;
+    const ok = s => s && !s.hidden && L.isAnnounced(s, now()) && L.toMs(s.startsAt) >= from && L.toMs(s.startsAt) <= to;
+    const docs = async q => (await q.get()).docs.map(d => ({ ...d.data(), id: d.id }));
+    const byId = new Map();
+    const add = (list, mine = false) => list.filter(ok).forEach(s => { const had = byId.get(s.id); byId.set(s.id, { ...s, mine: mine || had?.mine || false }); });
+    // shows an artist hosts, plus the ones they're on the lineup for
+    const artistShows = async aid => {
+      const [own, lu] = await Promise.all([docs(db.collection('shows').where('artistId', '==', aid)), docs(db.collection('lineup').where('artistId', '==', aid).where('status', '==', 'accepted'))]);
+      const guest = await Promise.all(lu.filter(l => L.toMs(l.startsAt) >= from).slice(0, 30).map(async l => { const d = await db.doc(`shows/${l.showId}`).get(); return d.exists ? { ...d.data(), id: d.id } : null; }));
+      return [...own, ...guest.filter(Boolean)];
+    };
+    if (kind === 'artist') {
+      const a = await db.doc(`artists/${id}`).get();
+      if (!a.exists || a.data().hidden || a.data().retired) return null;
+      add(await artistShows(id));
+      return { name: `${a.data().name} on Nightdrive`, shows: [...byId.values()] };
+    }
+    if (kind === 'group') {
+      const g = await db.doc(`groups/${id}`).get();
+      if (!g.exists || g.data().hidden) return null;
+      add(await docs(db.collection('shows').where('hostGroup', '==', id)));
+      return { name: `${g.data().name} on Nightdrive`, shows: [...byId.values()] };
+    }
+    if (!/^[A-Za-z0-9]{20,40}$/.test(id || '')) return null;
+    const cal = (await db.collection('calendars').where('key', '==', id).get()).docs[0];
+    if (!cal) return null;
+    const uid = cal.id;
+    const [tix, follows] = await Promise.all([docs(db.collection('tickets').where('fanId', '==', uid)), docs(db.collection('follows').where('fanId', '==', uid))]);
+    const showIds = [...new Set(tix.filter(t => !['refunded', 'void', 'transferred'].includes(t.status)).map(t => t.showId))].slice(0, 60);
+    add((await Promise.all(showIds.map(async sid => { const d = await db.doc(`shows/${sid}`).get(); return d.exists ? { ...d.data(), id: d.id } : null; }))).filter(Boolean), true);
+    const artists = [...new Set(follows.map(f => f.artistId).filter(Boolean))].slice(0, 40), groups = [...new Set(follows.map(f => f.groupId).filter(Boolean))].slice(0, 20);
+    const lists = await Promise.all([...artists.map(artistShows), ...groups.map(g => docs(db.collection('shows').where('hostGroup', '==', g)))]);
+    lists.forEach(l => add(l.filter(s => s.status !== 'cancelled')));
+    return { name: 'My Nightdrive shows', shows: [...byId.values()] };
+  }
+
   // ---------- spotlight: photos and reviews from recent shows ----------
   // Public. Looks back `days` for new pictures and reviews, and ranks the shows they belong to.
   // Pictures come back as ids (the bytes are served from /img/photo/<id>), unless withPhotos (demo mode).
@@ -1890,5 +1941,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

@@ -1,4 +1,5 @@
 // Artists directory, artist page (follow, shows, merch) and the merch cart.
+import * as cal from './calendar.js';
 import { html, $, $$, money, toast, busy, avatar, confirmBox, spotifyInfo, spotifyPlayer } from '../ui.js';
 import { toMs, isAnnounced } from '../logic.js';
 import { giveawayCards } from './giveaways.js';
@@ -197,7 +198,7 @@ export async function artist(ctx, params, id) {
       ${sp ? html`<div class="listen">${spotifyPlayer(sp, `${a.name} on Spotify`)}</div>` : ''}
     </section>` : own ? html`<p class="note">Add a bio, links and your Spotify in <a href="#/dash?tab=profile">your profile</a>.</p>` : ''}
 
-    <h2 class="h2">Shows</h2>
+    <div class="row between wrap"><h2 class="h2">Shows</h2><button class="linkish small" id="calFollow">Add their shows to my calendar</button></div>
     ${guestShows.length ? html`<h3 class="h3 subhead">Also performing at</h3>${stubList(guestShows)}${upcoming.length ? html`<h3 class="h3 subhead">Hosting</h3>` : ''}` : ''}
     ${upcoming.length ? stubList(upcoming, { hideArtist: true })
       : guestShows.length ? '' : empty(own ? 'You have no upcoming shows.' : 'No shows on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}
@@ -213,6 +214,7 @@ export async function artist(ctx, params, id) {
   followButton(ctx, a, $('#follow'));
   giveawayCards(ctx, $('#gives'), { field: 'hostId', id });
   friendButton(ctx, $('#friendBtn'), { uid: id, name: a.name });
+  $('#calFollow')?.addEventListener('click', () => cal.follow('artist', id, a.name));
   if (a.kind !== 'organizer' && a.kind !== 'media') bookButton(ctx, $('#bookBtn'), a, id, params.book === '1');
   profileReviews(ctx, $('#reviews'), id);
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/artist/${id}?r=${Date.now()}`)));

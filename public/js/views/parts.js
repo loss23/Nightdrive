@@ -191,7 +191,7 @@ const PRETTY = /^(show|artist|coordinator|media|group|tour|giveaway|epk|friend|v
 const prettyHost = () => /(^|\.)nightdrive\.life$|\.workers\.dev$/.test(location.hostname);
 export const appLink = path => prettyHost() && PRETTY.test(path) ? `${location.origin}/${path}` : `${location.origin}${location.pathname}#/${path}`;
 export const showLink = id => appLink(`show/${id}`);
-async function shareQr({ url, heading, title, sub = '', hint, text, file, embed = null, embeds = embed ? [embed] : [] }) {
+async function shareQr({ url, heading, title, sub = '', hint, text, file, embed = null, embeds = embed ? [embed] : [], more = [] }) {
   const { qrSvg } = await import('../qr.js');
   const svg = qrSvg(url, { logo: true, label: `QR code for ${title}` });
   const d = modal(html`<div class="sharebox">
@@ -204,11 +204,13 @@ async function shareQr({ url, heading, title, sub = '', hint, text, file, embed 
       <button class="btn" id="copyLink">Copy link</button>
       ${navigator.share ? html`<button class="btn ghost" id="nativeShare">Share…</button>` : ''}
       <button class="btn ghost" id="dlQr">Download QR code</button>
+      ${more.map((m, i) => html`<button class="btn ghost" data-more="${i}">${m.label}</button>`)}
       ${embeds.map((e, i) => html`<button class="btn ghost" data-embed="${i}">${e.kind === 'studio' || e.kind === 'book' ? 'Add booking to a website' : 'Add tickets to a website'}</button>`)}
       <button class="btn ghost" data-close>Done</button>
     </div></div>`);
   d.querySelector('#shareUrl').onfocus = e => e.target.select();
   d.querySelector('#copyLink').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { d.querySelector('#shareUrl').select(); } };
+  d.querySelectorAll('[data-more]').forEach(b => b.onclick = () => { d.close(); more[b.dataset.more].run(); });
   d.querySelectorAll('[data-embed]').forEach(b => b.onclick = () => { d.close(); embedBox({ ...embeds[b.dataset.embed], title }); });
   d.querySelector('#nativeShare')?.addEventListener('click', async () => { try { await navigator.share({ title, text, url }); } catch { /* cancelled */ } });
   d.querySelector('#dlQr').onclick = async () => {
@@ -271,7 +273,7 @@ export function embedBox({ kind, id, title }) {
 }
 export function shareShow(s) {
   const when = new Date(toMs(s.startsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  return shareQr({ url: showLink(s.id), heading: 'Share this show', title: s.title, sub: `${when}${s.venue ? `, ${s.venue}` : ''}`, text: `${s.title}, ${when}`, file: 'show', embed: { kind: 'show', id: s.id },
+  return shareQr({ url: showLink(s.id), heading: 'Share this show', title: s.title, sub: `${when}${s.venue ? `, ${s.venue}` : ''}`, text: `${s.title}, ${when}`, file: 'show', embed: { kind: 'show', id: s.id }, more: [{ label: 'Make a flyer', run: () => import('./promo.js').then(m => m.open(s)) }],
     hint: 'Point a phone camera at the code to open the show. Put it on flyers, posters or a screen at the venue.' });
 }
 export function shareTour(t, dates = 0) {

@@ -230,3 +230,51 @@ export function distanceMiles(a, b) {
 // Venue and city pages: a city's address is /city/<slug>; a venue's is /venue/<venue slug>-<city slug>
 export const placeSlug = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 export const venueKey = (name, city) => [placeSlug(name).slice(0, 40), placeSlug(city).slice(0, 22)].filter(Boolean).join('-').replace(/-+$/, '');
+
+// Calendar files (.ics). One VEVENT per show; the same show always has the same UID, so calendars update it in place.
+const icsText = s => String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+const icsTime = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+// lines longer than 75 bytes continue on the next line after a space
+function icsFold(line) {
+  const out = []; let cur = '', n = 0;
+  for (const ch of line) {
+    const b = new TextEncoder().encode(ch).length;
+    if (n + b > (out.length ? 74 : 75)) { out.push(cur); cur = ''; n = 0; }
+    cur += ch; n += b;
+  }
+  out.push(cur);
+  return out.join('\r\n ');
+}
+// show: a show doc with id; origin: https://nightdrive.life; note: an extra first line for the description
+export function showEvent(show, origin, note = '') {
+  const start = toMs(show.startsAt);
+  if (!start) return null;
+  const host = show.hostName || show.artistName || '';
+  const url = `${origin}/show/${show.id}`;
+  const where = [show.venue, show.address || show.city].filter(Boolean).join(', ');
+  const title = show.title && host && !show.title.toLowerCase().includes(host.toLowerCase()) ? `${show.title} (${host})` : show.title || host || 'Show';
+  return {
+    uid: `show-${show.id}@nightdrive.life`, start, end: start + 4 * 3600e3, title, where, url,
+    cancelled: show.status === 'cancelled',
+    desc: [note, host ? `${host} on Nightdrive.` : '', show.ages ? `${show.ages} show.` : '', `Tickets and details: ${url}`].filter(Boolean).join('\n'),
+  };
+}
+export function icsCalendar(name, events, { now = Date.now(), refreshHours = 0 } = {}) {
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Nightdrive//Shows//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', `X-WR-CALNAME:${icsText(name)}`];
+  if (refreshHours) lines.push(`REFRESH-INTERVAL;VALUE=DURATION:PT${refreshHours}H`, `X-PUBLISHED-TTL:PT${refreshHours}H`);
+  for (const e of events.filter(Boolean)) {
+    lines.push('BEGIN:VEVENT', `UID:${e.uid}`, `DTSTAMP:${icsTime(now)}`, `DTSTART:${icsTime(e.start)}`, `DTEND:${icsTime(e.end)}`,
+      `SUMMARY:${icsText((e.cancelled ? 'Cancelled: ' : '') + e.title)}`);
+    if (e.where) lines.push(`LOCATION:${icsText(e.where)}`);
+    if (e.desc) lines.push(`DESCRIPTION:${icsText(e.desc)}`);
+    if (e.url) lines.push(`URL:${e.url}`);
+    lines.push(`STATUS:${e.cancelled ? 'CANCELLED' : 'CONFIRMED'}`, 'END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  return lines.map(icsFold).join('\r\n') + '\r\n';
+}
+// Google Calendar "add this event" link
+export function googleCalLink(e) {
+  const t = ms => icsTime(ms);
+  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.title)}&dates=${t(e.start)}/${t(e.end)}&details=${encodeURIComponent(e.desc || '')}&location=${encodeURIComponent(e.where || '')}`;
+}

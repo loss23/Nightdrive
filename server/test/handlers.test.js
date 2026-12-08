@@ -1217,3 +1217,38 @@ test('booking an artist: only when they take requests, one waiting request each,
   assert.equal(db.read(`artistBookings/${id}`).status, 'accepted');
   await h.requestArtistBooking(fan, req); // answered, so a new one is fine
 });
+
+test('calendar feeds: your tickets and follows, an artist, a group; new address retires the old one', async () => {
+  const { db, h } = setup();
+  const day = 86400e3;
+  db.put('artists/art1', { name: 'Nova' }); db.put('artists/a2', { name: 'Kilo' }); db.put('groups/g1', { name: 'RMP' });
+  db.put('shows/s1', { artistId: 'art1', artistName: 'Nova', title: 'Release night', startsAt: NOW + 3 * day, venue: 'The Hideaway', city: 'Huntsville', status: 'scheduled' });
+  db.put('shows/s2', { artistId: 'a2', artistName: 'Kilo', title: 'Crate Tape, live', startsAt: NOW + 5 * day, venue: 'Bottle', status: 'scheduled' });
+  db.put('shows/s3', { artistId: 'a2', title: 'Hidden one', startsAt: NOW + 6 * day, hidden: true });
+  db.put('shows/s4', { artistId: 'a2', title: 'Not announced', startsAt: NOW + 9 * day, publishAt: NOW + 2 * day });
+  db.put('shows/s5', { artistId: 'x', hostGroup: 'g1', title: 'RMP showcase', startsAt: NOW + 8 * day });
+  db.put('shows/s6', { artistId: 'x', title: 'Kilo guest spot', startsAt: NOW + 10 * day });
+  db.put('lineup/s6_a2', { showId: 's6', artistId: 'a2', status: 'accepted', startsAt: NOW + 10 * day });
+  db.put('tickets/t1', { fanId: 'fan1', showId: 's1', status: 'valid' });
+  db.put('follows/fan1_a2', { fanId: 'fan1', artistId: 'a2' }); db.put('follows/fan1_g1', { fanId: 'fan1', groupId: 'g1' });
+  await assert.rejects(h.calendarLink(null), /Sign in/);
+  const { key } = await h.calendarLink(fan);
+  assert.equal((await h.calendarLink(fan)).key, key);
+  const me = await h.calendarFeed('me', key);
+  assert.deepEqual(me.shows.map(s => s.id).sort(), ['s1', 's2', 's5', 's6']);
+  assert.ok(me.shows.find(s => s.id === 's1').mine);
+  const art = await h.calendarFeed('artist', 'a2');
+  assert.deepEqual(art.shows.map(s => s.id).sort(), ['s2', 's6']);
+  assert.deepEqual((await h.calendarFeed('group', 'g1')).shows.map(s => s.id), ['s5']);
+  const fresh = await h.calendarLink(fan, { reset: true });
+  assert.notEqual(fresh.key, key);
+  assert.equal(await h.calendarFeed('me', key), null);
+  assert.equal(await h.calendarFeed('me', 'short'), null);
+  // the file
+  const ics = L.icsCalendar(me.name, me.shows.map(s => L.showEvent(s, 'https://nightdrive.life', s.mine ? 'You have tickets.' : '')), { now: NOW, refreshHours: 6 });
+  assert.match(ics, /^BEGIN:VCALENDAR\r\n/); assert.match(ics, /END:VCALENDAR\r\n$/);
+  assert.match(ics, /UID:show-s1@nightdrive\.life/); assert.match(ics, /SUMMARY:Crate Tape\\, live \(Kilo\)/);
+  assert.match(ics, /DTSTART:20270304T120000Z/); assert.match(ics, /You have tickets\./);
+  assert.ok(ics.split('\r\n').every(l => new TextEncoder().encode(l).length <= 75));
+  assert.match(L.googleCalLink(L.showEvent({ id: 's1', title: 'A', startsAt: NOW }, 'https://x')), /dates=20270301T120000Z\/20270301T160000Z/);
+});

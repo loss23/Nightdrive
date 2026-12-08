@@ -11,6 +11,7 @@ import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
 import { makeWebPush } from './lib/webpush.js';
 import { previewPage, previewImage, PREVIEW_PATH, OG_PATH , sitemap } from './preview.js';
 import { EMBED_PATH, embedPage } from './embed.js';
+import * as L from './logic.js';
 
 const ACTIONS = {
   checkout: (h, u, d) => h.checkout(u, d),
@@ -64,6 +65,7 @@ const ACTIONS = {
   joinWaitlist: (h, u, d) => h.joinWaitlist(u, d),
   leaveWaitlist: (h, u, d) => h.leaveWaitlist(u, d),
   offerWaitlist: (h, u, d) => h.offerWaitlist(u, d),
+  calendarLink: (h, u, d) => h.calendarLink(u, d),
 };
 // actions anyone can call without signing in
 const PUBLIC = { pushConfig: h => h.pushConfig() };
@@ -209,7 +211,16 @@ export async function handleScheduled(env, deps) {
 // Link previews: shared links (/show/<id> and so on) and their images (/og/...). Without the service account
 // the page still opens, just with the site's general title and image.
 const PHOTO_PATH = /^\/img\/photo\/([A-Za-z0-9_-]{1,64})$/;
-export function isPreview(pathname) { return pathname === '/sitemap.xml' || PREVIEW_PATH.test(pathname) || OG_PATH.test(pathname) || EMBED_PATH.test(pathname) || PHOTO_PATH.test(pathname); }
+// calendar feeds: /cal/<private key>.ics (your tickets and who you follow), /cal/artist/<id>.ics, /cal/group/<id>.ics
+export const CAL_PATH = /^\/cal\/(?:(artist|group)\/)?([A-Za-z0-9_-]{1,64})\.ics$/;
+async function calendarFile(req, handlers) {
+  const url = new URL(req.url), [, kind = 'me', id] = url.pathname.match(CAL_PATH);
+  const feed = await handlers.calendarFeed(kind, id);
+  if (!feed) return new Response('This calendar isn’t available. Get a new link on Nightdrive.', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  const body = L.icsCalendar(feed.name, feed.shows.map(s => L.showEvent(s, url.origin, s.mine ? 'You have tickets.' : '')), { refreshHours: 6 });
+  return new Response(body, { headers: { 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': kind === 'me' ? 'private, max-age=900' : 'public, max-age=900', 'Content-Disposition': `inline; filename="nightdrive.ics"`, 'Access-Control-Allow-Origin': '*' } });
+}
+export function isPreview(pathname) { return pathname === '/sitemap.xml' || PREVIEW_PATH.test(pathname) || CAL_PATH.test(pathname) || OG_PATH.test(pathname) || EMBED_PATH.test(pathname) || PHOTO_PATH.test(pathname); }
 // a show picture (stored as a data URL in showPhotos) as an image file, so pages can load it lazily and cache it
 async function photoFile(id, handlers, origin) {
   const src = await handlers.photoBytes(id).catch(() => '');
@@ -224,6 +235,7 @@ export async function handlePreview(req, env, deps) {
   try { db = setup(env, deps).db; } catch { db = { doc: () => ({ get: async () => { throw new Error('not configured'); } }) }; }
   const { pathname } = new URL(req.url);
   if (EMBED_PATH.test(pathname)) return embedPage(req, { db });
+  if (CAL_PATH.test(pathname)) { try { return await calendarFile(req, setup(env, deps).handlers); } catch { return new Response('The calendar can’t load right now. Try again in a few minutes.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '300' } }); } }
   if (pathname === '/sitemap.xml') return sitemap(req, { db });
   const pm = pathname.match(PHOTO_PATH);
   if (pm) { try { return await photoFile(pm[1], setup(env, deps).handlers, new URL(req.url).origin); } catch { return Response.redirect(`${new URL(req.url).origin}/images/og-default.png`, 302); } }

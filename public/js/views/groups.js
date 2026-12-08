@@ -1,4 +1,5 @@
 // Public group page, e.g. #/group/rmp: who's in it and their upcoming shows.
+import * as cal from './calendar.js';
 import { html, $, avatar, busy, toast, confirmBox } from '../ui.js';
 import { toMs, isAnnounced } from '../logic.js';
 import { stubList, empty, verifiedMark, shareGroup } from './parts.js';
@@ -56,7 +57,7 @@ export async function page(ctx, params, id) {
     <div id="gives" class="givestrip"></div>
     <h2 class="h2">Artists</h2>
     ${members.length ? html`<ul class="roster">${members.map(a => html`<li><a href="#/artist/${a.id}">${avatar(a.name, a.photoURL)}<span><b>${a.name}${verifiedMark(a)}</b><span class="muted">${[a.genre, a.hood || a.city].filter(Boolean).join(', ')}</span></span></a></li>`)}</ul>` : empty('No artists in this group yet.')}
-    <h2 class="h2">Upcoming shows</h2>
+    <div class="row between wrap"><h2 class="h2">Upcoming shows</h2><button class="linkish small" id="calFollow">Add their shows to my calendar</button></div>
     ${shows.length ? stubList(shows) : empty('No upcoming shows from this group.')}
     ${forSale.length && !g.payoutsReady ? html`<p class="note">${g.name} merch on Nightdrive goes on sale once the group finishes setting up payouts.</p>` : ''}
     ${merchSection({ items: forSale, shop, own: member || ctx.isAdmin,
@@ -65,6 +66,7 @@ export async function page(ctx, params, id) {
   </section>`);
   wireMerch(ctx, { items: forSale, shop, name: g.name });
   $('#gshare').onclick = () => shareGroup({ ...g, id });
+  $('#calFollow')?.addEventListener('click', () => cal.follow('group', id, g.name));
   giveawayCards(ctx, $('#gives'), { showIds: shows.filter(s => s.hostGroup === id).map(s => s.id) });
   profileReviews(ctx, $('#reviews'), id, 'hostGroup');
   // fans follow groups like artists; group shows then show up for them

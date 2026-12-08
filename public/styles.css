@@ -1717,3 +1717,22 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .crewwho li { padding: 2px 0 !important; }
 .shiftlist > li { gap: 4px; }
 .bklist { display: grid; gap: 4px; } .bkreq { padding: 14px 0; border-top: 1px solid var(--edge); display: grid; gap: 6px; } .bkreq p { margin: 0; } .checks { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }
+
+/* calendars */
+.callist { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 8px; }
+.calrow { margin: 0 0 14px; }
+
+/* flyer maker */
+.promogrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 22px; align-items: start; margin-top: 14px; }
+.promoprev { display: grid; place-items: center; background: var(--surface); border: 1px solid var(--edge); border-radius: var(--r); padding: 12px; }
+.promoprev canvas { display: block; max-width: 100%; max-height: 62vh; width: auto; height: auto; border-radius: 10px; }
+.promoopts { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.promoopts fieldset { border: 0; padding: 0; margin: 0; }
+.swatches { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.swatch { position: relative; cursor: pointer; }
+.swatch input { position: absolute; opacity: 0; }
+.swatch span:first-of-type { display: block; width: 38px; height: 38px; border-radius: 50%; border: 2px solid transparent; box-shadow: 0 0 0 1px var(--edge); }
+.swatch input:checked + span { border-color: var(--text); }
+.swatch input:focus-visible + span { outline: 3px solid var(--magenta); outline-offset: 2px; }
+.swatch .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+@media (max-width: 720px) { .promogrid { grid-template-columns: minmax(0, 1fr); } .promoprev canvas { max-height: 50vh; } }

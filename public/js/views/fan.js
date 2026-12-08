@@ -1,4 +1,5 @@
 // "My stuff": your tickets, who you follow, merch orders, and links to your desks. Plus the after-payment page.
+import * as cal from './calendar.js';
 import { html, $, $$, fmt, money, avatar, toast, modal, raw, busy, confirmBox, mapsLink } from '../ui.js';
 import { themePicker, wireThemePicker } from '../theme.js';
 import { pushState, enablePush, disablePush } from '../push.js';
@@ -41,7 +42,7 @@ export async function me(ctx, params) {
     const haveT = new Set(tickets.filter(t => t.status !== 'refunded').map(t => t.showId));
     const saved = myGoing.filter(g => g.status === 'interested' && toMs(g.startsAt) > Date.now() - 6 * 3600e3 && !haveT.has(g.showId)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
     const savedBand = saved.length ? html`<section class="savedshows"><h2 class="h2">Saved shows</h2><ul class="plain">${saved.map(g => html`<li class="row between wrap"><span><a href="#/show/${g.showId}"><b>${g.showTitle}</b></a><br><span class="small muted">${fmt.date(g.startsAt)}${g.venue ? ` at ${g.venue}` : ''}</span></span><span class="row"><a class="btn sm" href="#/show/${g.showId}">Get tickets</a><button class="btn ghost sm" data-unsave="${g.showId}">Remove</button></span></li>`)}</ul></section>` : '';
-    body = html`${waitBand}${nudge}${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
+    body = html`${waitBand}${nudge}<div class="row end calrow"><button class="btn ghost sm" data-mycal>Put my shows on my calendar</button></div>${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
       : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`)}${savedBand}`;
   }
@@ -53,7 +54,7 @@ export async function me(ctx, params) {
       : empty('No updates yet. Artists and hosts can send news here, like set times or venue changes, to people with tickets and followers.');
     if (messages.length) localStorage.setItem(seenKey, String(messages[0].at));
   }
-  if (tab === 'following') body = follows.length ? html`<ul class="roster">${follows.filter(f => f.groupId).map(f => html`<li><a href="#/group/${f.groupId}">${avatar(f.groupName)}<span><b>${f.groupName}</b><span class="muted">Group</span></span></a></li>`)}${follows.filter(f => f.artistId).map(f => html`<li><a href="#/artist/${f.artistId}">${avatar(f.artistName)}<span><b>${f.artistName}</b><span class="muted">${fromFollowed.filter(s => s.artistId === f.artistId).length} upcoming</span></span></a></li>`)}</ul>`
+  if (tab === 'following') body = follows.length ? html`<div class="row end calrow"><button class="btn ghost sm" data-mycal>Put their shows on my calendar</button></div><ul class="roster">${follows.filter(f => f.groupId).map(f => html`<li><a href="#/group/${f.groupId}">${avatar(f.groupName)}<span><b>${f.groupName}</b><span class="muted">Group</span></span></a></li>`)}${follows.filter(f => f.artistId).map(f => html`<li><a href="#/artist/${f.artistId}">${avatar(f.artistName)}<span><b>${f.artistName}</b><span class="muted">${fromFollowed.filter(s => s.artistId === f.artistId).length} upcoming</span></span></a></li>`)}</ul>`
     : empty('You aren’t following anyone yet.', html`<a class="btn" href="#/artists">Find artists</a>`);
   let fwire = null;
   if (tab === 'friends') { const ft = await friendsTab(ctx); if (ctx.stale()) return; body = ft.html; fwire = ft.wire; }
@@ -104,6 +105,7 @@ export async function me(ctx, params) {
     ${body}
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
+  $$('[data-mycal]').forEach(b => b.onclick = () => cal.mine(ctx, b));
   fwire?.(ctx.main);
   $$('[data-unsave]').forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.setGoing({ id: b.dataset.unsave }, false, []); b.closest('li').remove(); if (!$('.savedshows li')) $('.savedshows')?.remove(); }));
   syncGoing(ctx, friendList).catch(() => {});

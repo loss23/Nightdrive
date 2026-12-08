@@ -131,6 +131,7 @@ export const api = {
   joinWaitlist: (showId, qty) => call('joinWaitlist')({ showId, qty }),
   leaveWaitlist: showId => call('leaveWaitlist')({ showId }),
   offerWaitlist: (showId, count, hours) => call('offerWaitlist')({ showId, count, hours }),
+  calendarLink: (reset = false) => call('calendarLink')({ reset }),
   myWaitlist: async () => current ? (await many(query(collection(db, 'waitlist'), where('uid', '==', current.uid)))).filter(w => ['waiting', 'offered'].includes(w.status)) : [],
   myWaitSpot: async showId => { if (!current) return null; try { return await one(`waitlist/${showId}_${current.uid}`); } catch { return null; } },
   waitlistFor: async showId => (await many(query(collection(db, 'waitlist'), where('artistId', '==', need()), where('showId', '==', showId)))).sort((a, b) => a.at - b.at),
