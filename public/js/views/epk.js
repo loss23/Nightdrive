@@ -10,6 +10,8 @@ import { qrSvg } from '../qr.js';
 const linkList = s => String(s || '').split(/\s+/).filter(u => /^https?:\/\//.test(u)).slice(0, 8);
 const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
 const nice = n => n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+// shortens text at a word boundary, for the printed page
+const clip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length <= n ? t : t.slice(0, t.lastIndexOf(' ', n - 1) > n * .6 ? t.lastIndexOf(' ', n - 1) : n - 1).replace(/[,;:.\s]+$/, '') + '…'; };
 export const epkLink = id => `${location.origin}${location.pathname}#/epk/${id}`;
 
 export async function page(ctx, params, id) {
@@ -66,8 +68,10 @@ export async function page(ctx, params, id) {
         <section class="epk-qr"><div aria-hidden="true">${raw(qrSvg(epkLink(id)))}</div><p class="small muted">${epkLink(id).replace(/^https?:\/\//, '')}</p></section>
       </aside>
     </div>
+    ${printSheet({ a, e, id, stats, avg, reviews, fanQuotes, played, upcoming, sp })}
   </article>`);
-  $('#epkPrint').onclick = () => window.print();
+  // the PDF gets a useful file name
+  $('#epkPrint').onclick = () => { const t = document.title; document.title = `${a.name} press kit`; window.print(); document.title = t; };
   $('#epkShare').onclick = async () => {
     const url = epkLink(id);
     if (navigator.share) { try { await navigator.share({ title: `${a.name}: press kit`, url }); return; } catch { return; } }
@@ -108,4 +112,47 @@ export async function deskTab(ctx) {
       }); };
     },
   };
+}
+
+// The printed press kit: one Letter page, black on white, same fonts in every theme.
+function printSheet({ a, e, id, stats, avg, reviews, fanQuotes, played, upcoming, sp }) {
+  const press = (e.quotes || []).filter(q => q.text);
+  // on paper, one show or one venue undersells an act: those counts show from 3 up
+  const sheetStats = stats.filter(([n, l]) => !/^(Show|Venue)/.test(l) || n >= 3);
+  const quotes = [...press.map(q => ({ text: q.text, by: q.source })), ...fanQuotes.filter(r => r.text.length >= 35).map(r => ({ text: r.text, by: `${r.name || 'Fan'}, Nightdrive review` }))].slice(0, 3);
+  const links = [...linkList(a.links).map(host), ...(sp ? ['Spotify'] : [])].slice(0, 5);
+  const url = epkLink(id).replace(/^https?:\/\//, '');
+  const what = [a.kind === 'dj' ? 'DJ' : a.dj ? 'Artist and DJ' : '', a.genre, a.hood || a.city].filter(Boolean).join(', ');
+  const tech = [e.stage && ['Stage and sound', clip(e.stage, 260)], e.rider && ['Hospitality', clip(e.rider, 200)]].filter(Boolean);
+  return html`<div class="epk-sheet" aria-hidden="true">
+    <header class="es-head">
+      ${a.photoURL ? html`<img class="es-photo" src="${a.photoURL}" alt="">` : ''}
+      <div class="es-id">
+        <p class="es-kick">Press kit</p>
+        <h1 class="es-name">${a.name}</h1>
+        ${what ? html`<p class="es-what">${what}</p>` : ''}
+        ${reviews.length ? html`<p class="es-rate">${avg.toFixed(1)} out of 5 from ${reviews.length} fan review${reviews.length === 1 ? '' : 's'}</p>` : ''}
+      </div>
+      <div class="es-contact">
+        <p class="es-lbl">Booking</p>
+        <p class="es-pre">${e.contact ? String(e.contact).split('\n').map(l => l.trim()).filter(Boolean).slice(0, 4).join('\n').slice(0, 200) : 'Through Nightdrive'}</p>
+        ${links.length ? html`<p class="es-links">${links.join('   ')}</p>` : ''}
+      </div>
+    </header>
+    ${sheetStats.length ? html`<dl class="es-stats">${sheetStats.map(([n, l]) => html`<div><dd>${nice(n)}</dd><dt>${l}</dt></div>`)}</dl>` : ''}
+    <div class="es-body">
+      <div class="es-main">
+        <h2 class="es-lbl">About</h2>
+        <p class="es-bio">${clip(e.press || a.bio || `${a.name} plays shows on Nightdrive.`, 760)}</p>
+        ${quotes.length ? html`<h2 class="es-lbl">What people say</h2>${quotes.map(q => html`<blockquote class="es-quote"><p>${clip(q.text, 170)}</p>${q.by ? html`<cite>${q.by}</cite>` : ''}</blockquote>`)}` : ''}
+        ${tech.length ? html`<h2 class="es-lbl">Tech and rider</h2>${tech.map(([h, t]) => html`<p class="es-tech"><b>${h}.</b> ${t}</p>`)}` : ''}
+      </div>
+      <aside class="es-side">
+        ${upcoming.length ? html`<h2 class="es-lbl">Upcoming</h2><ul class="es-dates">${upcoming.slice(0, 4).map(s => html`<li><b>${fmt.date(s.startsAt)}</b><span>${clip(s.venue, 34)}${s.city ? `, ${s.city}` : ''}</span></li>`)}</ul>` : ''}
+        ${played.length ? html`<h2 class="es-lbl">Recent shows</h2><ul class="es-dates">${played.slice(0, 4).map(s => html`<li><b>${fmt.date(s.startsAt)}</b><span>${clip(s.venue, 34)}${s.sold ? `, ${s.sold} tickets` : ''}</span></li>`)}</ul>` : ''}
+        <div class="es-qr">${raw(qrSvg(epkLink(id), { label: 'Press kit link' }))}<p>Photos, music and the latest dates</p></div>
+      </aside>
+    </div>
+    <div class="es-foot"><span>${url}</span><span>Updated ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</span></div>
+  </div>`;
 }
