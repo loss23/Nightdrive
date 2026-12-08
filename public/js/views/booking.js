@@ -1,18 +1,20 @@
 // Book an artist from their profile. Artists switch booking requests on (with a starting rate and a note),
 // get requests at #/bookings, and answer them; whoever asked sees the answer there too.
 import { html, $, $$, fmt, money, toast, busy, modal, dollarsToCents, centsToDollars } from '../ui.js';
-import { field, empty } from './parts.js';
+import { field, empty, embedBox } from './parts.js';
 
 export const KINDS = { show: 'Show or club night', private: 'Private party', wedding: 'Wedding', corporate: 'Company event', feature: 'Feature or session', other: 'Something else' };
 const STATUS = { pending: 'Waiting', accepted: 'Interested', declined: 'Declined' };
 
 // artist profile: "Book <name>"
-export async function bookButton(ctx, el, a, id) {
+export async function bookButton(ctx, el, a, id, auto = false) {
   if (!el) return;
   const prefs = await ctx.api.getArtistBooking(id).catch(() => null);
   if (!prefs?.open || ctx.user?.uid === id) { el.innerHTML = ''; return; }
   el.innerHTML = String(html`<button class="btn" id="bookArtist">Book ${a.name}</button>`);
   $('#bookArtist', el).onclick = () => { if (ctx.requireUser()) form(ctx, a, id, prefs); };
+  // arrived from a booking widget or button on another site (?book=1): open the form straight away
+  if (auto) $('#bookArtist', el).click();
 }
 
 function form(ctx, a, id, prefs) {
@@ -54,7 +56,7 @@ function prefsForm(prefs) {
     <div class="grid2">${field('Bookings start at ($, optional)', html`<input name="rateFrom" inputmode="decimal" value="${prefs.rateFrom ? centsToDollars(prefs.rateFrom) : ''}">`)}
       ${field('Note for people booking you', html`<input name="note" maxlength="300" value="${prefs.note || ''}" placeholder="Travel outside Huntsville is extra.">`)}</div>
     ${field('What you take (optional)', html`<input name="takes" maxlength="200" value="${prefs.takes || ''}" placeholder="Club nights, weddings, private parties, features">`, 'Shown on the booking form. People write in what their booking is for.')}
-    <div class="row end"><button class="btn">Save</button></div></form>`;
+    <div class="row end"><button class="btn ghost" type="button" id="bkEmbed">Add booking to a website</button><button class="btn">Save</button></div></form>`;
 }
 
 export async function page(ctx) {
@@ -84,6 +86,7 @@ async function view(ctx, full) {
     await ctx.api.saveArtistBooking({ open: f.open.checked, rateFrom: f.rateFrom.value.trim() ? dollarsToCents(f.rateFrom.value) : 0, note: f.note.value.trim(), takes: f.takes.value.trim() });
     toast(f.open.checked ? 'Saved. Your profile has a Book button.' : 'Saved. The Book button is off.', 'good');
   }); });
+  $('#bkEmbed', root)?.addEventListener('click', () => embedBox({ kind: 'book', id: ctx.user.uid, title: artist.name }));
   $$('[data-bk]', root).forEach(b => b.onclick = () => {
     const ok = !!b.dataset.ok, r = incoming.find(x => x.id === b.dataset.bk);
     const d = modal(html`<form class="form" id="ansF"><h2 class="h2 flush">${ok ? 'Tell them you’re interested' : 'Turn this one down'}</h2>

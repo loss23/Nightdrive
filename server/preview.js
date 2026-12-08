@@ -95,8 +95,11 @@ export async function previewPage(req, { db, assets }) {
   const info = describe(kind, id, d);
   const index = await (await assets.fetch(new Request(`${url.origin}/index.html`))).text();
   // street team links keep their code (?ref=) for the ticket page
-  const ref = (url.searchParams.get('ref') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
-  const route = `/#/${kind}/${id}${ref && ['show', 'artist', 'coordinator'].includes(kind) ? `?ref=${ref}` : ''}`;
+  // and widget links say what to open: ?book=1 (an artist's booking form), ?room= (a studio room)
+  const keep = { ref: ['show', 'artist', 'coordinator', 'studio'], book: ['artist'], room: ['studio'] };
+  const qs = Object.entries(keep).filter(([k, kinds]) => kinds.includes(kind) && url.searchParams.get(k))
+    .map(([k]) => `${k}=${url.searchParams.get(k).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}`).filter(x => !x.endsWith('=')).join('&');
+  const route = `/#/${kind}/${id}${qs ? `?${qs}` : ''}`;
   // the app runs from the site root: put the address back to its #/ route before anything else loads
   const boot = `<base href="/">\n  <script>history.replaceState(null, '', ${JSON.stringify(route)});</script>`;
   let html = index.replace('<head>', `<head>\n  ${boot}`);

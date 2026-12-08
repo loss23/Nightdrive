@@ -213,7 +213,7 @@ export async function artist(ctx, params, id) {
   followButton(ctx, a, $('#follow'));
   giveawayCards(ctx, $('#gives'), { field: 'hostId', id });
   friendButton(ctx, $('#friendBtn'), { uid: id, name: a.name });
-  if (a.kind !== 'organizer' && a.kind !== 'media') bookButton(ctx, $('#bookBtn'), a, id);
+  if (a.kind !== 'organizer' && a.kind !== 'media') bookButton(ctx, $('#bookBtn'), a, id, params.book === '1');
   profileReviews(ctx, $('#reviews'), id);
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/artist/${id}?r=${Date.now()}`)));
   $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });

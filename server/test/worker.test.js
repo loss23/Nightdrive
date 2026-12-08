@@ -225,6 +225,11 @@ test('link previews: shared paths get their own title, description and image, th
   assert.match(page, /<title>Static Bloom release night \| Nightdrive<\/title>/);
   assert.match(page, /og:image" content="https:\/\/nightdrive\.life\/og\/show\/s1"/);
   assert.ok(!page.includes('general'));
+  // widget links keep what they ask to open
+  docs['artists/a1'] = { name: 'Nova' }; docs['studios/st1'] = { name: 'Gold Room' };
+  assert.match(await (await previewPage(new Request('https://nightdrive.life/artist/a1?book=1&ref=embed'), { db, assets })).text(), /"\/#\/artist\/a1\?ref=embed&book=1"/);
+  assert.match(await (await previewPage(new Request('https://nightdrive.life/studio/st1?room=rA&ref=embed'), { db, assets })).text(), /"\/#\/studio\/st1\?ref=embed&room=rA"/);
+  assert.match(await (await previewPage(new Request('https://nightdrive.life/show/s1?book=1'), { db, assets })).text(), /"\/#\/show\/s1"/);
   // a missing show still opens the app, with the general tags
   const missing = await (await previewPage(new Request('https://nightdrive.life/show/nope'), { db, assets })).text();
   assert.match(missing, /<title>Nightdrive: home<\/title>/);
@@ -307,4 +312,20 @@ test('studio booking widget lists rooms with Book buttons once payouts are ready
   db.put('studios/stu1', { name: 'Gold Room', payoutsReady: false });
   assert.match(await (await embedPage(new Request('https://nightdrive.life/embed/studio/stu1'), { db })).text(), /Booking soon/);
   assert.match(describe('studio', 'stu1', { name: 'Gold Room', city: 'Huntsville' }).desc, /book a session/);
+});
+
+test('artist booking widget shows the rate and links to the booking form', async () => {
+  const { embedPage, EMBED_PATH } = await import('../embed.js');
+  const { makeDb } = await import('./mockdb.js');
+  const db = makeDb();
+  assert.ok(EMBED_PATH.test('/embed/book/a1'));
+  db.put('artists/a1', { name: 'Nova Reyes', genre: 'R&B', city: 'Huntsville' });
+  db.put('artistBooking/a1', { open: true, rateFrom: 40000, takes: 'Weddings & club nights', note: '' });
+  const body = await (await embedPage(new Request('https://nightdrive.life/embed/book/a1'), { db })).text();
+  assert.match(body, /Book Nova Reyes/); assert.match(body, /From \$400/); assert.match(body, /Weddings &amp; club nights/);
+  assert.match(body, /href="https:\/\/nightdrive.life\/artist\/a1\?book=1&amp;ref=embed"/); assert.match(body, /Booking by/);
+  db.put('artistBooking/a1', { open: false });
+  assert.match(await (await embedPage(new Request('https://nightdrive.life/embed/book/a1'), { db })).text(), /isn’t taking booking requests/);
+  db.put('artists/o1', { name: 'Dana', kind: 'organizer' });
+  assert.match(await (await embedPage(new Request('https://nightdrive.life/embed/book/o1'), { db })).text(), /isn’t available/);
 });
