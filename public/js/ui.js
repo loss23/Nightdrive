@@ -99,18 +99,6 @@ export function shrinkImage(file, max = 1200, quality = 0.85) {
   });
 }
 
-export function icsFile(show) {
-  const z = t => new Date(toMs(t)).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const end = toMs(show.startsAt) + 3 * 3600e3;
-  const body = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Nightdrive//EN', 'BEGIN:VEVENT', `UID:${show.id}@nightdrive`, `DTSTAMP:${z(Date.now())}`,
-    `DTSTART:${z(show.startsAt)}`, `DTEND:${z(end)}`, `SUMMARY:${show.artistName}: ${show.title}`.replace(/[,;]/g, ' '),
-    `LOCATION:${[show.venue, show.address].filter(Boolean).join(' ').replace(/[,;]/g, ' ')}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([body], { type: 'text/calendar' }));
-  a.download = (show.title || 'show').replace(/\W+/g, '-') + '.ics';
-  a.click();
-}
-
 export const mapsLink = s => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([s.venue, s.address, s.city].filter(Boolean).join(', '))}`;
 
 export function avatar(name, url, cls = '') {

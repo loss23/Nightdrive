@@ -1,6 +1,6 @@
 // Fans: shows near me, and the show page with tickets.
 import * as cal from './calendar.js';
-import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
+import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY } from '../logic.js';
 import { setTimesBlock } from './settimes.js';
 import { goingBox, inviteFriendsFlow, inviteBanner, interestedButton } from './friends.js';
@@ -274,7 +274,6 @@ export async function show(ctx, params, id) {
         <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
         <div class="row">
           <button class="btn ghost" id="shareShow">Share</button>
-          <button class="btn ghost" id="ics">Add to calendar</button>
           ${!past && s.status !== 'cancelled' && !myT.length ? html`<span id="keen"></span>` : ''}
           ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="inviteBtn">Invite friends</button>` : ''}
           ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="calBtn">Add to calendar</button>` : ''}
@@ -319,7 +318,6 @@ export async function show(ctx, params, id) {
   </article>`);
 
   $('#shareShow').onclick = () => shareShow({ ...s, id });
-  $('#ics').onclick = () => icsFile(s);
   lineup(ctx, s, own && !past && s.status !== 'cancelled');
   gallery(ctx, s, canPics).then(() => {
     if (params.pics) $('#gallery')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
