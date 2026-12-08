@@ -37,6 +37,7 @@ export function makeDb() {
       : p.startsWith(col + '/') && p.split('/').length === col.split('/').length + 1;
     return {
       where: (f, op, v) => query(col, [...filters, [f, op, v]], group),
+      select: () => query(col, filters, group),
       get: async () => {
         const docs = [...store.entries()]
           .filter(([p]) => inCol(p))

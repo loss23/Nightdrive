@@ -136,6 +136,9 @@ export const api = {
   waitlistFor: async showId => (await many(query(collection(db, 'waitlist'), where('artistId', '==', need()), where('showId', '==', showId)))).sort((a, b) => a.at - b.at),
 
   // push notifications
+  spotlight: async () => { if (!apiUrl) return { shows: [] }; const r = await fetch(`${apiUrl.replace(/\/$/, '')}/api/spotlight`); return r.ok ? r.json() : { shows: [] }; },
+  photoSrc: p => p.src || `${(apiUrl || '').replace(/\/$/, '')}/img/photo/${p.id}`,
+  flyerSrc: id => `${(apiUrl || '').replace(/\/$/, '')}/og/show/${id}`,
   pushConfig: async () => { if (!apiUrl) return { publicKey: '' }; try { return await (await fetch(`${apiUrl.replace(/\/$/, '')}/api/pushConfig`, { method: 'POST' })).json(); } catch { return { publicKey: '' }; } },
   savePushSub: guard(async sub => {
     const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data() || {};

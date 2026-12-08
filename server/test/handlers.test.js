@@ -1026,3 +1026,29 @@ test('show teams: join by link, roles decide door, sales and messages; host chan
   db.put(`teamInvites/${t3}`, { ...db.read(`teamInvites/${t3}`), expiresAt: NOW - 1 });
   await assert.rejects(h.joinTeam(rae, { token: t3 }), /expired/);
 });
+
+test('spotlight ranks recent past shows by their pictures and reviews', async () => {
+  const db = makeDb(), stripe = makeStripe();
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: '', now: () => NOW });
+  db.put('shows/p1', { artistId: 'a1', artistName: 'Nova', title: 'Release night', venue: 'Hall', startsAt: NOW - 3 * 86400e3 });
+  db.put('shows/p2', { artistId: 'a2', artistName: 'Kilo', title: 'Quiet one', venue: 'Bar', startsAt: NOW - 6 * 86400e3 });
+  db.put('shows/f1', { artistId: 'a1', title: 'Future', venue: 'Hall', startsAt: NOW + 3 * 86400e3 });
+  db.put('shows/h1', { artistId: 'a1', title: 'Hidden', venue: 'Hall', startsAt: NOW - 3 * 86400e3, hidden: true });
+  for (let i = 0; i < 3; i++) db.put(`showPhotos/x${i}`, { showId: 'p1', photo: 'data:image/png;base64,AAAA', caption: `pic ${i}`, at: new Date(NOW - 2 * 86400e3 + i) });
+  db.put('showPhotos/old', { showId: 'p1', photo: 'data:image/png;base64,AAAA', at: new Date(NOW - 90 * 86400e3) });
+  db.put('showPhotos/fut', { showId: 'f1', photo: 'x', at: new Date(NOW - 86400e3) });
+  db.put('showPhotos/hid', { showId: 'h1', photo: 'x', at: new Date(NOW - 86400e3) });
+  db.put('reviews/p1_u1', { showId: 'p1', uid: 'u1', name: 'Lena Marie', rating: 5, text: 'Best show I have seen all year.', at: NOW - 86400e3 });
+  db.put('reviews/p1_u2', { showId: 'p1', uid: 'u2', name: 'Theo', rating: 3, text: 'It was fine I guess, loud.', at: NOW - 86400e3 });
+  db.put('reviews/p2_u3', { showId: 'p2', uid: 'u3', name: 'Dee', rating: 4, text: 'Small room, really good energy all night.', at: NOW - 86400e3 });
+  db.put('reviews/p2_u4', { showId: 'p2', uid: 'u4', name: 'Bo', rating: 5, text: '', at: NOW - 86400e3 });
+  const { shows } = await h.spotlight();
+  assert.deepEqual(shows.map(s => s.id), ['p1', 'p2']);
+  assert.equal(shows[0].photos.length, 3);
+  assert.equal(shows[0].photos[0].src, undefined); // ids only; bytes come from /img/photo
+  assert.equal(shows[0].rating, 4);
+  assert.deepEqual(shows[0].quotes, [{ name: 'Lena M.', rating: 5, text: 'Best show I have seen all year.' }]);
+  assert.equal(shows[1].reviews, 2);
+  assert.equal((await h.spotlight({ withPhotos: true })).shows[0].photos[0].src, 'data:image/png;base64,AAAA');
+  assert.equal(await h.photoBytes('x1'), 'data:image/png;base64,AAAA');
+});

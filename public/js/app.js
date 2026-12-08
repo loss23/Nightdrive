@@ -27,6 +27,7 @@ import * as tour from './views/tour.js';
 import * as friends from './views/friends.js';
 import * as openers from './views/openers.js';
 import * as team from './views/team.js';
+import * as spotlight from './views/spotlight.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
@@ -96,6 +97,7 @@ const routes = [
   [/^\/friend\/([A-Za-z0-9_-]+)$/, friends.page],
   [/^\/openers$/, openers.page],
   [/^\/helping$/, team.page],
+  [/^\/spotlight$/, spotlight.page],
   [/^\/team\/([A-Za-z0-9]+)$/, team.join],
   [/^\/coordinator\/([^/]+)$/, people.coordinator],
   [/^\/coordinators$/, people.coordinators],
@@ -138,7 +140,7 @@ const routes = [
 
 function renderNav() {
   const co = coordOnly(ctx); // coordinators: events, artists and shows only
-  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media'], ['#/studios', 'Studios']];
+  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/spotlight', 'Spotlight'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/spotlight', 'Spotlight'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media'], ['#/studios', 'Studios']];
   if (ctx.user && !co) links.push(['#/forum', 'Forum']);
   // gigs board: artists and DJs looking for opening slots, and hosts who post them
   if (ctx.artist) links.push(['#/openers', 'Gigs']);

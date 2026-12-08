@@ -111,6 +111,8 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
     const structuredQuery = { from: [{ collectionId, ...(q.group ? { allDescendants: true } : {}) }] };
     if (filters.length === 1) structuredQuery.where = filters[0];
     if (filters.length > 1) structuredQuery.where = { compositeFilter: { op: 'AND', filters } };
+    // only these fields come back (to list documents without their big fields, like pictures)
+    if (q.fields) structuredQuery.select = { fields: q.fields.map(f => ({ fieldPath: fieldPath(f) })) };
     const rows = await req('POST', `${base}${parent}:runQuery`, { structuredQuery, ...(transaction ? { transaction } : {}) });
     const docs = rows.filter(r => r.document).map(r => snapFrom(r.document.name.slice(root.length + 1), r.document));
     return { docs, size: docs.length, empty: !docs.length };
@@ -130,14 +132,15 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
     };
   }
   // group: a collection-group query (every subcollection with this name, e.g. all posts' replies)
-  function query(col, filters = [], group = false) {
+  function query(col, filters = [], group = false, fields = null) {
     return {
       col, filters,
       where: (f, op, v) => {
         if (!['==', 'array-contains', '<', '<=', '>', '>='].includes(op)) throw new Error(`Unsupported query operator ${op}.`);
-        return query(col, [...filters, [f, op, v]], group);
+        return query(col, [...filters, [f, op, v]], group, fields);
       },
-      get: () => runQuery({ col, filters, group }),
+      select: (...f) => query(col, filters, group, f),
+      get: () => runQuery({ col, filters, group, fields }),
     };
   }
 

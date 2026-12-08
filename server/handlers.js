@@ -1192,6 +1192,42 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { code: newCode, showId: tr.showId };
   }
 
+  // ---------- spotlight: photos and reviews from recent shows ----------
+  // Public. Looks back `days` for new pictures and reviews, and ranks the shows they belong to.
+  // Pictures come back as ids (the bytes are served from /img/photo/<id>), unless withPhotos (demo mode).
+  async function spotlight({ days = 45, max = 12, withPhotos = false } = {}) {
+    const t = now(), since = t - days * 86400e3;
+    let pq = db.collection('showPhotos').where('at', '>=', new Date(since));
+    if (!withPhotos && pq.select) pq = pq.select('showId', 'caption', 'at');
+    const [ps, rs] = await Promise.all([pq.get(), db.collection('reviews').where('at', '>=', since).get()]);
+    const photos = ps.docs.map(d => ({ id: d.id, ...d.data() })), reviews = rs.docs.map(d => d.data());
+    const ids = [...new Set([...photos.map(p => p.showId), ...reviews.map(r => r.showId)])].filter(Boolean).slice(0, 80);
+    if (!ids.length) return { shows: [], at: t };
+    const snaps = db.getAll ? await db.getAll(ids.map(id => `shows/${id}`)) : await Promise.all(ids.map(id => db.doc(`shows/${id}`).get()));
+    const first = n => { const [a, b] = String(n || 'Fan').trim().split(/\s+/); return b ? `${a} ${b[0]}.` : a; };
+    const shows = [];
+    snaps.forEach((snap, i) => {
+      const s = snap?.exists ? snap.data() : null, id = ids[i];
+      if (!s || s.hidden || s.status === 'cancelled' || !L.isAnnounced(s, t) || L.toMs(s.startsAt) > t) return;
+      const ph = photos.filter(p => p.showId === id).sort((a, b) => L.toMs(a.at) - L.toMs(b.at)).slice(0, 12);
+      const rv = reviews.filter(r => r.showId === id);
+      const avg = rv.length ? Math.round(rv.reduce((a, r) => a + r.rating, 0) / rv.length * 10) / 10 : 0;
+      const quotes = rv.filter(r => r.rating >= 4 && String(r.text || '').trim().length >= 12).sort((a, b) => b.rating - a.rating || String(b.text).length - String(a.text).length)
+        .slice(0, 3).map(r => ({ name: first(r.name), rating: r.rating, text: String(r.text).trim().slice(0, 280) }));
+      if (!ph.length && !quotes.length) return;
+      shows.push({ id, title: s.title || '', artistId: s.artistId, artistName: s.hostName || s.artistName || '', hostGroup: s.hostGroup || '', venue: s.venue || '', city: s.city || '',
+        startsAt: L.toMs(s.startsAt), flyer: !!s.photoURL, rating: avg, reviews: rv.length, quotes,
+        photos: ph.map(p => ({ id: p.id, caption: p.caption || '', ...(withPhotos ? { src: p.photo } : {}) })),
+        score: ph.length * 2 + quotes.length * 4 + rv.length + avg - (t - L.toMs(s.startsAt)) / (7 * 86400e3) });
+    });
+    shows.sort((a, b) => b.score - a.score);
+    return { shows: shows.slice(0, max).map(({ score, ...x }) => x), at: t };
+  }
+  async function photoBytes(id) {
+    const p = await get(`showPhotos/${id}`);
+    return p?.photo || '';
+  }
+
   // ---------- reviews ----------
   // People with a ticket rate a show (1 to 5 stars) once it has started, for up to 60 days. One review per person per show.
   async function postReview(user, { showId, rating, text = '' } = {}) {
@@ -1590,5 +1626,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

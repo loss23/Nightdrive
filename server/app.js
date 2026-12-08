@@ -161,6 +161,10 @@ export async function handleRequest(req, env, deps) {
       catch (e) { console.error('Webhook failed', event.type, e.message); return new Response('Webhook handler failed', { status: 500 }); } // Stripe retries
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/spotlight') {
+      try { return new Response(JSON.stringify(await app.handlers.spotlight()), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300', ...cors } }); }
+      catch (e) { console.error('Spotlight failed', e.message); return json({ shows: [] }, 200, cors); }
+    }
     const m = url.pathname.match(/^\/api\/([A-Za-z]+)$/);
     if (m && PUBLIC[m[1]]) return json(await PUBLIC[m[1]](app.handlers), 200, cors);
     const action = m && ACTIONS[m[1]];
@@ -196,11 +200,23 @@ export async function handleScheduled(env, deps) {
 
 // Link previews: shared links (/show/<id> and so on) and their images (/og/...). Without the service account
 // the page still opens, just with the site's general title and image.
-export function isPreview(pathname) { return PREVIEW_PATH.test(pathname) || OG_PATH.test(pathname) || EMBED_PATH.test(pathname); }
+const PHOTO_PATH = /^\/img\/photo\/([A-Za-z0-9_-]{1,64})$/;
+export function isPreview(pathname) { return PREVIEW_PATH.test(pathname) || OG_PATH.test(pathname) || EMBED_PATH.test(pathname) || PHOTO_PATH.test(pathname); }
+// a show picture (stored as a data URL in showPhotos) as an image file, so pages can load it lazily and cache it
+async function photoFile(id, handlers, origin) {
+  const src = await handlers.photoBytes(id).catch(() => '');
+  const dm = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(src);
+  if (!dm) return /^https:\/\//.test(src) ? Response.redirect(src, 302) : Response.redirect(`${origin}/images/og-default.png`, 302);
+  const bin = atob(dm[2]), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Response(bytes, { headers: { 'Content-Type': dm[1], 'Cache-Control': 'public, max-age=86400', 'Access-Control-Allow-Origin': '*' } });
+}
 export async function handlePreview(req, env, deps) {
   let db;
   try { db = setup(env, deps).db; } catch { db = { doc: () => ({ get: async () => { throw new Error('not configured'); } }) }; }
   const { pathname } = new URL(req.url);
   if (EMBED_PATH.test(pathname)) return embedPage(req, { db });
+  const pm = pathname.match(PHOTO_PATH);
+  if (pm) { try { return await photoFile(pm[1], setup(env, deps).handlers, new URL(req.url).origin); } catch { return Response.redirect(`${new URL(req.url).origin}/images/og-default.png`, 302); } }
   return OG_PATH.test(pathname) ? previewImage(req, { db }) : previewPage(req, { db, assets: env.ASSETS });
 }

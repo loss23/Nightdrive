@@ -4,6 +4,7 @@ import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLef
 import { setTimesBlock } from './settimes.js';
 import { goingBox, inviteFriendsFlow, inviteBanner, interestedButton } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
+import { band as spotBand } from './spotlight.js';
 import { showReviews } from './reviews.js';
 import { giveawayCards } from './giveaways.js';
 import { parallax } from '../cosmos.js';
@@ -129,6 +130,7 @@ export async function home(ctx, params) {
     ${rmpBanner(shows)}
     <div id="giveBand"></div>
     <div id="forYou"></div>
+    <div id="spotBand"></div>
     <div class="filters" role="group" aria-label="Filter shows">
       <div class="seg" role="radiogroup" aria-label="When">
         ${[['all', 'Any date'], ['week', 'Next 7 days'], ['weekend', 'This weekend']].map(([k, l]) => html`<button role="radio" aria-checked="${st.when === k}" data-when="${k}">${l}</button>`)}
@@ -190,6 +192,7 @@ export async function home(ctx, params) {
   parallax($('.hero'));
   draw();
   forYou(ctx, $('#forYou'), shows, { followed, followedGroups, loc });
+  spotBand(ctx, $('#spotBand'));
   // open giveaways: a band linking to them
   ctx.api.openGiveaways().then(gs => {
     const box = $('#giveBand');

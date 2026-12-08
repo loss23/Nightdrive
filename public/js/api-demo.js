@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v17', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v18', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -94,6 +94,9 @@ export const api = {
   myWaitSpot: async showId => uid ? one(`waitlist/${showId}_${uid}`) : null,
   waitlistFor: async showId => all('waitlist', w => w.showId === showId && w.artistId === need()).sort((a, b) => a.at - b.at),
   pushConfig: async () => ({ publicKey: 'demo' }),
+  spotlight: async () => server.spotlight({ withPhotos: true }),
+  photoSrc: p => p.src || '',
+  flyerSrc: id => db.read(`shows/${id}`)?.photoURL || '',
   savePushSub: async () => {}, removePushSub: async () => {},
   pushPrefs: async () => structuredClone(db.read(`pushSubs/${need()}`) || {}),
   setPushReminders: s(async on => { db.put(`pushSubs/${need()}`, { subs: [], ...(db.read(`pushSubs/${need()}`) || {}), reminders: !!on }); }),
@@ -460,6 +463,19 @@ function seed() {
     // reviews of the past show, and a message to ticket holders
     const rv = [['f2', 'Lena M.', 5, 'Best show I’ve seen this year. The keys solo during Static Bloom gave me chills.'], ['f3', 'Theo', 4, 'Great set, sound was a little loud near the front.'], ['f5', 'Marcus D.', 5, ''], ['f7', 'Ken W.', 4, 'Fun crowd, started a bit late.']];
     rv.forEach(([u, n, rating, text], i) => put(`reviews/sh-past_${u}`, { showId: 'sh-past', showTitle: 'Winter warm-up', artistId: 'demo-artist', hostGroup: '', uid: u, name: n, rating, text, at: Date.now() - (i + 2) * 86400e3, createdAt: Date.now() - (i + 2) * 86400e3, ...(i === 1 ? { reply: 'Thanks Theo, we’ll turn it down a notch next time.' } : {}) }));
+    // pictures from the past shows, for the Spotlight
+    const pic = (h1, h2, seed) => { let x = seed; const r2 = () => (x = (x * 9301 + 49297) % 233280) / 233280;
+      const heads = Array.from({ length: 14 }, (_, i) => `<circle cx="${i * 62 + r2() * 30}" cy="${470 + r2() * 30}" r="${26 + r2() * 12}"/><rect x="${i * 62 + r2() * 30 - 34}" y="${490 + r2() * 20}" width="70" height="120" rx="30"/>`).join('');
+      return 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560"><defs><radialGradient id="a" cx="${30 + r2() * 40}%" cy="20%" r="70%"><stop offset="0" stop-color="${h1}"/><stop offset=".55" stop-color="${h2}" stop-opacity=".55"/><stop offset="1" stop-color="#07050d"/></radialGradient></defs><rect width="800" height="560" fill="#07050d"/><rect width="800" height="560" fill="url(#a)"/><g fill="${h1}" opacity=".18"><path d="M${200 + r2() * 100} 0 L${80 + r2() * 60} 560 L${360 + r2() * 80} 560Z"/><path d="M${560 + r2() * 100} 0 L${440 + r2() * 60} 560 L${720 + r2() * 60} 560Z"/></g><rect x="${300 + r2() * 120}" y="210" width="34" height="150" rx="16" fill="#0b0812"/><circle cx="${317 + r2() * 4}" cy="190" r="30" fill="#0b0812"/><g fill="#050309">${heads}</g></svg>`); };
+    [['#ff8a3d', '#ff4fa3', 'Static Bloom opener'], ['#a875ff', '#3b1d8f', 'The keys solo'], ['#ff4fa3', '#a875ff', 'Front row'], ['#ffc46b', '#ff8a3d', 'Encore'], ['#3dffb0', '#1b6b5a', 'Lights down'], ['#ff4fa3', '#ff8a3d', '']].forEach(([a, b, c], i) =>
+      put(`showPhotos/sp-past-${i}`, { showId: 'sh-past', artistId: 'demo-artist', photo: pic(a, b, 7 + i * 13), caption: c, at: Date.now() - 10 * 86400e3 + i * 60e3 }));
+    const s2 = db.read('shows/sh2');
+    if (s2) {
+      put('shows/sh-past2', { ...s2, title: 'Crate Tape listening party', startsAt: Date.now() - 5 * 86400e3, sold: 88, capacity: 100 });
+      [['#a875ff', '#ff4fa3', 'Kilo on the decks'], ['#ff8a3d', '#a875ff', 'Packed out']].forEach(([a, b, c], i) => put(`showPhotos/sp-p2-${i}`, { showId: 'sh-past2', artistId: s2.artistId, photo: pic(a, b, 101 + i * 17), caption: c, at: Date.now() - 4 * 86400e3 }));
+      [['f9', 'Priya Shah', 5, 'Hearing the whole tape front to back with that sound system was unreal. Kilo stayed after to talk to everyone.'], ['f11', 'Devon', 4, 'Small room, great energy. Wish it went later.']]
+        .forEach(([u, n, rating, text], i) => put(`reviews/sh-past2_${u}`, { showId: 'sh-past2', showTitle: 'Crate Tape listening party', artistId: s2.artistId, hostGroup: '', uid: u, name: n, rating, text, at: Date.now() - (3 + i) * 86400e3, createdAt: Date.now() - (3 + i) * 86400e3 }));
+    }
     put('messages/msg-demo', { fromId: 'demo-artist', fromName: 'Nova Reyes', audience: 'tickets', showId: 'sh1', showTitle: 'Static Bloom release night', title: 'Doors moved to 7 PM', body: 'Doors open at 7 now, an hour earlier, so come early for the openers. Bring an ID, it’s 21+ at the bar.', to: ['demo-fan', 'f2', 'f3'], count: 3, at: Date.now() - 5 * 3600e3, createdAt: Date.now() - 5 * 3600e3 });
   }
   tix('sh0', 'demo-fan', 2); tix('sh1', 'demo-fan', 2); tix('sh3', 'demo-fan', 1); tix('sh-past', 'demo-fan', 1);

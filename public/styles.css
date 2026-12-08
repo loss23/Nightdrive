@@ -1612,3 +1612,46 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .emcode { display: grid; gap: 4px; }
 .emcode textarea { font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
 .embedbox .field { flex: 0 0 auto; } .embedbox select { width: auto; min-width: 160px; }
+
+/* ---------- spotlight: pictures and reviews from recent shows ---------- */
+.spotband { margin: 28px 0; display: grid; gap: 8px; }
+.spotband p { margin: 0; }
+.spotrow { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+.spotcard { display: grid; height: 100%; border: 1px solid var(--edge); border-radius: var(--r); overflow: hidden; background: var(--surface); color: var(--text); text-decoration: none; }
+.spotcard:hover, .spotcard:focus-visible { border-color: var(--accent, var(--gold)); }
+.spotimg { position: relative; aspect-ratio: 4 / 3; background: var(--edge); overflow: hidden; }
+.spotimg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.spotnone { display: grid; place-items: center; height: 100%; padding: 12px; text-align: center; font-weight: 800; }
+.spotcount { position: absolute; right: 8px; bottom: 8px; padding: 3px 9px; border-radius: 999px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 12px; font-weight: 700; }
+.spotbody { display: grid; gap: 4px; padding: 12px 14px 14px; align-content: start; }
+.spotbody q { color: var(--muted); font-style: italic; }
+.spotrate { display: inline-flex; gap: 6px; align-items: baseline; font-size: 14px; }
+.spotshow { margin: 34px 0; padding-top: 26px; border-top: 1px solid var(--edge); display: grid; gap: 16px; }
+.spothead { display: flex; gap: 18px; align-items: flex-start; }
+.spothead p { margin: 2px 0 4px; }
+.spothead .spotdate { flex: none; width: 58px; text-align: center; line-height: 1; font: 400 15px/1.1 var(--display); color: var(--muted); }
+.spothead .spotdate b { display: block; font-weight: 400; font-size: 38px; color: var(--text); }
+.spotgrid { display: grid; gap: 8px; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 150px; }
+.spotgrid.n1 { grid-template-columns: 1fr; grid-auto-rows: 360px; }
+.spotgrid.n2 { grid-template-columns: 1fr 1fr; grid-auto-rows: 280px; }
+.spotgrid.n3 .spotpic:first-child, .spotgrid.n4 .spotpic:first-child, .spotgrid.n5 .spotpic:first-child { grid-column: span 2; grid-row: span 2; }
+.spotgrid.n3 { grid-template-columns: 2fr 1fr; }
+.spotgrid.n3 .spotpic:first-child { grid-column: span 1; }
+.spotpic { position: relative; padding: 0; border: 0; border-radius: 10px; overflow: hidden; cursor: zoom-in; background: var(--edge); }
+.spotpic img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .3s; }
+.spotpic:hover img { transform: scale(1.03); }
+.spotpic:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.spotmore { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .55); color: #fff; font: 400 34px var(--display); }
+.spotquotes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.spotquotes figure { margin: 0; padding: 16px 18px; border-left: 3px solid var(--gold); background: var(--surface); border-radius: 0 var(--r) var(--r) 0; display: grid; gap: 8px; }
+.spotquotes blockquote { margin: 0; font-size: 16px; line-height: 1.5; }
+.spotquotes figcaption { font-size: 13px; color: var(--muted); }
+.spotview figure { margin: 0; display: grid; gap: 8px; }
+.spotview img { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 8px; background: #000; }
+.spotview { display: grid; gap: 12px; }
+@media (max-width: 640px) {
+  .spotgrid, .spotgrid.n3, .spotgrid.n4, .spotgrid.n5 { grid-template-columns: 1fr 1fr; grid-auto-rows: 130px; }
+  .spotgrid .spotpic:first-child { grid-column: span 2 !important; grid-row: span 2; }
+  .spotgrid.n2 { grid-auto-rows: 180px; }
+}
+@media (prefers-reduced-motion: reduce) { .spotpic img { transition: none; } }
