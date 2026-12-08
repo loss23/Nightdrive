@@ -452,6 +452,57 @@ service cloud.firestore {
         && resource.data.status == 'pending' && incoming().status == 'accepted' && onlyChanged(['status', 'acceptedAt', 'names']);
       allow delete: if signedIn() && request.auth.uid in resource.data.members;
     }
+    // Street team links: the artist's own; the payment server checks them at checkout
+    match /refLinks/{id} {
+      function validRef() {
+        return nonEmpty(incoming().name) && incoming().name.size() <= 60 && incoming().showId is string && incoming().showId.size() <= 64
+          && incoming().cutPct is int && incoming().cutPct >= 0 && incoming().cutPct <= 50 && incoming().off is bool
+          && request.resource.data.keys().hasOnly(['artistId', 'name', 'showId', 'cutPct', 'off', 'createdAt'])
+          && (incoming().showId == '' || get(/databases/$(database)/documents/shows/$(incoming().showId)).data.artistId == request.auth.uid);
+      }
+      allow read: if signedIn() && resource.data.artistId == request.auth.uid;
+      allow create: if signedIn() && isArtist() && incoming().artistId == request.auth.uid && validRef();
+      allow update: if signedIn() && resource.data.artistId == request.auth.uid && incoming().artistId == request.auth.uid && validRef();
+      allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
+    }
+    // Ride together: seen by the poster's friends (viewers) and whoever joined; joining goes through the payment server
+    match /rides/{id} {
+      function validRide() {
+        return incoming().kind in ['offer', 'need'] && incoming().seats is int && incoming().seats >= 1 && incoming().seats <= 8
+          && optText('from', 80) && optText('note', 300) && incoming().viewers is list && incoming().viewers.size() <= 500
+          && request.resource.data.keys().hasOnly(['showId', 'showTitle', 'startsAt', 'uid', 'name', 'kind', 'seats', 'from', 'note', 'viewers', 'riders', 'riderIds', 'at']);
+      }
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || request.auth.uid in resource.data.viewers || request.auth.uid in resource.data.riderIds);
+      allow create: if signedIn() && incoming().uid == request.auth.uid && validRide() && incoming().riders.size() == 0 && incoming().riderIds.size() == 0
+        && incoming().showId is string && incoming().showId.size() <= 64;
+      allow update: if signedIn() && resource.data.uid == request.auth.uid && validRide()
+        && incoming().uid == resource.data.uid && incoming().showId == resource.data.showId && incoming().kind == resource.data.kind
+        && incoming().riderIds.size() <= resource.data.riderIds.size();
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+    // Venue pages: anyone signed in can add one (its id is the venue and city, so one page per venue); the person who added it manages it
+    match /venues/{id} {
+      function validVenue() {
+        return nonEmpty(incoming().name) && incoming().name.size() <= 80 && nonEmpty(incoming().city) && incoming().city.size() <= 60
+          && incoming().citySlug is string && incoming().citySlug.size() <= 60
+          && optText('address', 160) && optText('about', 1500) && optText('backline', 600) && optText('rules', 600) && optText('contact', 120) && optText('photoURL', 300000)
+          && incoming().capacity is int && incoming().capacity >= 0 && incoming().capacity <= 100000 && incoming().bookable is bool
+          && (!('ages' in incoming()) || incoming().ages in ['', 'all', '18+', '21+'])
+          && request.resource.data.keys().hasOnly(['ownerId', 'name', 'city', 'citySlug', 'address', 'lat', 'lng', 'capacity', 'ages', 'about', 'backline', 'rules', 'contact', 'photoURL', 'bookable', 'createdAt', 'hidden']);
+      }
+      allow read: if true;
+      allow create: if signedIn() && incoming().ownerId == request.auth.uid && validVenue() && !('hidden' in incoming());
+      allow update: if signedIn() && ((resource.data.ownerId == request.auth.uid && incoming().ownerId == resource.data.ownerId
+        && incoming().name == resource.data.name && incoming().city == resource.data.city && incoming().citySlug == resource.data.citySlug
+        && incoming().get('hidden', false) == resource.data.get('hidden', false)) || isAdmin()) && validVenue();
+      allow delete: if signedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+    }
+    // Date requests to venues (made by the payment server): seen by the venue's manager and whoever asked
+    match /venueRequests/{id} {
+      allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow delete: if signedIn() && resource.data.fromUid == request.auth.uid;
+      allow write: if false;
+    }
     // Show teams: the host adds people by link (joined through the payment server) and can change roles or remove them.
     match /showTeams/{showId} {
       allow read: if signedIn() && (resource.data.artistId == request.auth.uid || request.auth.uid in resource.data.memberIds);
@@ -524,7 +575,7 @@ service cloud.firestore {
     match /pushSubs/{uid} {
       allow read, delete: if isMe(uid);
       allow create, update: if isMe(uid) && incoming().subs is list && incoming().subs.size() <= 10
-        && request.resource.data.keys().hasOnly(['subs', 'reminders', 'updatedAt']);
+        && request.resource.data.keys().hasOnly(['subs', 'reminders', 'weekend', 'updatedAt']);
     }
     // Ticket transfers (made by the payment server). The link's id is the secret; senders list their own.
     match /transfers/{id} {

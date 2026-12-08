@@ -14,6 +14,9 @@ export async function syncGoing(ctx, friends) {
   const ids = acceptedIds(friends ?? await ctx.api.friendships(), ctx.user.uid).sort();
   const mine = await ctx.api.myGoing().catch(() => []);
   await Promise.all(mine.filter(g => [...(g.viewers || [])].sort().join() !== ids.join()).map(g => ctx.api.updateGoingViewers(g.id, ids).catch(() => {})));
+  // rides I posted follow my friend list too
+  const rides = await ctx.api.myRides().catch(() => []);
+  await Promise.all(rides.filter(r => [...(r.viewers || [])].sort().join() !== ids.join()).map(r => ctx.api.updateRideViewers(r.id, ids).catch(() => {})));
   return ids;
 }
 

@@ -1052,3 +1052,83 @@ test('spotlight ranks recent past shows by their pictures and reviews', async ()
   assert.equal((await h.spotlight({ withPhotos: true })).shows[0].photos[0].src, 'data:image/png;base64,AAAA');
   assert.equal(await h.photoBytes('x1'), 'data:image/png;base64,AAAA');
 });
+
+test('street team links tag the tickets they sell, on free and paid orders', async () => {
+  const { db, stripe, h } = setup();
+  db.put('shows/free', { artistId: 'art1', artistName: 'Nova', title: 'Free', venue: 'Park', startsAt: NOW + 86400e3, price: 0, capacity: 0 });
+  db.put('refLinks/marc1', { artistId: 'art1', name: 'Marcus', showId: '', cutPct: 10, off: false });
+  db.put('refLinks/other', { artistId: 'someoneElse', name: 'Not theirs', showId: '', cutPct: 0, off: false });
+  db.put('refLinks/off1', { artistId: 'art1', name: 'Old flyer', showId: '', cutPct: 0, off: true });
+  const a = await h.checkout(fan, { kind: 'ticket', showId: 'free', qty: 1, ref: 'marc1' });
+  assert.equal(db.read(`tickets/${a.codes[0]}`).ref, 'marc1');
+  assert.equal(db.read(`tickets/${a.codes[0]}`).refName, 'Marcus');
+  for (const ref of ['other', 'off1', 'nope', 'bad code!']) {
+    const r = await h.checkout({ uid: 'f-' + ref.length, name: 'X' }, { kind: 'ticket', showId: 'free', qty: 1, ref });
+    assert.equal(db.read(`tickets/${r.codes[0]}`).ref, undefined, ref);
+  }
+  const w = await h.checkout({ uid: 'fw', name: 'W' }, { kind: 'ticket', showId: 'free', qty: 1, ref: 'embed' });
+  assert.equal(db.read(`tickets/${w.codes[0]}`).refName, 'Ticket widget');
+  // paid: the code rides along in the Stripe session and lands on the tickets
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2, ref: 'marc1' });
+  assert.equal(stripe.calls.sessions[0].metadata.ref, 'marc1');
+  await h.handleEvent(paid(stripe.calls.sessions[0]));
+  const paidTix = [...db.store.values()].filter(t => t.showId === 's1' && t.code);
+  assert.equal(paidTix.length, 2);
+  assert.ok(paidTix.every(t => t.ref === 'marc1'));
+});
+
+test('weekend picks go out Thursday afternoon to people near this weekend’s shows, once', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [];
+  const push = { publicKey: 'B', send: async (sub, msg) => { sent.push([sub.endpoint, msg]); return 201; } };
+  const thu = Date.parse('2027-03-04T23:00:00Z'); // Thursday 5 PM Central
+  const clock = { t: thu };
+  const h = makeHandlers({ push, db, stripe, FieldValue, appUrl: '', now: () => clock.t });
+  const fri = Date.parse('2027-03-06T02:00:00Z'); // Friday 8 PM Central
+  db.put('shows/w1', { artistId: 'a1', title: 'Static Bloom', venue: 'Hideaway', startsAt: new Date(fri), lat: 34.73, lng: -86.59 });
+  db.put('shows/w2', { artistId: 'a1', title: 'Far away', venue: 'Somewhere', startsAt: new Date(fri), lat: 41.88, lng: -87.63 });
+  db.put('shows/w3', { artistId: 'a1', title: 'Next week', venue: 'Hideaway', startsAt: new Date(fri + 7 * 86400e3), lat: 34.73, lng: -86.59 });
+  for (const [u, lat, lng, weekend] of [['u1', 34.7, -86.6, true], ['u2', 34.7, -86.6, false], ['u3', 40.7, -74, true], ['u4', null, null, true]]) {
+    db.put(`pushSubs/${u}`, { subs: [{ endpoint: `https://push.test/${u}`, keys: {} }], ...(weekend ? {} : { weekend: false }) });
+    db.put(`users/${u}`, lat == null ? {} : { lat, lng, city: 'X' });
+  }
+  const out = await h.scheduled();
+  assert.equal(out.weekend, 1);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][0], 'https://push.test/u1');
+  assert.match(sent[0][1].title, /This weekend near you: 1 show/);
+  assert.match(sent[0][1].body, /Fri: Static Bloom at Hideaway/);
+  await h.scheduled();
+  assert.equal(sent.length, 1); // once a week
+  clock.t = Date.parse('2027-03-03T23:00:00Z'); // a Wednesday: nothing
+  db.put('jobs/weekend', {});
+  await h.scheduled();
+  assert.equal(sent.length, 1);
+});
+
+test('ride together: friends join a ride, seats run out, strangers can’t', async () => {
+  const { db, h } = setup();
+  db.put('rides/r1', { showId: 's1', showTitle: 'Live', uid: 'rae', name: 'Rae', kind: 'offer', seats: 1, viewers: ['fan1', 'dana'], riders: {}, riderIds: [] });
+  await assert.rejects(h.joinRide({ uid: 'stranger', name: 'S' }, { rideId: 'r1' }), /Only friends/);
+  await assert.rejects(h.joinRide({ uid: 'rae', name: 'Rae' }, { rideId: 'r1' }), /your own ride/);
+  await h.joinRide(fan, { rideId: 'r1' });
+  assert.deepEqual(db.read('rides/r1').riderIds, ['fan1']);
+  await assert.rejects(h.joinRide({ uid: 'dana', name: 'Dana' }, { rideId: 'r1' }), /full/);
+  await h.leaveRide(fan, { rideId: 'r1' });
+  await h.joinRide({ uid: 'dana', name: 'Dana' }, { rideId: 'r1' });
+  assert.deepEqual(db.read('rides/r1').riderIds, ['dana']);
+});
+
+test('venue date requests: artists ask, the venue answers, both are told', async () => {
+  const { db, h } = setup();
+  db.put('venues/hideaway-huntsville', { ownerId: 'dana', name: 'The Hideaway', city: 'Huntsville', citySlug: 'huntsville', bookable: true, capacity: 180 });
+  db.put('artists/art1', { name: 'Nova' });
+  await assert.rejects(h.requestVenueDate(fan, { venueId: 'hideaway-huntsville', date: NOW + 9e8 }), /artist, DJ or event coordinator/);
+  await assert.rejects(h.requestVenueDate({ uid: 'art1', name: 'Nova' }, { venueId: 'hideaway-huntsville', date: NOW - 1 }), /future/);
+  const { id } = await h.requestVenueDate({ uid: 'art1', name: 'Nova' }, { venueId: 'hideaway-huntsville', date: NOW + 9e8, note: 'Release show' });
+  assert.equal(db.read(`venueRequests/${id}`).status, 'pending');
+  await assert.rejects(h.answerVenueRequest({ uid: 'art1', name: 'Nova' }, { requestId: id, accept: true }), /isn’t your venue/);
+  await h.answerVenueRequest({ uid: 'dana', name: 'Dana' }, { requestId: id, accept: true, reply: 'Email us' });
+  assert.equal(db.read(`venueRequests/${id}`).status, 'accepted');
+  db.put('venues/closed-x', { ownerId: 'dana', name: 'Closed', city: 'X', citySlug: 'x', bookable: false });
+  await assert.rejects(h.requestVenueDate({ uid: 'art1', name: 'Nova' }, { venueId: 'closed-x', date: NOW + 9e8 }), /isn’t taking booking requests/);
+});

@@ -226,3 +226,7 @@ export function distanceMiles(a, b) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
+
+// Venue and city pages: a city's address is /city/<slug>; a venue's is /venue/<venue slug>-<city slug>
+export const placeSlug = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+export const venueKey = (name, city) => [placeSlug(name).slice(0, 40), placeSlug(city).slice(0, 22)].filter(Boolean).join('-').replace(/-+$/, '');

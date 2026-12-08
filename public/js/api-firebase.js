@@ -136,6 +136,46 @@ export const api = {
   waitlistFor: async showId => (await many(query(collection(db, 'waitlist'), where('artistId', '==', need()), where('showId', '==', showId)))).sort((a, b) => a.at - b.at),
 
   // push notifications
+  // venue pages
+  getVenue: async id => { try { return await one(`venues/${id}`); } catch { return null; } },
+  venuesInCity: async slug => (await many(query(collection(db, 'venues'), where('citySlug', '==', slug)))).filter(v => !v.hidden).sort((a, b) => a.name.localeCompare(b.name)),
+  myVenues: async () => many(query(collection(db, 'venues'), where('ownerId', '==', need()))),
+  saveVenue: guard(async ({ id, isNew, ...v }) => {
+    if (isNew) await setDoc(doc(db, 'venues', id), { ...v, ownerId: need(), createdAt: serverTimestamp() });
+    else { const { name, city, citySlug, ...rest } = v; await updateDoc(doc(db, 'venues', id), rest); }
+    return id;
+  }),
+  deleteVenue: guard(id => deleteDoc(doc(db, 'venues', id))),
+  venueRequests: async venueId => (await many(query(collection(db, 'venueRequests'), where('ownerId', '==', need())))).filter(r => r.venueId === venueId).sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || a.date - b.date),
+  myVenueRequests: async () => many(query(collection(db, 'venueRequests'), where('fromUid', '==', need()))),
+  requestVenueDate: (venueId, date, note) => call('requestVenueDate')({ venueId, date, note }),
+  answerVenueRequest: (requestId, accept, reply) => call('answerVenueRequest')({ requestId, accept, reply }),
+  // ride together
+  ridesFor: async showId => {
+    const me = need();
+    const [theirs, mine] = await Promise.all([many(query(collection(db, 'rides'), where('showId', '==', showId), where('viewers', 'array-contains', me))), many(query(collection(db, 'rides'), where('uid', '==', me)))]);
+    return [...mine.filter(r => r.showId === showId), ...theirs.filter(r => r.uid !== me)].sort((a, b) => toMs(a.at) - toMs(b.at));
+  },
+  myRides: async () => many(query(collection(db, 'rides'), where('uid', '==', need()))),
+  saveRide: guard(async r => {
+    const data = { from: r.from || '', seats: r.seats || 1, note: r.note || '', viewers: (r.viewers || []).slice(0, 500) };
+    if (r.id) { await updateDoc(doc(db, 'rides', r.id), data); return r.id; }
+    return (await addDoc(collection(db, 'rides'), { ...data, showId: r.show.id, showTitle: String(r.show.title || '').slice(0, 120), startsAt: Timestamp.fromMillis(toMs(r.show.startsAt)), uid: need(), name: (current?.name || '').slice(0, 80), kind: r.kind, riders: {}, riderIds: [], at: Date.now() })).id;
+  }),
+  updateRideViewers: guard((id, viewers) => updateDoc(doc(db, 'rides', id), { viewers: viewers.slice(0, 500) })),
+  deleteRide: guard(id => deleteDoc(doc(db, 'rides', id))),
+  joinRide: id => call('joinRide')({ rideId: id }),
+  leaveRide: id => call('leaveRide')({ rideId: id }),
+  // street team links
+  myRefLinks: async () => (await many(query(collection(db, 'refLinks'), where('artistId', '==', need())))).sort((a, b) => toMs(a.createdAt) - toMs(b.createdAt)),
+  saveRefLink: guard(async l => {
+    const data = { name: l.name, showId: l.showId || '', cutPct: l.cutPct || 0, off: !!l.off };
+    if (l.id) { await updateDoc(doc(db, 'refLinks', l.id), data); return l.id; }
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+    await setDoc(doc(db, 'refLinks', id), { ...data, artistId: need(), createdAt: serverTimestamp() });
+    return id;
+  }),
+  deleteRefLink: guard(id => deleteDoc(doc(db, 'refLinks', id))),
   spotlight: async () => { if (!apiUrl) return { shows: [] }; const r = await fetch(`${apiUrl.replace(/\/$/, '')}/api/spotlight`); return r.ok ? r.json() : { shows: [] }; },
   photoSrc: p => p.src || `${(apiUrl || '').replace(/\/$/, '')}/img/photo/${p.id}`,
   flyerSrc: id => `${(apiUrl || '').replace(/\/$/, '')}/og/show/${id}`,
@@ -149,6 +189,7 @@ export const api = {
     const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data();
     if (had) await setDoc(ref, { subs: (had.subs || []).filter(s => s.endpoint !== endpoint), updatedAt: serverTimestamp() }, { merge: true });
   }),
+  setPushWeekend: guard(async on => { const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data() || {}; await setDoc(ref, { subs: had.subs || [], weekend: !!on, updatedAt: serverTimestamp() }, { merge: true }); }),
   pushPrefs: async () => { try { return (await one(`pushSubs/${need()}`)) || {}; } catch { return {}; } },
   setPushReminders: guard(async on => { const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data() || {}; await setDoc(ref, { subs: had.subs || [], reminders: !!on, updatedAt: serverTimestamp() }, { merge: true }); }),
   testPush: () => call('testPush')({}),

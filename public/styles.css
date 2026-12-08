@@ -1660,3 +1660,36 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .tagline { position: relative; margin: -6px 0 14px; font: 400 clamp(20px, 2.6vw, 28px)/1.1 var(--display); letter-spacing: .02em; color: var(--gold); }
 .page > .tagline { margin: -4px 0 16px; }
 .foot-tag { display: block; font-size: 12px; color: var(--muted); font-weight: 500; }
+
+/* ---------- street team, ride together ---------- */
+.refcard { margin: 16px 0; display: grid; gap: 10px; }
+.refcard p { margin: 0; }
+.refcard tr.dim td { opacity: .55; }
+.ridebox { margin: 14px 0; padding: 16px 18px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); display: grid; gap: 8px; }
+.ridebox p { margin: 0; }
+.ridelist { display: grid; gap: 10px; margin-top: 4px; }
+.ride { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--edge); }
+.ride .row { align-items: center; gap: 8px; }
+
+/* ---------- city and venue pages ---------- */
+.citylist { list-style: none; margin: 16px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.citylist a { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 14px 16px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--text); text-decoration: none; }
+.citylist a:hover, .citylist a:focus-visible { border-color: var(--gold); }
+.venuelist { list-style: none; margin: 10px 0 8px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.venuecard { display: flex; gap: 14px; align-items: center; padding: 12px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--text); text-decoration: none; }
+.venuecard > span { display: grid; gap: 2px; min-width: 0; }
+.venuecard img, .vmono { flex: none; width: 64px; height: 64px; border-radius: 10px; object-fit: cover; }
+.vmono { display: grid; place-items: center; background: var(--edge); font: 400 30px var(--display); }
+.chipcloud { list-style: none; margin: 8px 0 20px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.chipcloud .chip { text-decoration: none; }
+.venuehero { display: flex; gap: 24px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 18px; }
+.venuehero img { width: 220px; height: 160px; object-fit: cover; border-radius: var(--r); }
+.venuehero p { margin: 4px 0 12px; }
+.venuegrid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 28px; align-items: start; }
+.venuefacts dl { margin: 0; display: grid; gap: 14px; }
+.venuefacts dt { font-size: 13px; color: var(--muted); }
+.venuefacts dd { margin: 2px 0 0; }
+.reqlist { display: grid; gap: 10px; }
+.reqlist li { padding: 10px 0; border-top: 1px solid var(--edge); display: grid; gap: 4px; }
+@media (max-width: 860px) { .venuegrid { grid-template-columns: 1fr; } }
+.reqlist p { margin: 0; } .reqlist li { gap: 6px; }

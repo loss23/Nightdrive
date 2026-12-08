@@ -3,6 +3,7 @@ import { html, $, $$, fmt, money, toast, busy, confirmBox, modal, dollarsToCents
 import { toMs, tiersOf, GA, feePct, feeFor, stripeFeeEstimate, showLeft, heldFor } from '../logic.js';
 import { empty, field } from './parts.js';
 import { hostCard } from './team.js';
+import { refCard } from './streetteam.js';
 
 const DAY = 86400e3;
 const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -88,6 +89,7 @@ export async function salesTab(ctx, params) {
   const free = showLeft(cur, now), held = heldFor(cur, now);
   const pastShow = toMs(cur.startsAt) < now;
   const team = await hostCard(ctx, cur).catch(() => null);
+  const street = await refCard(ctx, cur, live, paidAmt).catch(() => null);
   return {
     html: html`<div class="salesdesk">
       <div class="row between wrap">
@@ -152,6 +154,7 @@ export async function salesTab(ctx, params) {
             : html`<p class="muted">Track what each act on the bill is owed: a percent of what you keep, or a flat fee. Nightdrive doesn’t move the money; it keeps the tally.</p>`}
           <button class="btn ghost sm" id="editSplits">${splits.length ? 'Edit splits' : 'Set up splits'}</button></section>
       </div>
+      ${street ? street.html : ''}
       ${team ? team.html : ''}
     </div>`,
     wire(root) {
@@ -159,6 +162,7 @@ export async function salesTab(ctx, params) {
       $('#csv', root).onclick = () => csv(cur, tickets);
       const reload = () => ctx.go(`#/dash?tab=sales&show=${cur.id}&r=${Date.now()}`);
       team?.wire(root, reload);
+      street?.wire(root, reload);
       const of = $('#offerForm', root);
       if (of) of.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {
         const r = await ctx.api.offerWaitlist(cur.id, Number(of.count.value), Number(of.hours.value));

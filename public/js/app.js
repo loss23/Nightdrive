@@ -28,6 +28,8 @@ import * as friends from './views/friends.js';
 import * as openers from './views/openers.js';
 import * as team from './views/team.js';
 import * as spotlight from './views/spotlight.js';
+import { remember } from './refs.js';
+import * as places from './views/places.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
@@ -98,6 +100,10 @@ const routes = [
   [/^\/openers$/, openers.page],
   [/^\/helping$/, team.page],
   [/^\/spotlight$/, spotlight.page],
+  [/^\/cities$/, places.cities],
+  [/^\/city\/([a-z0-9-]+)$/, places.city],
+  [/^\/venue\/([A-Za-z0-9_-]+)$/, places.venue],
+  [/^\/venues\/new$/, places.form],
   [/^\/team\/([A-Za-z0-9]+)$/, team.join],
   [/^\/coordinator\/([^/]+)$/, people.coordinator],
   [/^\/coordinators$/, people.coordinators],
@@ -213,6 +219,7 @@ async function route() {
   const my = ++seq;
   const [path, qs] = (location.hash.slice(1) || '/').split('?');
   const params = Object.fromEntries(new URLSearchParams(qs || ''));
+  if (params.ref) remember(path, params.ref);
   const main = $('#main');
   document.body.classList.remove('nav-open');
   $('.menu-btn').setAttribute('aria-expanded', 'false');

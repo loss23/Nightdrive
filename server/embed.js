@@ -64,7 +64,7 @@ body{font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:va
 }
 
 function showRow(origin, i, { photo = false } = {}) {
-  const href = `${origin}/show/${i.id}`;
+  const href = `${origin}/show/${i.id}?ref=embed`;
   const when = part(i.start, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   return `<div class="show">
   <div class="date"><small>${esc(part(i.start, { month: 'short' }))}</small><b>${esc(part(i.start, { day: 'numeric' }))}</b></div>

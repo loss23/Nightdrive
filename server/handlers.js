@@ -271,6 +271,17 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     });
   }
 
+  // Street team links: /show/<id>?ref=<code>. refLinks/{code} belongs to the show's artist (one show, or all
+  // their shows). 'embed' marks sales from the ticket box on other websites. Unknown codes are ignored.
+  async function refFor(show, showId, code) {
+    code = String(code || '').slice(0, 40);
+    if (!code) return null;
+    if (code === 'embed') return { ref: 'embed', refName: 'Ticket widget' };
+    if (!/^[A-Za-z0-9_-]+$/.test(code)) return null;
+    const r = await get(`refLinks/${code}`);
+    if (!r || r.off || r.artistId !== show.artistId || (r.showId && r.showId !== showId)) return null;
+    return { ref: code, refName: String(r.name || '').slice(0, 60) };
+  }
   async function ticketCheckout(user, data = {}) {
     let { showId, qty, tier: tierId = '' } = data;
     qty = Number(qty);
@@ -283,6 +294,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (mine + qty > show.maxPerPerson) fail('failed-precondition', mine ? `This show has a limit of ${show.maxPerPerson} tickets per person, and you have ${mine}.` : `This show has a limit of ${show.maxPerPerson} tickets per person.`);
     }
     const promo = await promoFor(showId, data.promoCode, qty);
+    const refd = await refFor(show, showId, data.ref);
     if (data.payAtDoor) {
       // reserve now, pay at the door: tickets hold a spot and carry what's owed
       if (!show.payAtDoor) fail('failed-precondition', 'This show doesn’t take reservations to pay at the door.');
@@ -293,12 +305,12 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (held) fail('failed-precondition', 'You already have a ticket reserved to pay at the door for this show. Buy any more tickets now.');
       const r = L.ticketQuote(show, qty, now(), true, tierId, promo, user.uid);
       if (r.error) fail('failed-precondition', r.error);
-      if (!r.unit) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit }) };
-      return { reserved: true, due: r.total, codes: await issueTickets({ showId, qty, unit: 0, due: r.unit, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit }) };
+      if (!r.unit) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit, extra: refd }) };
+      return { reserved: true, due: r.total, codes: await issueTickets({ showId, qty, unit: 0, due: r.unit, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit, extra: refd }) };
     }
     const q = L.ticketQuote(show, qty, now(), false, tierId, promo, user.uid);
     if (q.error) fail('failed-precondition', q.error);
-    if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: q.tier, early: q.early, promo: q.promo, listUnit: q.listUnit }) };
+    if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: q.tier, early: q.early, promo: q.promo, listUnit: q.listUnit, extra: refd }) };
     // a group's event is paid only into the group's payout account
     const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
     if (show.hostGroup && !gAcct) fail('failed-precondition', `Tickets go on sale once ${show.hostName || 'the group'} finishes setting up payouts.`);
@@ -311,7 +323,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         metadata: { kind: 'ticket', showId },
       },
       customer_email: user.email || undefined,
-      metadata: { kind: 'ticket', showId, qty: String(qty), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
+      metadata: { kind: 'ticket', showId, qty: String(qty), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), ...(refd ? { ref: refd.ref, refName: refd.refName } : {}), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
       success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
     }, { stripeAccount: acct });
@@ -514,7 +526,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   async function ticketsPaid(o, account) {
     const qty = Number(o.metadata.qty);
     const unit = Math.round(o.amount_total / qty);
-    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null });
+    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : null });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     const show = await get(`shows/${o.metadata.showId}`);
     if (show?.hostKind === 'organizer') {
@@ -1295,6 +1307,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (!s.exists) continue;
       const d = s.data(), subs = d.subs || [];
       if (msg.kind === 'reminder' && d.reminders === false) continue;
+      if (msg.kind === 'weekend' && d.weekend === false) continue;
       const keep = [];
       for (const sub of subs) {
         if (sent >= budget) { keep.push(sub); continue; }
@@ -1377,7 +1390,59 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (job.next + slice.length >= job.uids.length) await j.ref.delete();
       else await j.ref.update({ next: job.next + slice.length });
     }
+    // 5. "This weekend near you": Thursday 4 PM to Friday noon (Central), a few people per run
+    if (budget > 0) out.weekend = await weekendPicks(t, Math.min(8, budget)).catch(e => { console.error('Weekend picks failed', e.message); return 0; });
     return out;
+  }
+
+  // Central time, without a library: the wall-clock parts of a moment, and the moment of a wall-clock day's midnight
+  const TZ = 'America/Chicago';
+  function ctParts(ms) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', hourCycle: 'h23', weekday: 'short' }).formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+    return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour % 24, wd: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday) };
+  }
+  function ctMidnight(y, m, d) {
+    const guess = Date.UTC(y, m - 1, d, 6); // 6 AM UTC is midnight CST; check for CDT
+    const p = ctParts(guess);
+    return guess - p.h * 3600e3;
+  }
+  // the coming weekend (Fri 00:00 to Mon 00:00 Central) while it's Thursday afternoon or Friday morning
+  function weekendWindow(t) {
+    const p = ctParts(t);
+    if (!((p.wd === 4 && p.h >= 16) || (p.wd === 5 && p.h < 12))) return null;
+    const fri = ctMidnight(p.y, p.m, p.d + (p.wd === 4 ? 1 : 0));
+    const f = ctParts(fri + 12 * 3600e3);
+    return { key: `${f.y}-${f.m}-${f.d}`, from: fri, to: ctMidnight(f.y, f.m, f.d + 3) };
+  }
+  const shortDay = ms => new Date(ms).toLocaleString('en-US', { timeZone: TZ, weekday: 'short' });
+  async function weekendPicks(t, per) {
+    const w = weekendWindow(t);
+    if (!w) return 0;
+    const jRef = db.doc('jobs/weekend'), job = (await jRef.get()).data() || {};
+    if (job.week === w.key && job.done) return 0;
+    const cursor = job.week === w.key ? job.cursor || '' : '';
+    const shows = (await db.collection('shows').where('startsAt', '>=', new Date(Math.max(w.from, t))).where('startsAt', '<', new Date(w.to)).get()).docs
+      .map(d => ({ id: d.id, ...d.data() })).filter(s => !s.hidden && s.status !== 'cancelled' && L.isAnnounced(s, t) && s.lat != null)
+      .sort((a, b) => L.toMs(a.startsAt) - L.toMs(b.startsAt));
+    if (!shows.length) { await jRef.set({ week: w.key, done: true, cursor: '' }); return 0; }
+    let q = db.collection('pushSubs');
+    if (q.select) q = q.select('weekend');
+    const uids = (await q.get()).docs.filter(d => d.data().weekend !== false).map(d => d.id).sort().filter(u => u > cursor);
+    const batch = uids.slice(0, per);
+    if (!batch.length) { await jRef.set({ week: w.key, done: true, cursor: '' }); return 0; }
+    const users = db.getAll ? await db.getAll(batch.map(u => `users/${u}`)) : await Promise.all(batch.map(u => db.doc(`users/${u}`).get()));
+    let sent = 0;
+    for (let i = 0; i < batch.length; i++) {
+      const u = users[i]?.exists ? users[i].data() : null;
+      if (!u || u.lat == null) continue;
+      const near = shows.filter(s => L.distanceMiles(u, s) <= (u.radius || 40));
+      if (!near.length) continue;
+      const list = near.slice(0, 3).map(s => `${shortDay(L.toMs(s.startsAt))}: ${s.title} at ${s.venue}`).join('. ');
+      sent += await pushTo([batch[i]], { title: `This weekend near you: ${near.length} show${near.length === 1 ? '' : 's'}`, body: `${list}${near.length > 3 ? `, and ${near.length - 3} more` : ''}.`, url: '/#/?when=weekend', kind: 'weekend' });
+    }
+    const last = batch[batch.length - 1];
+    await jRef.set({ week: w.key, cursor: last, done: batch.length < per || last === uids[uids.length - 1] });
+    return sent;
   }
 
   // ── Inviting friends to a show ──────────────────────────────────────────────
@@ -1401,6 +1466,59 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const when = new Date(L.toMs(show.startsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
     await notify(ok, { title: `${fromName} invited you to ${show.title}`, body: `${when} at ${show.venue}.${note ? ` “${note}”` : ''}`, url: `/#/show/${showId}`, kind: 'invite', tag: `inv-${showId}` });
     return { sent: ok.length, skipped: uids.length - ok.length };
+  }
+
+  // ── Venue pages: artists and coordinators ask for a date ─────────────────────
+  async function requestVenueDate(user, { venueId, date, note = '' } = {}) {
+    const v = venueId && await get(`venues/${venueId}`);
+    if (!v) fail('not-found', 'That venue page doesn’t exist.');
+    if (!v.bookable) fail('failed-precondition', `${v.name} isn’t taking booking requests on Nightdrive.`);
+    if (v.ownerId === user.uid) fail('failed-precondition', 'That’s your own venue.');
+    const me = await get(`artists/${user.uid}`);
+    if (!me) fail('permission-denied', 'Add an artist, DJ or event coordinator profile to ask for a date.');
+    date = Number(date);
+    if (!(date > now())) fail('invalid-argument', 'Pick a date in the future.');
+    const recent = (await db.collection('venueRequests').where('fromUid', '==', user.uid).get()).docs.map(d => d.data()).filter(r => r.at > now() - 86400e3);
+    if (recent.length >= 10) fail('resource-exhausted', 'You’ve sent a lot of requests today. Try again tomorrow.');
+    const ref = db.collection('venueRequests').doc();
+    await ref.set({ venueId, venueName: v.name, ownerId: v.ownerId, fromUid: user.uid, fromName: me.name || user.name || '', fromKind: me.kind || 'artist', date, note: String(note).slice(0, 600), status: 'pending', at: now() });
+    await notify([v.ownerId], { title: `${me.name || 'An artist'} asked for a date at ${v.name}`, body: `${new Date(date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Chicago' })}${note ? `: ${String(note).slice(0, 100)}` : ''}`, url: `/#/venue/${venueId}?tab=requests`, kind: 'venue' });
+    return { id: ref.id };
+  }
+  async function answerVenueRequest(user, { requestId, accept, reply = '' } = {}) {
+    const ref = db.doc(`venueRequests/${requestId}`), r = requestId && (await ref.get()).data();
+    if (!r) fail('not-found', 'That request is gone.');
+    if (r.ownerId !== user.uid) fail('permission-denied', 'That isn’t your venue.');
+    await ref.update({ status: accept ? 'accepted' : 'declined', reply: String(reply).slice(0, 400), answeredAt: now() });
+    await notify([r.fromUid], { title: accept ? `${r.venueName} is interested in your date` : `${r.venueName} can’t do that date`,
+      body: accept ? `They said yes to ${new Date(r.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Chicago' })}. ${reply || 'They’ll be in touch to confirm the details.'}` : reply || 'Try another date, or another venue.', url: `/#/venue/${r.venueId}`, kind: 'venue' });
+    return { ok: true };
+  }
+
+  // ── Ride together ───────────────────────────────────────────────────────────
+  // rides/{id} are posted from the app and seen only by the poster's friends (viewers). Joining goes through
+  // here so seats are counted and the poster hears about it.
+  async function joinRide(user, { rideId } = {}) {
+    const ref = db.doc(`rides/${rideId}`), r = rideId && (await ref.get()).data();
+    if (!r) fail('not-found', 'That ride was taken down.');
+    if (r.uid === user.uid) fail('failed-precondition', 'That’s your own ride.');
+    if (!(r.viewers || []).includes(user.uid)) fail('permission-denied', 'Only friends of the person who posted this can join.');
+    if (r.riders?.[user.uid]) return { ok: true };
+    if (r.kind === 'offer' && (r.riderIds || []).length >= (r.seats || 1)) fail('resource-exhausted', 'That car is full.');
+    const riders = { ...(r.riders || {}), [user.uid]: { name: String(user.name || 'A friend').slice(0, 80), at: now() } };
+    await ref.update({ riders, riderIds: Object.keys(riders) });
+    const who = user.name || 'A friend';
+    await notify([r.uid], r.kind === 'offer'
+      ? { title: `${who} wants a ride to ${r.showTitle}`, body: 'They took a seat in your car. Message them to sort out pickup.', url: `/#/show/${r.showId}`, kind: 'ride' }
+      : { title: `${who} can give you a ride to ${r.showTitle}`, body: 'Message them to sort out pickup.', url: `/#/show/${r.showId}`, kind: 'ride' });
+    return { ok: true };
+  }
+  async function leaveRide(user, { rideId } = {}) {
+    const ref = db.doc(`rides/${rideId}`), r = rideId && (await ref.get()).data();
+    if (!r?.riders?.[user.uid]) return { ok: true };
+    const riders = Object.fromEntries(Object.entries(r.riders).filter(([u]) => u !== user.uid));
+    await ref.update({ riders, riderIds: Object.keys(riders) });
+    return { ok: true };
   }
 
   // ── Show teams (co-hosts) ───────────────────────────────────────────────────
@@ -1615,7 +1733,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     try { for (const d of (await db.collectionGroup('replies').where('authorId', '==', uid).get()).docs) await d.ref.update({ authorId: '', authorName: GONE }); }
     catch (e) { console.error('replies cleanup', e.message); }
     for (const d of await all('tickets', 'fanId', uid)) await d.ref.update({ fanName: GONE });
-    await drop('reviews', 'uid'); await drop('messages', 'fromId');
+    await drop('reviews', 'uid'); await drop('rides', 'uid'); await drop('messages', 'fromId');
     // friends: friendships, "going" markers and the friend link
     for (const d of (await db.collection('friendships').where('members', 'array-contains', uid).get()).docs) await d.ref.delete();
     await drop('going', 'uid'); await drop('friendLinks', 'uid'); await drop('friendInvites', 'to'); await drop('friendInvites', 'from');
@@ -1626,5 +1744,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

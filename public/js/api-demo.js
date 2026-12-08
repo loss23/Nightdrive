@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v18', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v21', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -94,10 +94,30 @@ export const api = {
   myWaitSpot: async showId => uid ? one(`waitlist/${showId}_${uid}`) : null,
   waitlistFor: async showId => all('waitlist', w => w.showId === showId && w.artistId === need()).sort((a, b) => a.at - b.at),
   pushConfig: async () => ({ publicKey: 'demo' }),
+  getVenue: async id => one(`venues/${id}`),
+  venuesInCity: async slug => all('venues', v => v.citySlug === slug && !v.hidden).sort((a, b) => a.name.localeCompare(b.name)),
+  myVenues: async () => all('venues', v => v.ownerId === uid),
+  saveVenue: s(async ({ id, isNew, ...v }) => { const cur = db.read(`venues/${id}`); if (isNew && cur) throw new Error('That venue already has a page.'); db.put(`venues/${id}`, isNew ? { ...v, ownerId: uid, createdAt: Date.now() } : { ...cur, ...v, name: cur.name, city: cur.city, citySlug: cur.citySlug }); return id; }),
+  deleteVenue: s(async id => { db.store.delete(`venues/${id}`); }),
+  venueRequests: async venueId => all('venueRequests', r => r.ownerId === uid && r.venueId === venueId).sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || a.date - b.date),
+  myVenueRequests: async () => all('venueRequests', r => r.fromUid === uid),
+  requestVenueDate: s(async (venueId, date, note) => server.requestVenueDate(user(), { venueId, date, note })),
+  answerVenueRequest: s(async (requestId, accept, reply) => server.answerVenueRequest(user(), { requestId, accept, reply })),
+  ridesFor: async showId => all('rides', r => r.showId === showId && (r.uid === uid || (r.viewers || []).includes(uid))),
+  myRides: async () => all('rides', r => r.uid === uid),
+  saveRide: s(async r => { const id = r.id || 'ride' + rid(); const cur = db.read(`rides/${id}`) || { showId: r.show.id, showTitle: r.show.title, startsAt: r.show.startsAt, uid, name: user().name, kind: r.kind, riders: {}, riderIds: [], at: Date.now() }; db.put(`rides/${id}`, { ...cur, from: r.from, seats: r.seats, note: r.note, viewers: r.viewers }); return id; }),
+  updateRideViewers: s(async (id, viewers) => { db.put(`rides/${id}`, { ...db.read(`rides/${id}`), viewers }); }),
+  deleteRide: s(async id => { db.store.delete(`rides/${id}`); }),
+  joinRide: s(async id => server.joinRide(user(), { rideId: id })),
+  leaveRide: s(async id => server.leaveRide(user(), { rideId: id })),
+  myRefLinks: async () => all('refLinks', l => l.artistId === uid),
+  saveRefLink: s(async l => { const id = l.id || Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join(''); const cur = db.read(`refLinks/${id}`) || { artistId: uid, createdAt: Date.now() }; db.put(`refLinks/${id}`, { ...cur, name: l.name, showId: l.showId || '', cutPct: l.cutPct || 0, off: !!l.off }); return id; }),
+  deleteRefLink: s(async id => { db.store.delete(`refLinks/${id}`); }),
   spotlight: async () => server.spotlight({ withPhotos: true }),
   photoSrc: p => p.src || '',
   flyerSrc: id => db.read(`shows/${id}`)?.photoURL || '',
   savePushSub: async () => {}, removePushSub: async () => {},
+  setPushWeekend: s(async on => { db.put(`pushSubs/${need()}`, { subs: [], ...(db.read(`pushSubs/${need()}`) || {}), weekend: !!on }); }),
   pushPrefs: async () => structuredClone(db.read(`pushSubs/${need()}`) || {}),
   setPushReminders: s(async on => { db.put(`pushSubs/${need()}`, { subs: [], ...(db.read(`pushSubs/${need()}`) || {}), reminders: !!on }); }),
   testPush: async () => ({ sent: 1, demo: true }),
@@ -463,6 +483,18 @@ function seed() {
     // reviews of the past show, and a message to ticket holders
     const rv = [['f2', 'Lena M.', 5, 'Best show I’ve seen this year. The keys solo during Static Bloom gave me chills.'], ['f3', 'Theo', 4, 'Great set, sound was a little loud near the front.'], ['f5', 'Marcus D.', 5, ''], ['f7', 'Ken W.', 4, 'Fun crowd, started a bit late.']];
     rv.forEach(([u, n, rating, text], i) => put(`reviews/sh-past_${u}`, { showId: 'sh-past', showTitle: 'Winter warm-up', artistId: 'demo-artist', hostGroup: '', uid: u, name: n, rating, text, at: Date.now() - (i + 2) * 86400e3, createdAt: Date.now() - (i + 2) * 86400e3, ...(i === 1 ? { reply: 'Thanks Theo, we’ll turn it down a notch next time.' } : {}) }));
+    // venue pages: The Hideaway is Dana's room, and Kilo asked for a date there
+    { const sh1 = db.read('shows/sh1'), sh2 = db.read('shows/sh2');
+      const vk = (n, c) => [n, c].map(x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).join('-');
+      if (sh1) put(`venues/${vk(sh1.venue, sh1.city)}`, { ownerId: 'demo-coord', name: sh1.venue, city: sh1.city || 'Chicago', citySlug: String(sh1.city || 'Chicago').toLowerCase().replace(/[^a-z0-9]+/g, '-'), address: sh1.address || '', lat: sh1.lat, lng: sh1.lng, capacity: 180, ages: '21+', about: 'A listening room with a big heart. Two bars, a real stage, and a crowd that shows up for new music.', backline: 'Full PA with 4 monitors, Shure mics, house drum kit (bring your own cymbals), DJ booth with two CDJ-3000s.', rules: 'Load-in at 6. Curfew 1 AM. Merch: you keep 100%.', contact: '@thehideaway', bookable: true, photoURL: '', createdAt: Date.now() - 40 * 86400e3 });
+      if (sh2) put(`venues/${vk(sh2.venue, sh2.city)}`, { ownerId: 'nobody', name: sh2.venue, city: sh2.city || 'Chicago', citySlug: String(sh2.city || 'Chicago').toLowerCase().replace(/[^a-z0-9]+/g, '-'), address: sh2.address || '', lat: sh2.lat, lng: sh2.lng, capacity: 400, ages: '21+', about: 'Neighborhood bar and venue with shows most nights.', backline: 'PA, mics and monitors. Bring your own instruments.', rules: '', contact: '', bookable: true, photoURL: '', createdAt: Date.now() - 80 * 86400e3 });
+      if (sh1) put('venueRequests/vr-demo', { venueId: vk(sh1.venue, sh1.city), venueName: sh1.venue, ownerId: 'demo-coord', fromUid: 'a-kilo', fromName: 'Kilo Varsity', fromKind: 'artist', date: Date.now() + 30 * 86400e3, note: 'Crate Tape anniversary show with two openers. Usually draw 120 to 150.', status: 'pending', at: Date.now() - 7200e3 }); }
+    // Rae is driving to Crate Tape live and can take two friends
+    put('rides/ride-rae', { showId: 'sh2', showTitle: db.read('shows/sh2')?.title || 'Crate Tape live', startsAt: db.read('shows/sh2')?.startsAt, uid: 'demo-media', name: 'Rae Okafor', kind: 'offer', seats: 3, from: 'Logan Square', note: 'Leaving around 8:15. Text me and I’ll swing by.', viewers: ['demo-fan', 'demo-coord'], riders: { 'demo-coord': { name: 'Dana Brooks', at: Date.now() - 3600e3 } }, riderIds: ['demo-coord'], at: Date.now() - 86400e3 });
+    // street team links on Nova's release night, and the tickets they sold
+    put('refLinks/marcus7k', { artistId: 'demo-artist', name: 'Marcus (street team)', showId: 'sh1', cutPct: 10, off: false, createdAt: Date.now() - 9 * 86400e3 });
+    put('refLinks/igbio22', { artistId: 'demo-artist', name: 'Instagram bio', showId: '', cutPct: 0, off: false, createdAt: Date.now() - 20 * 86400e3 });
+    { let k = 0; for (const [p, t] of db.store.entries()) { if (!p.startsWith('tickets/') || t.showId !== 'sh1' || t.fanId === 'demo-fan') continue; const ref = k % 9 === 0 ? 'marcus7k' : k % 9 === 1 ? 'marcus7k' : k % 9 === 2 ? 'igbio22' : k % 13 === 5 ? 'embed' : ''; if (ref) db.store.set(p, { ...t, ref, refName: ref === 'embed' ? 'Ticket widget' : ref === 'marcus7k' ? 'Marcus (street team)' : 'Instagram bio' }); k++; } }
     // pictures from the past shows, for the Spotlight
     const pic = (h1, h2, seed) => { let x = seed; const r2 = () => (x = (x * 9301 + 49297) % 233280) / 233280;
       const heads = Array.from({ length: 14 }, (_, i) => `<circle cx="${i * 62 + r2() * 30}" cy="${470 + r2() * 30}" r="${26 + r2() * 12}"/><rect x="${i * 62 + r2() * 30 - 34}" y="${490 + r2() * 20}" width="70" height="120" rx="30"/>`).join('');

@@ -5,6 +5,10 @@ import { setTimesBlock } from './settimes.js';
 import { goingBox, inviteFriendsFlow, inviteBanner, interestedButton } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
 import { band as spotBand } from './spotlight.js';
+import { refFor } from '../refs.js';
+import { rideBox } from './rides.js';
+import { linkVenue } from './places.js';
+import { placeSlug } from '../logic.js';
 import { showReviews } from './reviews.js';
 import { giveawayCards } from './giveaways.js';
 import { parallax } from '../cosmos.js';
@@ -185,9 +189,10 @@ export async function home(ctx, params) {
       if (ctx.user) ctx.api.saveUser({ city: g.city, lat: Math.round(g.lat * 100) / 100, lng: Math.round(g.lng * 100) / 100 }).catch(() => {});
     });
   };
-  $('#geo').onclick = e => busy(e.currentTarget, async () => useLoc(await myLocation()));
+  const saveApprox = g => { if (ctx.user && g?.lat != null) ctx.api.saveUser({ city: g.city || '', lat: Math.round(g.lat * 100) / 100, lng: Math.round(g.lng * 100) / 100 }).catch(() => {}); };
+  $('#geo').onclick = e => busy(e.currentTarget, async () => { const g = await myLocation(); useLoc(g); saveApprox(g); });
   $$('[data-when]').forEach(b => b.onclick = () => { st.when = b.dataset.when; $$('[data-when]').forEach(x => x.setAttribute('aria-checked', String(x === b))); draw(); });
-  $('#radius').onchange = e => { loc.radius = Number(e.target.value); setLoc(loc); draw(); };
+  $('#radius').onchange = e => { loc.radius = Number(e.target.value); setLoc(loc); draw(); if (ctx.user && loc.radius) ctx.api.saveUser({ radius: loc.radius }).catch(() => {}); };
   $('#genre').onchange = e => { st.genre = e.target.value; draw(); };
   $('#fol')?.addEventListener('change', e => { st.following = e.target.checked; draw(); });
   parallax($('.hero'));
@@ -263,7 +268,7 @@ export async function show(ctx, params, id) {
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
         <dl class="facts">
           <div><dt>When</dt><dd>${fmt.long(s.startsAt)}, ${fmt.time(s.startsAt)}</dd></div>
-          <div><dt>Where</dt><dd><a href="${mapsLink(s)}" target="_blank" rel="noopener">${s.venue}</a>${s.address ? html`<br><span class="muted">${s.address}</span>` : ''}${dist != null ? html`<br><span class="muted">${fmt.miles(dist)} from ${loc.city}</span>` : ''}</dd></div>
+          <div><dt>Where</dt><dd><a href="${mapsLink(s)}" target="_blank" rel="noopener">${s.venue}</a>${s.address ? html`<br><span class="muted">${s.address}</span>` : ''}<br><a class="small" id="venueLink" hidden>Venue page</a>${s.city && placeSlug(s.city) ? html`${' '}<a class="small" href="#/city/${placeSlug(s.city)}">More shows in ${s.city}</a>` : ''}${dist != null ? html`<br><span class="muted">${fmt.miles(dist)} from ${loc.city}</span>` : ''}</dd></div>
           <div><dt>Ages</dt><dd>${s.ages ? html`${agesBadge(s.ages)} ${s.ages === '21+' ? '21 and over' : '18 and over'}<br><span class="muted">Bring a photo ID.</span>` : 'All ages'}</dd></div>
           <div><dt>Tickets</dt><dd>${custom ? html`${tiers.map(t => html`${t.name}: ${priceLabel(t)}${tierLeft(s, t) === 0 ? ' (sold out)' : ''}<br>`)}${left != null ? html`<span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}` : html`${advance ? html`${priceLabel(tiers[0])}${s.doorPrice && s.doorPrice !== s.price ? ' in advance' : ' each'}` : reserve ? '' : 'Free with RSVP'}${s.doorPrice && s.doorPrice !== s.price ? html`${advance ? html`<br>` : ''}${money(s.doorPrice)} at the door` : ''}${reserve ? html`<br><span class="muted">Reserve now, pay at the door</span>` : ''}${left != null ? html`<br><span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}`}${s.maxPerPerson ? html`<br><span class="muted">Limit ${s.maxPerPerson} per person</span>` : ''}</dd></div>
         </dl>
@@ -293,6 +298,7 @@ export async function show(ctx, params, id) {
         ${myT.length ? html`<div class="have"><p>You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}.</p>${!past ? html`<a class="btn" href="#/tonight?show=${id}">Show my ticket${myT.length > 1 ? 's' : ''}</a>` : ''}</div>` : ''}
         <div id="invBanner"></div>
         <div id="going"></div>
+        <div id="rides"></div>
         ${!past && s.status !== 'cancelled' ? (sale.state === 'soon' ? html`<div class="salecd"><p class="lbl">${sale.presaleAt ? 'Presale starts in' : 'Tickets on sale in'}</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${shortWhen(sale.at)}${sale.presaleAt ? html`<br>${s.presaleMode === 'code' ? 'For people with the presale code.' : `For people who follow ${hostName(s)}.`} General sale ${shortWhen(sale.onSaleAt)}.` : ''}</p></div>`
           : sale.state === 'presale' ? html`<div class="salecd presale"><p class="lbl">Presale now. General sale in</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${sale.mode === 'code' ? 'Enter the presale code to buy now.' : `For people who follow ${hostName(s)}.`}</p></div>`
           : html`<div class="salecd quiet"><p class="lbl">Show starts in</p><div class="countdown" id="cd" role="timer"></div></div>`) : ''}
@@ -334,6 +340,8 @@ export async function show(ctx, params, id) {
   giveawayCards(ctx, $('#gives'), { field: 'showId', id });
   if ($('#wait')) waitBox(ctx, $('#wait'), { ...s, id });
   goingBox(ctx, $('#going'), { ...s, id }, myT.length > 0);
+  rideBox(ctx, $('#rides'), { ...s, id }, { hasTickets: myT.length > 0 });
+  linkVenue(ctx, $('#venueLink'), s);
   inviteBanner(ctx, $('#invBanner'), { ...s, id });
   interestedButton(ctx, $('#keen'), { ...s, id });
   $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));
@@ -370,7 +378,7 @@ export async function show(ctx, params, id) {
       if (!ctx.requireUser()) return;
       busy(e.submitter, async () => {
         const atDoor = e.submitter?.value === 'door';
-        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}) });
+        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}) });
         if (r.reserved) { toast(`Reserved. Pay ${money(r.due)} at the door; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else location.href = r.url;

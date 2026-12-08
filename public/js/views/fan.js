@@ -250,6 +250,8 @@ async function pushCard(ctx, box) {
   box.innerHTML = String(say ? html`<p class="small">${say}</p>` : html`
     <label class="check"><input type="checkbox" id="pushOn" ${state === 'on' ? 'checked' : ''}> Notifications on this device</label>
     ${state === 'on' ? html`<label class="check"><input type="checkbox" id="pushRemind" ${prefs.reminders === false ? '' : 'checked'}> Remind me the day before a show</label>
+      <label class="check"><input type="checkbox" id="pushWeekend" ${prefs.weekend === false ? '' : 'checked'}> This weekend near you: shows near me, every Thursday</label>
+      ${prefs.weekend !== false && ctx.profile?.lat == null ? html`<p class="hint">Set your city on the <a href="#/">Shows page</a> so we know what’s near you.</p>` : ''}
       <button class="btn ghost sm" id="pushTest">Send a test</button>` : ''}`);
   $('#pushOn', box)?.addEventListener('change', async e => {
     e.target.disabled = true;
@@ -258,5 +260,6 @@ async function pushCard(ctx, box) {
     pushCard(ctx, box);
   });
   $('#pushRemind', box)?.addEventListener('change', e => ctx.api.setPushReminders(e.target.checked).then(() => toast(e.target.checked ? 'Reminders are on.' : 'Reminders are off.', 'good')).catch(err => toast(err.message, 'bad')));
+  $('#pushWeekend', box)?.addEventListener('change', e => ctx.api.setPushWeekend(e.target.checked).then(() => toast(e.target.checked ? 'You’ll get the weekend picks on Thursdays.' : 'Weekend picks are off.', 'good')).catch(err => toast(err.message, 'bad')));
   $('#pushTest', box)?.addEventListener('click', e => busy(e.target, async () => { const r = await ctx.api.testPush(); toast(r.demo ? 'In the live app, a notification would pop up now.' : 'Sent. It should pop up in a moment.', 'good'); }));
 }

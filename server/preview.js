@@ -3,9 +3,9 @@
 // (/show/<id>, /artist/<id>, …): this answers them with the site's page plus a title, description and image
 // for that show, artist or group, then hands over to the app at the matching #/ route.
 //   /og/<kind>/<id>  the page's photo as an image file (photos are stored inside the documents as data URLs)
-const KINDS = { show: 'shows', artist: 'artists', coordinator: 'artists', media: 'creators', group: 'groups', tour: 'tours', giveaway: 'giveaways', epk: 'artists', friend: 'friendLinks' };
-export const PREVIEW_PATH = /^\/(show|artist|coordinator|media|group|tour|giveaway|epk|friend)\/([A-Za-z0-9_-]{1,64})\/?$/;
-export const OG_PATH = /^\/og\/(show|artist|coordinator|media|group|tour|giveaway|epk)\/([A-Za-z0-9_-]{1,64})$/;
+const KINDS = { venue: 'venues', show: 'shows', artist: 'artists', coordinator: 'artists', media: 'creators', group: 'groups', tour: 'tours', giveaway: 'giveaways', epk: 'artists', friend: 'friendLinks' };
+export const PREVIEW_PATH = /^\/(show|artist|coordinator|media|group|tour|giveaway|epk|friend|venue|city)\/([A-Za-z0-9_-]{1,64})\/?$/;
+export const OG_PATH = /^\/og\/(show|artist|coordinator|media|group|tour|giveaway|epk|venue)\/([A-Za-z0-9_-]{1,64})$/;
 const SITE = 'Nightdrive';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -50,6 +50,13 @@ export function describe(kind, id, d, now = Date.now()) {
       const open = d.status === 'open' && toMs(d.endsAt) > now;
       return { title: `Win ${prize}`, desc: open ? `From ${d.hostName || 'the host'}. Free to enter until ${when(toMs(d.endsAt))}.` : 'This giveaway has closed.', photo: !!photoOf(kind, d) };
     }
+    case 'venue':
+      if (d.hidden) return null;
+      return { title: `${d.name}${d.city ? `, ${d.city}` : ''}`, desc: clip(d.about, 180) || `${d.name}${d.capacity ? `, capacity ${d.capacity}` : ''}. Upcoming shows${d.bookable ? ' and booking requests' : ''} on Nightdrive.`, photo: !!photoOf(kind, d) };
+    case 'city': {
+      const name = String(d.slug || '').split('-').map(w => w ? w[0].toUpperCase() + w.slice(1) : '').join(' ');
+      return { title: `Shows in ${name}`, desc: `Upcoming shows, venues and independent artists in ${name}. Find something to do this weekend on Nightdrive.`, photo: false };
+    }
     case 'friend':
       return { title: `${d.name} wants to be friends on Nightdrive`, desc: 'Friends see which shows each other is going to.', photo: false };
   }
@@ -81,10 +88,13 @@ export async function previewPage(req, { db, assets }) {
   const url = new URL(req.url), m = url.pathname.match(PREVIEW_PATH);
   const [, kind, id] = m;
   let d = null;
-  try { const s = await db.doc(`${KINDS[kind]}/${id}`).get(); d = s.exists ? s.data() : null; } catch { d = null; }
+  if (kind === 'city') d = { slug: id };
+  else try { const s = await db.doc(`${KINDS[kind]}/${id}`).get(); d = s.exists ? s.data() : null; } catch { d = null; }
   const info = describe(kind, id, d);
   const index = await (await assets.fetch(new Request(`${url.origin}/index.html`))).text();
-  const route = `/#/${kind}/${id}`;
+  // street team links keep their code (?ref=) for the ticket page
+  const ref = (url.searchParams.get('ref') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+  const route = `/#/${kind}/${id}${ref && ['show', 'artist', 'coordinator'].includes(kind) ? `?ref=${ref}` : ''}`;
   // the app runs from the site root: put the address back to its #/ route before anything else loads
   const boot = `<base href="/">\n  <script>history.replaceState(null, '', ${JSON.stringify(route)});</script>`;
   let html = index.replace('<head>', `<head>\n  ${boot}`);
@@ -110,4 +120,26 @@ export async function previewImage(req, { db }) {
   }
   if (/^https:\/\//.test(src)) return Response.redirect(src, 302);
   return Response.redirect(`${url.origin}/images/og-default.png`, 302);
+}
+
+// /sitemap.xml: city pages, venue pages and upcoming shows, for search engines
+export async function sitemap(req, { db, now = Date.now() }) {
+  const o = new URL(req.url).origin, urls = new Map([[`${o}/`, 'daily']]);
+  const slug = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  try {
+    let sq = db.collection('shows').where('startsAt', '>=', new Date(now - 86400e3));
+    if (sq.select) sq = sq.select('city', 'hidden', 'publishAt', 'status');
+    let vq = db.collection('venues');
+    if (vq.select) vq = vq.select('hidden');
+    const [shows, venues] = await Promise.all([sq.get(), vq.get()]);
+    for (const d of shows.docs) {
+      const s = d.data();
+      if (s.hidden || s.status === 'cancelled' || (s.publishAt && toMs(s.publishAt) > now)) continue;
+      urls.set(`${o}/show/${d.id}`, 'daily');
+      if (slug(s.city)) urls.set(`${o}/city/${slug(s.city)}`, 'daily');
+    }
+    for (const d of venues.docs) if (!d.data().hidden) urls.set(`${o}/venue/${d.id}`, 'weekly');
+  } catch { /* just the home page */ }
+  const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...urls].map(([u, f]) => `<url><loc>${esc(u)}</loc><changefreq>${f}</changefreq></url>`).join('\n')}\n</urlset>\n`;
+  return new Response(body, { headers: { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' } });
 }

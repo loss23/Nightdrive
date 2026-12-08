@@ -256,7 +256,7 @@ test('ticket widgets: /embed pages can be framed anywhere and link to the show',
   assert.equal(r.headers.get('X-Frame-Options'), null);
   const body = await r.text();
   assert.match(body, /Release &lt;night&gt;/);
-  assert.match(body, /href="https:\/\/nightdrive.life\/show\/s1" target="_blank"/);
+  assert.match(body, /href="https:\/\/nightdrive.life\/show\/s1\?ref=embed" target="_blank"/);
   assert.match(body, /10 left/);
   assert.match(body, /#ffffff/);
   const list = await (await embedPage(new Request('https://nightdrive.life/embed/artist/a1'), { db, now })).text();
@@ -273,4 +273,21 @@ test('GET /api/spotlight is open to anyone (it only lists public pictures and re
   const { default: worker } = await import('../worker.js');
   const r = await worker.fetch(new Request('https://nightdrive.life/api/spotlight'), { ASSETS: { fetch: async () => new Response('x') } });
   assert.notEqual(r.status, 404);
+});
+
+test('city and venue links get their own previews; the sitemap lists them', async () => {
+  const { describe, sitemap } = await import('../preview.js');
+  assert.equal(describe('city', 'huntsville', { slug: 'huntsville' }).title, 'Shows in Huntsville');
+  assert.equal(describe('city', 'oak-park', { slug: 'oak-park' }).title, 'Shows in Oak Park');
+  assert.match(describe('venue', 'v', { name: 'The Hideaway', city: 'Huntsville', capacity: 180 }).title, /The Hideaway, Huntsville/);
+  const { makeDb } = await import('./mockdb.js');
+  const db = makeDb(), now = Date.parse('2027-03-01T12:00:00Z');
+  db.put('shows/a', { title: 'A', city: 'Huntsville', startsAt: new Date(now + 86400e3) });
+  db.put('shows/b', { title: 'B', city: 'Decatur', startsAt: new Date(now + 86400e3), hidden: true });
+  db.put('venues/hideaway-huntsville', { name: 'The Hideaway' });
+  const xml = await (await sitemap(new Request('https://nightdrive.life/sitemap.xml'), { db, now })).text();
+  assert.match(xml, /nightdrive.life\/show\/a</);
+  assert.match(xml, /nightdrive.life\/city\/huntsville</);
+  assert.match(xml, /nightdrive.life\/venue\/hideaway-huntsville</);
+  assert.doesNotMatch(xml, /show\/b|decatur/);
 });

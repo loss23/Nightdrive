@@ -187,7 +187,7 @@ export const coordOnly = ctx => isCoord(ctx) && !ctx.studio;
 // A QR code with the Nightdrive logo for flyers, merch tables and screens, plus copy, share and download.
 // Shared links. On the live site they're real paths (/show/<id>), which the server answers with that page's
 // title and image for link previews in chat apps; elsewhere (GitHub Pages, demo, local) they're #/ links.
-const PRETTY = /^(show|artist|coordinator|media|group|tour|giveaway|epk|friend)\/[A-Za-z0-9_-]+$/;
+const PRETTY = /^(show|artist|coordinator|media|group|tour|giveaway|epk|friend|venue|city)\/[A-Za-z0-9_-]+$/;
 const prettyHost = () => /(^|\.)nightdrive\.life$|\.workers\.dev$/.test(location.hostname);
 export const appLink = path => prettyHost() && PRETTY.test(path) ? `${location.origin}/${path}` : `${location.origin}${location.pathname}#/${path}`;
 export const showLink = id => appLink(`show/${id}`);

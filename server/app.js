@@ -9,7 +9,7 @@ import { makeFirestore, FieldValue } from './lib/firestore-rest.js';
 import { makeServiceAccountAuth, makeIdTokenVerifier } from './lib/google-auth.js';
 import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
 import { makeWebPush } from './lib/webpush.js';
-import { previewPage, previewImage, PREVIEW_PATH, OG_PATH } from './preview.js';
+import { previewPage, previewImage, PREVIEW_PATH, OG_PATH , sitemap } from './preview.js';
 import { EMBED_PATH, embedPage } from './embed.js';
 
 const ACTIONS = {
@@ -22,6 +22,10 @@ const ACTIONS = {
   inviteFriends: (h, u, d) => h.inviteFriends(u, d),
   applyOpener: (h, u, d) => h.applyOpener(u, d),
   joinTeam: (h, u, d) => h.joinTeam(u, d),
+  joinRide: (h, u, d) => h.joinRide(u, d),
+  requestVenueDate: (h, u, d) => h.requestVenueDate(u, d),
+  answerVenueRequest: (h, u, d) => h.answerVenueRequest(u, d),
+  leaveRide: (h, u, d) => h.leaveRide(u, d),
   leaveTeam: (h, u, d) => h.leaveTeam(u, d),
   createTeamInvite: (h, u, d) => h.createTeamInvite(u, d),
   removeTeamMember: (h, u, d) => h.removeTeamMember(u, d),
@@ -201,7 +205,7 @@ export async function handleScheduled(env, deps) {
 // Link previews: shared links (/show/<id> and so on) and their images (/og/...). Without the service account
 // the page still opens, just with the site's general title and image.
 const PHOTO_PATH = /^\/img\/photo\/([A-Za-z0-9_-]{1,64})$/;
-export function isPreview(pathname) { return PREVIEW_PATH.test(pathname) || OG_PATH.test(pathname) || EMBED_PATH.test(pathname) || PHOTO_PATH.test(pathname); }
+export function isPreview(pathname) { return pathname === '/sitemap.xml' || PREVIEW_PATH.test(pathname) || OG_PATH.test(pathname) || EMBED_PATH.test(pathname) || PHOTO_PATH.test(pathname); }
 // a show picture (stored as a data URL in showPhotos) as an image file, so pages can load it lazily and cache it
 async function photoFile(id, handlers, origin) {
   const src = await handlers.photoBytes(id).catch(() => '');
@@ -216,6 +220,7 @@ export async function handlePreview(req, env, deps) {
   try { db = setup(env, deps).db; } catch { db = { doc: () => ({ get: async () => { throw new Error('not configured'); } }) }; }
   const { pathname } = new URL(req.url);
   if (EMBED_PATH.test(pathname)) return embedPage(req, { db });
+  if (pathname === '/sitemap.xml') return sitemap(req, { db });
   const pm = pathname.match(PHOTO_PATH);
   if (pm) { try { return await photoFile(pm[1], setup(env, deps).handlers, new URL(req.url).origin); } catch { return Response.redirect(`${new URL(req.url).origin}/images/og-default.png`, 302); } }
   return OG_PATH.test(pathname) ? previewImage(req, { db }) : previewPage(req, { db, assets: env.ASSETS });
