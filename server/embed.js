@@ -63,7 +63,7 @@ body{font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:va
 .foot a{color:var(--mute)}
 .empty{padding:18px 16px;color:var(--mute)}
 .bk{padding:14px 16px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}.bk p{margin:0}.bk .note{color:var(--mute);font-size:13.5px}
-@media (max-width:480px){.show{gap:10px;padding:12px}.img{display:none}.date{width:40px}.date b{font-size:22px}.info h2{font-size:15px}.btn{padding:8px 12px;font-size:13px;white-space:normal;max-width:96px;text-align:center}}`;
+@media (max-width:480px){.show{gap:10px;padding:12px}.img{display:none}.date{width:40px}.date b{font-size:22px}.info h2{font-size:15px}.btn{padding:8px 12px;font-size:13px;white-space:normal;max-width:96px;text-align:center}.bk .btn{max-width:none;white-space:nowrap;padding:10px 18px;font-size:14px}}`;
 }
 
 function showRow(origin, i, { photo = false } = {}) {
