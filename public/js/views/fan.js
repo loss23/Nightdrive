@@ -13,7 +13,7 @@ import { installButton } from '../install.js';
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
   const tab = ['tickets', 'updates', 'friends', 'following', 'merch', 'account'].includes(params.tab) ? params.tab : 'tickets';
-  const [follows, tickets, orders, upcoming, messages, waits, friendList] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), ctx.api.myMessages().catch(() => []), ctx.api.myWaitlist().catch(() => []), ctx.api.friendships().catch(() => [])]);
+  const [follows, tickets, orders, upcoming, messages, waits, friendList, invs] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), ctx.api.myMessages().catch(() => []), ctx.api.myWaitlist().catch(() => []), ctx.api.friendships().catch(() => []), ctx.api.myInvites().catch(() => [])]);
   const seenKey = `nd_msgs_seen_${ctx.user.uid}`, seen = Number(localStorage.getItem(seenKey)) || 0;
   const unread = messages.filter(m => m.at > seen).length;
   if (ctx.stale()) return;
@@ -54,7 +54,7 @@ export async function me(ctx, params) {
     : empty('You aren’t following anyone yet.', html`<a class="btn" href="#/artists">Find artists</a>`);
   let fwire = null;
   if (tab === 'friends') { const ft = await friendsTab(ctx); if (ctx.stale()) return; body = ft.html; fwire = ft.wire; }
-  const friendAsks = friendList.filter(f => f.status === 'pending' && f.from !== ctx.user.uid).length;
+  const friendAsks = friendList.filter(f => f.status === 'pending' && f.from !== ctx.user.uid).length + invs.filter(i => i.status === 'new' && toMs(i.startsAt) > Date.now()).length;
   if (tab === 'merch') body = orders.length ? html`<table class="tbl"><thead><tr><th>Date</th><th>Artist</th><th>Items</th><th class="num">Total</th><th>Status</th></tr></thead><tbody>
       ${orders.sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)).map(o => html`<tr><td>${fmt.date(o.createdAt)}</td><td><a href="#/artist/${o.artistId}">${o.artistName}</a></td>
         <td>${o.lines.map(l => `${l.qty}× ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td><td class="num">${money(o.total)}</td>

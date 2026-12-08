@@ -177,6 +177,11 @@ export const api = {
   }),
   updateGoingViewers: guard((id, viewers) => updateDoc(doc(db, 'going', id), { viewers: viewers.slice(0, 500) })),
   friendsGoing: async showId => current ? (await many(query(collection(db, 'going'), where('showId', '==', showId), where('viewers', 'array-contains', current.uid)))) : [],
+  inviteFriends: (showId, uids, note = '') => call('inviteFriends')({ showId, uids, note }),
+  myInvites: async () => current ? (await many(query(collection(db, 'friendInvites'), where('to', '==', current.uid), limit(100)))).sort((a, b) => b.at - a.at) : [],
+  sentInvites: async showId => current ? many(query(collection(db, 'friendInvites'), where('from', '==', current.uid), where('showId', '==', showId))) : [],
+  markInvite: guard((id, status) => updateDoc(doc(db, 'friendInvites', id), { status })),
+  dismissInvite: guard(id => deleteDoc(doc(db, 'friendInvites', id))),
   friendsGoingAll: async () => current ? many(query(collection(db, 'going'), where('viewers', 'array-contains', current.uid), limit(300))) : [],
 
   // messages to fans

@@ -909,3 +909,31 @@ test('door list for offline check-in: host and door team only, no refunded ticke
   assert.equal(r.tickets.find(t => t.code === 'CCCC-3333').due, 1500);
   assert.equal(r.tickets.find(t => t.code === 'AAAA-1111').name, 'Jay');
 });
+
+test('inviting friends to a show: friends only, one invite each, a push to each, daily limit', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [];
+  const push = { publicKey: 'B', send: async (sub, msg) => { sent.push([sub.endpoint, msg]); return 201; } };
+  const h = makeHandlers({ push, db, stripe, FieldValue, appUrl: '', now: () => NOW });
+  db.put('shows/s1', { artistId: 'art1', title: 'Live', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 0, capacity: 0 });
+  db.put('friendships/fan1_fan2', { members: ['fan1', 'fan2'], status: 'accepted', names: {} });
+  db.put('friendships/fan1_fan3', { members: ['fan1', 'fan3'], status: 'pending', names: {} });
+  db.put('pushSubs/fan2', { subs: [{ endpoint: 'https://push.test/fan2', keys: {} }] });
+  await assert.rejects(h.inviteFriends(fan, { showId: 's1', uids: ['fan3'] }), /only invite your friends/);
+  await assert.rejects(h.inviteFriends(fan, { showId: 's1', uids: [] }), /Pick at least one/);
+  const r = await h.inviteFriends(fan, { showId: 's1', uids: ['fan2', 'fan3', 'fan1'], note: 'Come with us' });
+  assert.deepEqual(r, { sent: 1, skipped: 1 });
+  const inv = db.store.get('friendInvites/s1_fan2');
+  assert.equal(inv.from, 'fan1'); assert.equal(inv.note, 'Come with us'); assert.equal(inv.status, 'new');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0][1].title, /Jay invited you to Live/);
+  assert.equal(sent[0][1].url, '/#/show/s1');
+  // the daily limit
+  for (let i = 0; i < 49; i++) db.put(`friendInvites/x${i}`, { from: 'fan1', at: NOW - 1000 });
+  await assert.rejects(h.inviteFriends(fan, { showId: 's1', uids: ['fan2'] }), /up to 50 invites a day/);
+});
+test('no invites to a show that isn’t announced yet', async () => {
+  const { db, h } = setup();
+  db.put('shows/s9', { artistId: 'art1', title: 'Secret', venue: 'Hall', startsAt: NOW + 9 * 86400e3, publishAt: NOW + 86400e3, price: 0, capacity: 0 });
+  db.put('friendships/fan1_fan2', { members: ['fan1', 'fan2'], status: 'accepted' });
+  await assert.rejects(h.inviteFriends(fan, { showId: 's9', uids: ['fan2'] }), /hasn’t been announced/);
+});

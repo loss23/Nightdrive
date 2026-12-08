@@ -1553,3 +1553,15 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .goingwho .avs { display: flex; }
 .goingwho .avs .av + .av { margin-left: -8px; }
 #going:empty { display: none; }
+
+/* ---------- invites to shows ---------- */
+.invpick { max-height: 46vh; overflow: auto; margin: 6px 0 12px; }
+.invpick li { padding: 6px 0; }
+.invpick .check { gap: 10px; font-weight: 500; }
+.invbanner { margin: 0 0 16px; padding: 12px 14px; border-left: 3px solid var(--gold); background: rgba(255, 212, 71, .07); border-radius: 0 8px 8px 0; }
+.invbanner p { margin: 0 0 4px; }
+.invbanner p:last-child { margin: 0; }
+#invBanner:empty { display: none; }
+.invlist li { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.invlist li .grow { flex: 1; min-width: 220px; }
+.invlist li.new { border-left: 3px solid var(--gold); padding-left: 12px; }

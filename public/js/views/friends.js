@@ -1,6 +1,6 @@
 // Friends: share your friend link (or its QR code); whoever opens it and accepts becomes your friend. You can
 // also ask an artist from their page. Friends can see which shows you've marked as going (only friends).
-import { html, $, $$, fmt, toast, busy, confirmBox, avatar } from '../ui.js';
+import { html, $, $$, fmt, toast, busy, confirmBox, avatar, modal } from '../ui.js';
 import { toMs } from '../logic.js';
 import { empty } from './parts.js';
 
@@ -34,7 +34,8 @@ async function shareFriendLink(ctx) {
 // My stuff → Friends
 export async function friendsTab(ctx) {
   const me = ctx.user.uid;
-  const [list, going] = await Promise.all([ctx.api.friendships(), ctx.api.friendsGoingAll().catch(() => [])]);
+  const [list, going, invAll] = await Promise.all([ctx.api.friendships(), ctx.api.friendsGoingAll().catch(() => []), ctx.api.myInvites().catch(() => [])]);
+  const invites = invAll.filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3);
   const friends = list.filter(f => f.status === 'accepted').sort((a, b) => nameOf(a, other(a, me)).localeCompare(nameOf(b, other(b, me))));
   const incoming = list.filter(f => f.status === 'pending' && f.from !== me), sent = list.filter(f => f.status === 'pending' && f.from === me);
   const now = Date.now();
@@ -45,6 +46,9 @@ export async function friendsTab(ctx) {
   return {
     html: html`<div class="friends">
       <div class="card row between wrap friendcta"><span><b>Add friends</b><br><span class="small muted">Share your link or QR code. Friends see the shows you mark as going.</span></span><button class="btn" id="addFriends">Share my friend link</button></div>
+      ${invites.length ? html`<section><h2 class="h2">Invites</h2><ul class="plain invlist">${invites.map(i => html`<li class="${i.status === 'new' ? 'new' : ''}">
+        <span class="grow"><b>${i.fromName}</b> invited you to <a href="#/show/${i.showId}">${i.showTitle}</a><br><span class="small muted">${fmt.date(i.startsAt)}${i.venue ? ` at ${i.venue}` : ''}</span>${i.note ? html`<br><span class="small">“${i.note}”</span>` : ''}</span>
+        <span class="row"><a class="btn sm" href="#/show/${i.showId}">See the show</a><button class="btn ghost sm" data-dismiss="${i.id}">Dismiss</button></span></li>`)}</ul></section>` : ''}
       ${incoming.length ? html`<section><h2 class="h2">Friend requests</h2><ul class="plain friendlist">${incoming.map(f => html`<li>${avatar(nameOf(f, f.from))}<span class="grow"><b>${nameOf(f, f.from)}</b><span class="small muted"> wants to be friends</span></span>
         <span class="row"><button class="btn sm" data-accept="${f.id}">Accept</button><button class="btn ghost sm" data-drop="${f.id}" data-what="decline">Decline</button></span></li>`)}</ul></section>` : ''}
       ${byShow.length ? html`<section><h2 class="h2">Friends going</h2><ul class="plain friendgoing">${byShow.map(r => html`<li><a href="#/show/${r.showId}"><b>${r.showTitle}</b></a><span class="small muted">${fmt.date(r.startsAt)}${r.venue ? ` at ${r.venue}` : ''}</span><span class="small">${r.who.slice(0, 3).join(', ')}${r.who.length > 3 ? ` and ${r.who.length - 3} more` : ''} ${r.who.length === 1 ? 'is' : 'are'} going</span></li>`)}</ul></section>` : ''}
@@ -57,6 +61,7 @@ export async function friendsTab(ctx) {
     wire(root) {
       const reload = () => ctx.go(`#/me?tab=friends&r=${Date.now()}`);
       $('#addFriends', root).onclick = e => busy(e.target, () => shareFriendLink(ctx));
+      $$('[data-dismiss]', root).forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.dismissInvite(b.dataset.dismiss); b.closest('li').remove(); }));
       $$('[data-accept]', root).forEach(b => b.onclick = () => busy(b, async () => {
         const f = list.find(x => x.id === b.dataset.accept);
         await ctx.api.acceptFriend(f.id, f.names || {});
@@ -126,4 +131,43 @@ export async function friendButton(ctx, el, { uid, name }) {
   const paint = st => { el.innerHTML = String(st === 'accepted' ? html`<span class="btn ghost" aria-disabled="true">Friends</span>` : st === 'sent' ? html`<span class="btn ghost" aria-disabled="true">Friend request sent</span>` : st === 'incoming' ? html`<a class="btn ghost" href="#/me?tab=friends">Answer friend request</a>` : html`<button class="btn ghost" id="addFriend">Add friend</button>`); };
   paint(!f ? '' : f.status === 'accepted' ? 'accepted' : f.from === ctx.user.uid ? 'sent' : 'incoming');
   $('#addFriend', el)?.addEventListener('click', e => busy(e.target, async () => { await ctx.api.requestFriend(uid, name); toast(`Friend request sent to ${name}.`, 'good'); paint('sent'); }));
+}
+
+// Show page: invite friends. Friends already invited to this show are marked.
+export async function inviteFriendsFlow(ctx, show) {
+  if (!ctx.requireUser()) return;
+  const me = ctx.user.uid;
+  const [list, sent] = await Promise.all([ctx.api.friendships(), ctx.api.sentInvites(show.id).catch(() => [])]);
+  const friends = list.filter(f => f.status === 'accepted').map(f => ({ uid: other(f, me), name: nameOf(f, other(f, me)) })).sort((a, b) => a.name.localeCompare(b.name));
+  const already = new Set(sent.map(i => i.to));
+  if (!friends.length) {
+    modal(html`<h2 class="h2 flush">Invite friends</h2><p class="muted">You don’t have friends on Nightdrive yet. Share your friend link, and once they accept you can invite them to shows.</p>
+      <div class="row end"><button class="btn ghost" data-close>Close</button><a class="btn" href="#/me?tab=friends">Add friends</a></div>`);
+    return;
+  }
+  const d = modal(html`<form class="form invitef" id="invForm"><h2 class="h2 flush">Invite friends</h2>
+    <p class="muted">${show.title}, ${fmt.date(show.startsAt)} at ${show.venue}. They get a notification and see it in Nightdrive.</p>
+    <div class="row between"><span class="lbl">Friends</span><button type="button" class="linkish small" id="invAll">Select all</button></div>
+    <ul class="plain invpick">${friends.map(f => html`<li><label class="check"><input type="checkbox" name="to" value="${f.uid}">${avatar(f.name, '', 'sm')} ${f.name}${already.has(f.uid) ? html` <span class="small muted">invited</span>` : ''}</label></li>`)}</ul>
+    <label class="field"><span class="lbl">Note (optional)</span><input name="note" maxlength="200" placeholder="Come with us, we’re getting there at 8"></label>
+    <div class="row end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" id="invSend" disabled>Send invites</button></div></form>`);
+  const f = $('#invForm', d), send = $('#invSend', d);
+  const count = () => { const n = $$('[name=to]:checked', f).length; send.disabled = !n; send.textContent = n ? `Send ${n} invite${n > 1 ? 's' : ''}` : 'Send invites'; };
+  f.addEventListener('change', count);
+  $('#invAll', d).onclick = () => { const boxes = $$('[name=to]', f), all = boxes.every(b => b.checked); boxes.forEach(b => { b.checked = !all; }); count(); };
+  f.onsubmit = e => { e.preventDefault(); busy(send, async () => {
+    const r = await ctx.api.inviteFriends(show.id, $$('[name=to]:checked', f).map(b => b.value), f.note.value);
+    d.close(); toast(`Invited ${r.sent} friend${r.sent === 1 ? '' : 's'}.`, 'good');
+  }); };
+}
+
+// Show page: invites I got for this show.
+export async function inviteBanner(ctx, box, show) {
+  if (!box || !ctx.user) return;
+  const mine = (await ctx.api.myInvites().catch(() => [])).filter(i => i.showId === show.id);
+  if (!mine.length) return;
+  const names = [...new Set(mine.map(i => i.fromName))];
+  box.innerHTML = String(html`<div class="invbanner"><p><b>${names.slice(0, 2).join(' and ')}${names.length > 2 ? ` and ${names.length - 2} more` : ''}</b> invited you.</p>
+    ${mine.filter(i => i.note).slice(0, 2).map(i => html`<p class="small">“${i.note}”${names.length > 1 ? html` <span class="muted">${i.fromName}</span>` : ''}</p>`)}</div>`);
+  mine.filter(i => i.status === 'new').forEach(i => ctx.api.markInvite(i.id, 'seen').catch(() => {}));
 }

@@ -1313,6 +1313,29 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return out;
   }
 
+  // ── Inviting friends to a show ──────────────────────────────────────────────
+  // Only accepted friends can be invited (checked here), at most 50 a day per person. Each friend gets one
+  // friendInvites/{showId}_{uid} doc (the newest invite wins) and a push notification.
+  async function inviteFriends(user, { showId, uids = [], note = '' } = {}) {
+    note = String(note || '').trim().slice(0, 200);
+    const show = showId && await get(`shows/${showId}`);
+    if (!show || show.status === 'cancelled' || show.hidden) fail('not-found', 'That show isn’t available.');
+    if (L.toMs(show.startsAt) < now() - 3 * 3600e3) fail('failed-precondition', 'This show already happened.');
+    if (!L.isAnnounced(show, now())) fail('failed-precondition', 'This show hasn’t been announced yet.');
+    uids = [...new Set((Array.isArray(uids) ? uids : []).map(String))].filter(u => u && u !== user.uid).slice(0, 50);
+    if (!uids.length) fail('invalid-argument', 'Pick at least one friend.');
+    const today = (await db.collection('friendInvites').where('from', '==', user.uid).get()).docs.filter(d => (d.data().at || 0) > now() - 86400e3).length;
+    if (today + uids.length > 50) fail('resource-exhausted', `You can send up to 50 invites a day. ${Math.max(0, 50 - today)} left today.`);
+    const fs = db.getAll ? await db.getAll(uids.map(u => `friendships/${[u, user.uid].sort().join('_')}`)) : await Promise.all(uids.map(u => db.doc(`friendships/${[u, user.uid].sort().join('_')}`).get()));
+    const ok = uids.filter((u, i) => fs[i].exists && fs[i].data().status === 'accepted');
+    if (!ok.length) fail('permission-denied', 'You can only invite your friends.');
+    const fromName = String(user.name || '').slice(0, 80) || 'A friend';
+    for (const to of ok) await db.doc(`friendInvites/${showId}_${to}`).set({ showId, from: user.uid, fromName, to, note, showTitle: show.title || '', venue: show.venue || '', startsAt: show.startsAt, status: 'new', at: now(), createdAt: ts() });
+    const when = new Date(L.toMs(show.startsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
+    await notify(ok, { title: `${fromName} invited you to ${show.title}`, body: `${when} at ${show.venue}.${note ? ` “${note}”` : ''}`, url: `/#/show/${showId}`, kind: 'invite', tag: `inv-${showId}` });
+    return { sent: ok.length, skipped: uids.length - ok.length };
+  }
+
   // ── Waitlist ─────────────────────────────────────────────────────────────────
   // Fans join when a show is sold out. The host offers spots: each offer holds tickets for that fan
   // for a few hours (others can't buy them), and they buy as usual before the hold runs out.
@@ -1425,12 +1448,12 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     await drop('reviews', 'uid'); await drop('messages', 'fromId');
     // friends: friendships, "going" markers and the friend link
     for (const d of (await db.collection('friendships').where('members', 'array-contains', uid).get()).docs) await d.ref.delete();
-    await drop('going', 'uid'); await drop('friendLinks', 'uid');
+    await drop('going', 'uid'); await drop('friendLinks', 'uid'); await drop('friendInvites', 'to'); await drop('friendInvites', 'from');
     for (const d of await all('transfers', 'fromUid', uid)) if (d.data().status === 'pending') await d.ref.update({ status: 'cancelled' });
     for (const p of ['users', 'artists', 'studios', 'creators', 'integrations', 'integrationSecrets', 'fees', 'admins']) await db.doc(`${p}/${uid}`).delete();
     // payouts/{uid} stays: it links past sales to the Stripe account, which the person closes with Stripe
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

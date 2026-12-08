@@ -436,6 +436,13 @@ service cloud.firestore {
         && resource.data.status == 'pending' && incoming().status == 'accepted' && onlyChanged(['status', 'acceptedAt', 'names']);
       allow delete: if signedIn() && request.auth.uid in resource.data.members;
     }
+    // Invites from friends to a show (made by the payment server). The friend can mark them seen or dismiss them.
+    match /friendInvites/{id} {
+      allow read: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow update: if signedIn() && resource.data.to == request.auth.uid && onlyChanged(['status']) && incoming().status in ['seen', 'going'];
+      allow delete: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow create: if false;
+    }
     // "I'm going": seen only by the friends listed in viewers when it was saved (the app keeps the list current).
     match /going/{id} {
       allow read: if signedIn() && (request.auth.uid in resource.data.viewers || resource.data.uid == request.auth.uid);

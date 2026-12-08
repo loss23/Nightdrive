@@ -17,6 +17,7 @@ const ACTIONS = {
   cancelBooking: (h, u, d) => h.cancelBooking(u, d),
   checkIn: (h, u, d) => h.checkIn(u, d),
   doorList: (h, u, d) => h.doorList(u, d),
+  inviteFriends: (h, u, d) => h.inviteFriends(u, d),
   cancelShow: (h, u, d) => h.cancelShow(u, d),
   claimVip: (h, u, d) => h.claimVip(u, d),
   claimAdmin: (h, u) => h.claimAdmin(u),

@@ -2,7 +2,7 @@
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY } from '../logic.js';
 import { setTimesBlock } from './settimes.js';
-import { goingBox } from './friends.js';
+import { goingBox, inviteFriendsFlow, inviteBanner } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
 import { showReviews } from './reviews.js';
 import { giveawayCards } from './giveaways.js';
@@ -272,6 +272,7 @@ export async function show(ctx, params, id) {
         <div class="row">
           <button class="btn ghost" id="shareShow">Share</button>
           <button class="btn ghost" id="ics">Add to calendar</button>
+          ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="inviteBtn">Invite friends</button>` : ''}
           ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : html`<span id="follow"></span>`}
           ${canPics ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
           ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
@@ -281,6 +282,7 @@ export async function show(ctx, params, id) {
       </div>
       <aside class="buybox" aria-label="Tickets">
         ${myT.length ? html`<div class="have"><p>You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}.</p>${!past ? html`<a class="btn" href="#/tonight?show=${id}">Show my ticket${myT.length > 1 ? 's' : ''}</a>` : ''}</div>` : ''}
+        <div id="invBanner"></div>
         <div id="going"></div>
         ${!past && s.status !== 'cancelled' ? (sale.state === 'soon' ? html`<div class="salecd"><p class="lbl">${sale.presaleAt ? 'Presale starts in' : 'Tickets on sale in'}</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${shortWhen(sale.at)}${sale.presaleAt ? html`<br>${s.presaleMode === 'code' ? 'For people with the presale code.' : `For people who follow ${hostName(s)}.`} General sale ${shortWhen(sale.onSaleAt)}.` : ''}</p></div>`
           : sale.state === 'presale' ? html`<div class="salecd presale"><p class="lbl">Presale now. General sale in</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${sale.mode === 'code' ? 'Enter the presale code to buy now.' : `For people who follow ${hostName(s)}.`}</p></div>`
@@ -323,6 +325,8 @@ export async function show(ctx, params, id) {
   giveawayCards(ctx, $('#gives'), { field: 'showId', id });
   if ($('#wait')) waitBox(ctx, $('#wait'), { ...s, id });
   goingBox(ctx, $('#going'), { ...s, id }, myT.length > 0);
+  inviteBanner(ctx, $('#invBanner'), { ...s, id });
+  $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));
   showReviews(ctx, $('#reviews'), { ...s, id }, myT).then(() => { if (params.review) $('#reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   const form = $('#buy');
   if (form) {

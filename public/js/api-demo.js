@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v13', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v15', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -109,6 +109,11 @@ export const api = {
   setGoing: s(async (show, on, viewers) => { const id = `${show.id}_${need()}`; if (!on) return db.store.delete(`going/${id}`); db.put(`going/${id}`, { showId: show.id, uid: need(), name: user().name, viewers, showTitle: show.title, venue: show.venue || '', startsAt: toMs(show.startsAt), at: Date.now() }); }),
   updateGoingViewers: s(async (id, viewers) => { const g = db.read(`going/${id}`); if (g) db.put(`going/${id}`, { ...g, viewers }); }),
   friendsGoing: async showId => uid ? all('going', g => g.showId === showId && (g.viewers || []).includes(uid)) : [],
+  inviteFriends: s(async (showId, uids, note = '') => server.inviteFriends(user(), { showId, uids, note })),
+  myInvites: async () => uid ? all('friendInvites', i => i.to === uid).sort((a, b) => b.at - a.at) : [],
+  sentInvites: async showId => uid ? all('friendInvites', i => i.from === uid && i.showId === showId) : [],
+  markInvite: s(async (id, status) => { const i = db.read(`friendInvites/${id}`); if (i?.to === need()) db.put(`friendInvites/${id}`, { ...i, status }); }),
+  dismissInvite: s(async id => { db.store.delete(`friendInvites/${id}`); }),
   friendsGoingAll: async () => uid ? all('going', g => (g.viewers || []).includes(uid)) : [],
   messageFans: s(async data => server.messageFans(user(), data)),
   myMessages: async () => uid ? all('messages', m => (m.to || []).includes(uid)).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
@@ -507,5 +512,7 @@ function seed() {
   put('friendships/demo-fan_demo-media', { members: ['demo-fan', 'demo-media'], names: { 'demo-fan': 'Jay Park', 'demo-media': 'Rae Okafor' }, from: 'demo-media', status: 'accepted', via: '', at: Date.now() - 9 * 86400e3, acceptedAt: Date.now() - 8 * 86400e3 });
   put('friendships/demo-artist_demo-fan', { members: ['demo-artist', 'demo-fan'], names: { 'demo-fan': 'Jay Park', 'demo-artist': 'Nova Reyes' }, from: 'demo-artist', status: 'pending', via: '', at: Date.now() - 3600e3 });
   const rel = db.read('shows/sh1');
+  const ac = db.read('shows/sh2');
+  if (ac) put('friendInvites/sh2_demo-fan', { showId: 'sh2', from: 'demo-media', fromName: 'Rae Okafor', to: 'demo-fan', note: 'I’m shooting this one. Come hang!', showTitle: ac.title, venue: ac.venue, startsAt: ac.startsAt, status: 'new', at: Date.now() - 2 * 3600e3 });
   if (rel) put('going/sh1_demo-media', { showId: 'sh1', uid: 'demo-media', name: 'Rae Okafor', viewers: ['demo-fan'], showTitle: rel.title, venue: rel.venue, startsAt: toMs(rel.startsAt), at: Date.now() - 86400e3 });
 }
