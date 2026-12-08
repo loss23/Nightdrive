@@ -286,6 +286,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (data.payAtDoor) {
       // reserve now, pay at the door: tickets hold a spot and carry what's owed
       if (!show.payAtDoor) fail('failed-precondition', 'This show doesn’t take reservations to pay at the door.');
+      // one unpaid reservation per person per show, so nobody can hold a block of seats they never pay for
+      if (qty !== 1) fail('failed-precondition', 'You can reserve one ticket to pay at the door. To bring friends, buy their tickets now.');
+      const held = (await db.collection('tickets').where('fanId', '==', user.uid).get()).docs.map(d => d.data())
+        .some(t => t.showId === showId && t.payAtDoor && !t.paidAt && t.status !== 'refunded');
+      if (held) fail('failed-precondition', 'You already have a ticket reserved to pay at the door for this show. Buy any more tickets now.');
       const r = L.ticketQuote(show, qty, now(), true, tierId, promo, user.uid);
       if (r.error) fail('failed-precondition', r.error);
       if (!r.unit) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit }) };

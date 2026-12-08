@@ -233,10 +233,12 @@ export async function show(ctx, params, id) {
   const allTypesOut = custom && tiers.every(t => tierLeft(s, t) === 0);
   const capLeft = s.maxPerPerson ? Math.max(0, s.maxPerPerson - myT.length) : MAX_TICKETS_PER_ORDER;
   const canBuy = !past && s.status !== 'cancelled' && left !== 0 && !allTypesOut && !waitingOnGroup && sale.state !== 'soon' && capLeft > 0;
-  const qtyFor = t => Math.max(1, Math.min(MAX_TICKETS_PER_ORDER, capLeft, left ?? 99, tierLeft(s, t) ?? 99));
-  const maxQty = qtyFor(firstOpen);
+  const maxQty0 = t => Math.max(1, Math.min(MAX_TICKETS_PER_ORDER, capLeft, left ?? 99, tierLeft(s, t) ?? 99));
   // pay at the door: walk-up price, and reservations paid at the door
   const door = custom ? firstOpen.doorPrice : doorPrice(s), reserve = !!s.payAtDoor && door > 0, advance = (custom ? firstOpen.price : s.price) > 0;
+  // reservations paid at the door are one per person; when that's the only way in, the picker stops at 1
+  const qtyFor = t => reserve && !advance ? 1 : maxQty0(t);
+  const maxQty = qtyFor(firstOpen);
   const others = more.filter(x => x.id !== id && toMs(x.startsAt) > Date.now()).slice(0, 4);
   const loc = getLoc(ctx), dist = distanceMiles(loc, s);
   // early-bird: the price right now, and how it reads
@@ -296,7 +298,7 @@ export async function show(ctx, params, id) {
             ${custom ? html`<fieldset class="tierpick"><legend class="lbl">Ticket type</legend>${tiers.map(t => { const tl = tierLeft(s, t); return html`<label class="tieropt ${tl === 0 ? 'out' : ''}"><input type="radio" name="tier" value="${t.id}" ${t.id === firstOpen.id ? 'checked' : ''} ${tl === 0 ? 'disabled' : ''}>
               <span class="tiername"><b>${t.name}</b>${t.desc ? html`<span class="small muted">${t.desc}</span>` : ''}</span><span class="tierprice">${pnow(t).price ? money(pnow(t).price) : 'Free'}${pnow(t).early ? html`<span class="small early">Early bird</span>` : ''}${tl === 0 ? html`<span class="small">Sold out</span>` : tl != null && tl <= 20 ? html`<span class="small">${tl} left</span>` : ''}</span></label>`; })}</fieldset>` : ''}
             ${sale.state === 'presale' && sale.mode === 'code' ? html`<label class="field"><span class="lbl">Presale code</span><input name="presaleCode" required autocapitalize="characters" spellcheck="false" autocomplete="off"></label>` : ''}
-            <label class="field"><span class="lbl">How many</span>
+            <label class="field" ${maxQty === 1 && reserve && !advance ? 'hidden' : ''}><span class="lbl">How many</span>
               <select name="qty">${Array.from({ length: maxQty }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>
             ${earlyTiers.length ? html`<p class="small earlynote">Early-bird price${earlyTiers.length > 1 ? 's' : ''} now${(() => { const n = earlyTiers.map(t => earlyLeft(s, t)).filter(x => x != null); return n.length ? `, ${Math.min(...n)} left` : ''; })()}${toMs(s.earlyUntil) ? `, until ${shortWhen(s.earlyUntil)}` : ''}.</p>` : ''}
             ${anyPaid ? html`<details class="promobox" id="promoBox"><summary>Have a promo code?</summary>
@@ -304,8 +306,8 @@ export async function show(ctx, params, id) {
               <p class="small" id="promoMsg" aria-live="polite"></p></details>` : ''}
             ${advance || !reserve ? html`<p class="total" id="total">${advance ? money(pnow(firstOpen).price) : 'Free'}</p>
             <button class="btn wide" name="how" value="buy">${advance ? 'Buy tickets' : 'Get free tickets'}</button>` : ''}
-            ${reserve ? html`<button class="btn ${advance ? 'ghost' : ''} wide" name="how" value="door" id="reserveBtn">Reserve, pay ${money(door)} at the door</button>
-              <p class="small muted center">Your spot is held. Pay the door team in cash or by card when you arrive.</p>` : ''}
+            ${reserve ? html`<button class="btn ${advance ? 'ghost' : ''} wide" name="how" value="door" id="reserveBtn">Reserve 1 ticket, pay ${money(door)} at the door</button>
+              <p class="small muted center">Your spot is held. Pay the door team in cash or by card when you arrive. One reservation per person${advance ? '; buy any extra tickets now' : ''}.</p>` : ''}
             <p class="small muted center agree">By ${advance ? 'buying' : 'getting tickets'}, you agree to the <a href="#/terms">Terms of Use</a>.</p>
           </form>`
         : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : waitingOnGroup ? `Tickets go on sale soon. ${hostName(s)} is finishing its payout setup.` : sale.state === 'soon' ? 'Check back when the countdown ends.' : capLeft <= 0 ? `You have the most tickets allowed per person (${s.maxPerPerson}).` : 'Sold out.'}</p>
@@ -342,7 +344,7 @@ export async function show(ctx, params, id) {
       const n = Number(form.qty.value), base = priceNow(s, t, Date.now(), n).price, unit = applyPromo(base, promo), dp = applyPromo(custom ? t.doorPrice : door, promo);
       if ($('#total')) $('#total').innerHTML = unit ? `${unit !== base ? `<s class="muted">${money(base * n)}</s> ` : ''}${money(unit * n)}` : 'Free';
       const btn = form.querySelector('button[value=buy]'); if (btn) btn.textContent = unit ? 'Buy tickets' : 'Get free tickets';
-      if ($('#reserveBtn')) $('#reserveBtn').textContent = dp ? `Reserve, pay ${money(dp * n)} at the door` : 'Reserve for free';
+      if ($('#reserveBtn')) $('#reserveBtn').textContent = dp ? `Reserve 1 ticket, pay ${money(dp)} at the door` : 'Reserve for free';
     };
     form.qty.onchange = redraw;
     form.querySelectorAll('[name=tier]').forEach(r => r.onchange = redraw);
@@ -364,7 +366,7 @@ export async function show(ctx, params, id) {
       if (!ctx.requireUser()) return;
       busy(e.submitter, async () => {
         const atDoor = e.submitter?.value === 'door';
-        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}) });
+        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}) });
         if (r.reserved) { toast(`Reserved. Pay ${money(r.due)} at the door; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else location.href = r.url;

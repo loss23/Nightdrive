@@ -26,7 +26,7 @@ export function terms(ctx) {
       <li>Promo codes and early-bird prices are set by the host, can be limited in number or time, and can’t be combined with each other beyond what checkout shows. A code that’s used up or expired can’t be applied after the fact.</li>
       <li>If you had a ticket, you can review a show for 60 days after it starts. Reviews show your name and are public. Keep them honest and about the show; we may remove reviews that are abusive or off topic. Hosts can reply.</li>
       <li>Hosts can send updates to people with tickets to their shows and to their followers. These are about shows and releases, not ads for other businesses.</li>
-      <li>Some shows let you reserve and pay at the door. A reservation holds your spot; you pay the door price when you arrive.</li>
+      <li>Some shows let you reserve and pay at the door. A reservation holds your spot; you pay the door price when you arrive. You can hold one reservation per show.</li>
     </ul>`],
     ['ages', 'Age-restricted shows', html`<p>Artists can mark a show 18+ or 21+. Nightdrive doesn’t check ages; the venue does. Bring a valid photo ID. If you’re turned away at the door for age, any refund is up to the artist or venue, so check the age label before you buy.</p>`],
     ['merch', 'Merch', html`<p>Merch is sold and shipped by the artist. You enter your shipping address at checkout, and the artist ships your order. Questions about delivery, sizes, returns or exchanges go to the artist; we’ll help put you in touch.</p>

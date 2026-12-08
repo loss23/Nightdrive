@@ -635,7 +635,12 @@ test('pay at the door: reservations, collecting cash or card, walk-up sales', as
   const { db, stripe, h } = setup();
   db.put('shows/d1', { artistId: 'art1', artistName: 'Nova', title: 'Door', venue: 'Hall', startsAt: NOW + 3600e3, price: 1000, doorPrice: 1500, payAtDoor: true, capacity: 10, sold: 0 });
   await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1, payAtDoor: true }), /doesn’t take reservations/);
-  const r = await h.checkout(fan, { kind: 'ticket', showId: 'd1', qty: 2, payAtDoor: true });
+  // one reservation per person
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'd1', qty: 2, payAtDoor: true }), /reserve one ticket/);
+  const r1 = await h.checkout(fan, { kind: 'ticket', showId: 'd1', qty: 1, payAtDoor: true });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'd1', qty: 1, payAtDoor: true }), /already have a ticket reserved/);
+  const r2 = await h.checkout({ uid: 'fan2', name: 'Bo', email: 'bo@test.dev' }, { kind: 'ticket', showId: 'd1', qty: 1, payAtDoor: true });
+  const r = { reserved: r1.reserved, due: r1.due + r2.due, codes: [...r1.codes, ...r2.codes] };
   assert.equal(r.reserved, true);
   assert.equal(r.due, 3000);
   assert.equal(stripe.calls.sessions.length, 0);
