@@ -23,10 +23,10 @@ export async function rideBox(ctx, box, show, { hasTickets = false } = {}) {
       ${r.note ? html`<p class="small">${r.note}</p>` : ''}
       ${names.length ? html`<p class="small muted">${r.kind === 'offer' ? 'Riding' : 'Offered'}: ${names.join(', ')}</p>` : ''}</li>`;
   };
-  box.innerHTML = String(html`<section class="ridebox" aria-labelledby="rideH"><div class="row between wrap"><h2 class="h2 flush" id="rideH">Ride together</h2>
+  box.innerHTML = String(html`<section class="ridebox" aria-labelledby="rideH"><div class="row between wrap"><div><h3 class="rideh" id="rideH">Ride together</h3>
+      <p class="small muted">${rides.length ? 'Only your friends see these. Sort out pickup between yourselves.' : 'Offer a ride or ask for one. Only your friends going will see it.'}</p></div>
       ${hasTickets && ids.length && !mine.length ? html`<span class="row"><button class="btn ghost sm" data-rnew="offer">Offer a ride</button><button class="btn ghost sm" data-rnew="need">Need a ride</button></span>` : ''}</div>
-    <p class="small muted">Only your friends see rides you post. Sort out pickup between yourselves.</p>
-    ${rides.length ? html`<ul class="plain ridelist">${[...mine, ...theirs].map(row)}</ul>` : html`<p class="small muted">No rides yet. Offer one and your friends going will see it.</p>`}</section>`);
+    ${rides.length ? html`<ul class="plain ridelist">${[...mine, ...theirs].map(row)}</ul>` : ''}</section>`);
   const reload = () => rideBox(ctx, box, show, { hasTickets });
   const form = (kind, r) => {
     const d = modal(html`<form class="form" id="rideF"><h2 class="h2 flush">${kind === 'offer' ? 'Offer a ride' : 'Ask for a ride'}</h2>

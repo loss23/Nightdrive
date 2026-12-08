@@ -72,11 +72,11 @@ async function lineup(ctx, s, canEdit) {
       ${canEdit ? html`${pending.map(l => html`<li class="pending"><a href="#/artist/${l.artistId}">${l.artistName}</a><span class="ptag">Invited</span><button class="linkish" data-rml="${l.id}">Cancel invite</button></li>`)}
         ${declined.map(l => html`<li class="pending"><span>${l.artistName}</span><span class="ptag">Declined</span><button class="linkish" data-rml="${l.id}">Clear</button></li>`)}` : ''}
     </ul>
-    ${canEdit ? html`<div class="lineupadd">
+    ${canEdit ? html`<details class="lineupmore"><summary>Add an artist to the lineup</summary><div class="lineupadd">
       <form id="invArtist" class="row tight"><input name="q" list="artistOpts" placeholder="Invite an artist on Nightdrive" aria-label="Artist on Nightdrive" autocomplete="off"><datalist id="artistOpts"></datalist><button class="btn sm">Invite</button></form>
       <form id="addOther" class="row tight"><input name="n" maxlength="60" placeholder="Add an artist not on Nightdrive" aria-label="Artist not on Nightdrive"><button class="btn ghost sm">Add</button></form>
       <p class="hint">Artists on Nightdrive get an invitation in their Artist desk and show here once they accept.</p>
-    </div>` : ''}`);
+    </div></details>` : ''}`);
   if (!canEdit) return;
   const artists = (await ctx.api.listArtists()).filter(a => a.id !== s.artistId && a.kind !== 'organizer' && !entries.some(l => l.artistId === a.id));
   $('#artistOpts').innerHTML = String(html`${artists.map(a => html`<option value="${a.name}"></option>`)}`);
@@ -257,9 +257,10 @@ export async function show(ctx, params, id) {
         ${s.tourId ? html`<p class="tourtag"><a href="#/tour/${s.tourId}">Part of ${s.tourName || 'a tour'}: see every date</a></p>` : ''}
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
         <dl class="facts">
-          <div><dt>When</dt><dd>${fmt.long(s.startsAt)}, ${fmt.time(s.startsAt)}</dd></div>
-          <div><dt>Where</dt><dd><a href="${mapsLink(s)}" target="_blank" rel="noopener">${s.venue}</a>${s.address ? html`<br><span class="muted">${s.address}</span>` : ''}<br><a class="small" id="venueLink" hidden>Venue page</a>${s.city && placeSlug(s.city) ? html`${' '}<a class="small" href="#/city/${placeSlug(s.city)}">More shows in ${s.city}</a>` : ''}${dist != null ? html`<br><span class="muted">${fmt.miles(dist)} from ${loc.city}</span>` : ''}</dd></div>
-          <div><dt>Ages</dt><dd>${s.ages ? html`${agesBadge(s.ages)} ${s.ages === '21+' ? '21 and over' : '18 and over'}<br><span class="muted">Bring a photo ID.</span>` : 'All ages'}</dd></div>
+          <div><dt>When</dt><dd>${fmt.date(s.startsAt)}${new Date(toMs(s.startsAt)).getFullYear() !== new Date().getFullYear() ? `, ${new Date(toMs(s.startsAt)).getFullYear()}` : ''}<br>${fmt.time(s.startsAt)}</dd></div>
+          <div class="fwhere"><dt>Where</dt><dd><a href="${mapsLink(s)}" target="_blank" rel="noopener">${s.venue}</a>${s.address ? html` <span class="muted">${s.address}</span>` : ''}
+            <span class="factlinks small"><a id="venueLink" hidden>Venue page</a>${s.city && placeSlug(s.city) ? html`<a href="#/city/${placeSlug(s.city)}">More in ${s.city}</a>` : ''}${dist != null ? html`<span class="muted">${fmt.miles(dist)} away</span>` : ''}</span></dd></div>
+          <div><dt>Ages</dt><dd>${s.ages ? html`${agesBadge(s.ages)} <span class="muted">Bring ID</span>` : 'All ages'}</dd></div>
           <div><dt>Tickets</dt><dd>${custom ? html`${tiers.map(t => html`${t.name}: ${priceLabel(t)}${tierLeft(s, t) === 0 ? ' (sold out)' : ''}<br>`)}${left != null ? html`<span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}` : html`${advance ? html`${priceLabel(tiers[0])}${s.doorPrice && s.doorPrice !== s.price ? ' in advance' : ' each'}` : reserve ? '' : 'Free with RSVP'}${s.doorPrice && s.doorPrice !== s.price ? html`${advance ? html`<br>` : ''}${money(s.doorPrice)} at the door` : ''}${reserve ? html`<br><span class="muted">Reserve now, pay at the door</span>` : ''}${left != null ? html`<br><span class="muted">${left ? `${left} of ${s.capacity} left` : 'Sold out'}</span>` : ''}`}${s.maxPerPerson ? html`<br><span class="muted">Limit ${s.maxPerPerson} per person</span>` : ''}</dd></div>
         </dl>
       </div>
@@ -270,15 +271,16 @@ export async function show(ctx, params, id) {
         ${s.desc ? html`<p class="prose">${s.desc}</p>` : ''}
         ${setTimesBlock(s)}
         <section class="lineup" id="lineup" aria-label="Artists performing"></section>
+        <div id="rides"></div>
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
-        <div class="row">
+        <div class="row actrow">
           <button class="btn ghost" id="shareShow">Share</button>
-          ${!past && s.status !== 'cancelled' && !myT.length ? html`<span id="keen"></span>` : ''}
+          ${!past && s.status !== 'cancelled' && !myT.length && !own ? html`<span id="keen"></span>` : ''}
           ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="inviteBtn">Invite friends</button>` : ''}
           ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="calBtn">Add to calendar</button>` : ''}
-          ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : html`<span id="follow"></span>`}
-          ${canPics ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
+          ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : own ? '' : html`<span id="follow"></span>`}
+          ${canPics && !own ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
           ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
         </div>
         ${s.hostGroup ? '' : (() => { const sp = spotifyInfo(artist?.spotify); return sp ? html`<h2 class="h2">Hear ${s.artistName} before the show</h2>${spotifyPlayer(sp, `${s.artistName} on Spotify`) || html`<a class="btn ghost" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a>`}` : ''; })()}
@@ -287,13 +289,11 @@ export async function show(ctx, params, id) {
       <aside class="buybox" aria-label="Tickets">
         ${myT.length ? html`<div class="have"><p>You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}.</p>${!past ? html`<a class="btn" href="#/tonight?show=${id}">Show my ticket${myT.length > 1 ? 's' : ''}</a>` : ''}</div>` : ''}
         <div id="invBanner"></div>
-        <div id="going"></div>
-        <div id="rides"></div>
         ${!past && s.status !== 'cancelled' ? (sale.state === 'soon' ? html`<div class="salecd"><p class="lbl">${sale.presaleAt ? 'Presale starts in' : 'Tickets on sale in'}</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${shortWhen(sale.at)}${sale.presaleAt ? html`<br>${s.presaleMode === 'code' ? 'For people with the presale code.' : `For people who follow ${hostName(s)}.`} General sale ${shortWhen(sale.onSaleAt)}.` : ''}</p></div>`
           : sale.state === 'presale' ? html`<div class="salecd presale"><p class="lbl">Presale now. General sale in</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${sale.mode === 'code' ? 'Enter the presale code to buy now.' : `For people who follow ${hostName(s)}.`}</p></div>`
-          : html`<div class="salecd quiet"><p class="lbl">Show starts in</p><div class="countdown" id="cd" role="timer"></div></div>`) : ''}
+          : html`<div class="salecd quiet"><p class="lbl">Starts in</p><div class="countdown sm" id="cd" role="timer"></div></div>`) : ''}
         ${hold && canBuy ? html`<p class="alert good">A spot opened up for you. ${hold.qty > 1 ? `${hold.qty} tickets are` : 'A ticket is'} held until ${fmt.time(hold.until)}.</p>` : ''}
-        ${s.ages && canBuy ? html`<p class="agenote">${agesBadge(s.ages)} This show is ${s.ages === '21+' ? '21 and over' : '18 and over'}. You’ll need a photo ID at the door.</p>` : ''}
+        ${s.ages && canBuy ? html`<p class="agenote">${agesBadge(s.ages)} Photo ID needed at the door.</p>` : ''}
         ${canBuy ? html`<form id="buy">
             ${custom ? html`<fieldset class="tierpick"><legend class="lbl">Ticket type</legend>${tiers.map(t => { const tl = tierLeft(s, t); return html`<label class="tieropt ${tl === 0 ? 'out' : ''}"><input type="radio" name="tier" value="${t.id}" ${t.id === firstOpen.id ? 'checked' : ''} ${tl === 0 ? 'disabled' : ''}>
               <span class="tiername"><b>${t.name}</b>${t.desc ? html`<span class="small muted">${t.desc}</span>` : ''}</span><span class="tierprice">${pnow(t).price ? money(pnow(t).price) : 'Free'}${pnow(t).early ? html`<span class="small early">Early bird</span>` : ''}${tl === 0 ? html`<span class="small">Sold out</span>` : tl != null && tl <= 20 ? html`<span class="small">${tl} left</span>` : ''}</span></label>`; })}</fieldset>` : ''}
@@ -306,12 +306,13 @@ export async function show(ctx, params, id) {
               <p class="small" id="promoMsg" aria-live="polite"></p></details>` : ''}
             ${advance || !reserve ? html`<p class="total" id="total">${advance ? money(pnow(firstOpen).price) : 'Free'}</p>
             <button class="btn wide" name="how" value="buy">${advance ? 'Buy tickets' : 'Get free tickets'}</button>` : ''}
-            ${reserve ? html`<button class="btn ${advance ? 'ghost' : ''} wide" name="how" value="door" id="reserveBtn">Reserve 1 ticket, pay ${money(door)} at the door</button>
-              <p class="small muted center">Your spot is held. Pay the door team in cash or by card when you arrive. One reservation per person${advance ? '; buy any extra tickets now' : ''}.</p>` : ''}
+            ${reserve ? html`<button class="btn ${advance ? 'ghost' : ''} wide" name="how" value="door" id="reserveBtn">Reserve 1, pay ${money(door)} at the door</button>
+              <p class="small muted center">Pay cash or card when you arrive. One reservation per person${advance ? '; buy extras now' : ''}.</p>` : ''}
             <p class="small muted center agree">By ${advance ? 'buying' : 'getting tickets'}, you agree to the <a href="#/terms">Terms of Use</a>.</p>
           </form>`
         : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : waitingOnGroup ? `Tickets go on sale soon. ${hostName(s)} is finishing its payout setup.` : sale.state === 'soon' ? 'Check back when the countdown ends.' : capLeft <= 0 ? `You have the most tickets allowed per person (${s.maxPerPerson}).` : 'Sold out.'}</p>
           ${!past && s.status !== 'cancelled' && !waitingOnGroup && sale.state !== 'soon' && capLeft > 0 && s.waitlist !== false ? html`<div id="wait" class="waitbox"></div>` : ''}`}
+        <div id="going" class="buygoing"></div>
         <div id="gives" class="buygives"></div>
       </aside>
     </div>
@@ -346,7 +347,7 @@ export async function show(ctx, params, id) {
       const n = Number(form.qty.value), base = priceNow(s, t, Date.now(), n).price, unit = applyPromo(base, promo), dp = applyPromo(custom ? t.doorPrice : door, promo);
       if ($('#total')) $('#total').innerHTML = unit ? `${unit !== base ? `<s class="muted">${money(base * n)}</s> ` : ''}${money(unit * n)}` : 'Free';
       const btn = form.querySelector('button[value=buy]'); if (btn) btn.textContent = unit ? 'Buy tickets' : 'Get free tickets';
-      if ($('#reserveBtn')) $('#reserveBtn').textContent = dp ? `Reserve 1 ticket, pay ${money(dp)} at the door` : 'Reserve for free';
+      if ($('#reserveBtn')) $('#reserveBtn').textContent = dp ? `Reserve 1, pay ${money(dp)} at the door` : 'Reserve for free';
     };
     form.qty.onchange = redraw;
     form.querySelectorAll('[name=tier]').forEach(r => r.onchange = redraw);
