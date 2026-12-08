@@ -208,7 +208,7 @@ function revealTab(root) {
 new MutationObserver(() => { const m = document.getElementById('main'); labelTables(m); revealTab(m); }).observe(document.getElementById('main'), { childList: true, subtree: true });
 
 let seq = 0;
-const HOME_TITLE = 'Nightdrive: shows, tickets, artists and studios';
+const HOME_TITLE = 'Nightdrive: by artists, for artists';
 async function route() {
   const my = ++seq;
   const [path, qs] = (location.hash.slice(1) || '/').split('?');

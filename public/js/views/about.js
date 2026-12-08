@@ -48,6 +48,7 @@ const ROLES = [
 export function about(ctx) {
   ctx.main.innerHTML = String(html`<section class="page narrow about">
     <h1 class="poster">About Nightdrive</h1>
+    <p class="tagline">By artists, for artists.</p>
     <p class="lede">Nightdrive brings fans, independent artists, recording studios and event organizers together in one place, so you don’t need a different app for finding shows, buying tickets, promoting your music and booking studio time.</p>
     <p>It’s made by <a href="https://remmed.io/" target="_blank" rel="noopener">Remunerative Media Productions</a> (RMP) in Huntsville, Alabama, for independent artists and the local scenes around them.</p>
 

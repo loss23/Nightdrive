@@ -120,6 +120,7 @@ export async function home(ctx, params) {
         <span class="floor"></span>
       </div>
       <h1 class="poster">Shows near <button class="city" id="cityBtn" aria-label="Change location">${loc?.city || 'you'}</button></h1>
+      <p class="tagline">By artists, for artists.</p>
       <p class="hero-sub" id="heroSub"></p>
       <form class="locbar" id="locForm" ${loc ? 'hidden' : ''}>
         <input name="q" placeholder="City or neighborhood" aria-label="City or neighborhood" value="${loc?.city && loc.city !== 'Your location' ? loc.city : ''}">
