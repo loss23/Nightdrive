@@ -1189,3 +1189,165 @@ fieldset.field { border: 0; padding: 0; margin: 0; }
 .grouprow:hover { border-color: var(--gc); }
 .grouprow .glogo { width: 64px; height: 64px; flex: none; }
 .grouprow .gtext { display: grid; gap: 4px; min-width: 0; }
+
+/* =====================================================================
+   THEMES. Synthwave (everything above) is the default. Each other theme
+   swaps the palette and type, drops what doesn't belong (the starfield,
+   neon glows, the outrun hero), and adds its own texture.
+   ===================================================================== */
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-top: 12px; }
+.themeopt { position: relative; display: grid; gap: 4px; padding: 12px; border: 1.5px solid var(--line); border-radius: var(--r); cursor: pointer; background: var(--surface); }
+.themeopt input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.themeopt:has(input:checked) { border-color: var(--magenta); box-shadow: 0 0 0 2px var(--magenta); }
+.themeopt:has(input:focus-visible) { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.tswatch { display: flex; height: 34px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); margin-bottom: 4px; }
+.tswatch i { flex: 1; }
+.tname { font-weight: 700; }
+.tnote { font-size: 13px; color: var(--muted); }
+.foot-theme { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+.foot-theme select { width: auto; min-height: 34px; padding: 4px 8px; font-size: 14px; }
+
+/* shared by every theme but synthwave: no starfield, no outrun scene, no neon glow */
+html:where([data-theme]:not([data-theme=synthwave])) #cosmos,
+html:where([data-theme]:not([data-theme=synthwave])) .scene .nebula,
+html:where([data-theme]:not([data-theme=synthwave])) .scene .planet,
+html:where([data-theme]:not([data-theme=synthwave])) .scene .moon,
+html:where([data-theme]:not([data-theme=synthwave])) .scene .floor,
+html:where([data-theme]:not([data-theme=synthwave])) .sheen { display: none; }
+html:where([data-theme]:not([data-theme=synthwave])) body { background: var(--bg); }
+html:where([data-theme]:not([data-theme=synthwave])) .tear { background: var(--sunset); }
+html:where([data-theme]:not([data-theme=synthwave])) .rmpban { background: var(--surface-solid) padding-box, var(--grad) border-box; box-shadow: none; }
+html:where([data-theme]:not([data-theme=synthwave])) .poster { filter: none; }
+html:where([data-theme]:not([data-theme=synthwave])) :is(.btn, .btn:hover, .btn.ghost, .btn.danger, .stub:hover, .msg.new, .giveband, .foot-brand img) { box-shadow: none; }
+html:where([data-theme]:not([data-theme=synthwave])) :is(#nav a[aria-current], .tabs a[aria-current]) { box-shadow: none; }
+html:where([data-theme]:not([data-theme=synthwave])) .tabbar a[aria-current] svg { filter: none; }
+html:where([data-theme]:not([data-theme=synthwave])) .top { box-shadow: 0 1px 0 var(--line); }
+
+/* ---------- Dark: plain graphite, one calm accent ---------- */
+html[data-theme=dark] {
+  --bg: #111317; --surface: #181b21; --surface-solid: #181b21; --surface-2: #20242c; --well: #0d0f12;
+  --text: #e8eaf0; --muted: #9aa0ad; --magenta: #8b9cff; --cyan: #8b9cff; --orange: #f0a35e; --gold: #f2c94c;
+  --grad: linear-gradient(100deg, #8b9cff, #a78bfa); --sunset: linear-gradient(180deg, #a78bfa, #8b9cff);
+  --line: rgba(255, 255, 255, .08); --edge: rgba(255, 255, 255, .13); --good: #4ade80; --bad: #f87171;
+}
+html[data-theme=dark] .scene .sun { display: none; }
+html[data-theme=dark] :is(.top, .tabbar) { background: rgba(17, 19, 23, .96); }
+html[data-theme=dark] .tabbar a.main .ico { box-shadow: 0 0 0 5px #111317; }
+html[data-theme=dark] :is(.foot, .foot.slim) { background: #0d0f12; }
+html[data-theme=dark] .hero { padding-bottom: 40px; }
+html[data-theme=dark] .modal::backdrop { background: rgba(0, 0, 0, .6); }
+
+/* ---------- Light: daytime, white panels, the RMP colours a shade deeper so they read ---------- */
+html[data-theme=light] {
+  --bg: #f7f6f3; --surface: #ffffff; --surface-solid: #ffffff; --surface-2: #f1eef9; --well: #ffffff; --glass: none;
+  --text: #1c1826; --muted: #5f5a6e; --magenta: #c2307a; --cyan: #6a3de0; --orange: #c8561a; --gold: #9a6b00;
+  --grad: linear-gradient(100deg, #d9541e, #c2307a 52%, #6a3de0); --sunset: linear-gradient(180deg, #f4a73b 0%, #e2622a 40%, #c2307a 75%, #6a3de0 100%);
+  --line: rgba(28, 24, 38, .12); --edge: rgba(106, 61, 224, .28); --good: #0f8a5f; --bad: #c8264f;
+  color-scheme: light;
+}
+html:is([data-theme=light], [data-theme=retro]) :is(.rb-title, .city, .foot-id:hover b) { background: none; color: var(--text); -webkit-text-fill-color: currentColor; }
+html[data-theme=light] .city { color: var(--magenta); }
+html[data-theme=light] :is(.top, .tabbar) { background: rgba(255, 255, 255, .95); }
+html[data-theme=light] .tabbar a.main .ico { box-shadow: 0 0 0 5px #fff; }
+html[data-theme=light] :is(.foot, .foot.slim) { background: #efedf5; }
+html[data-theme=light] :is(.btn, .btn:hover, .rb-when, .evdate) { color: #fff; }
+html[data-theme=light] .tabbar a.main svg { stroke: #fff; }
+html[data-theme=light] .btn.ghost, html[data-theme=light] .btn.ghost:hover { color: var(--text); }
+html[data-theme=light] .btn.gold { color: #1a0b2e; }
+html[data-theme=light] .card, html[data-theme=light] .stub, html[data-theme=light] .ticket { box-shadow: 0 1px 2px rgba(28, 24, 38, .06), 0 6px 18px rgba(28, 24, 38, .05); }
+html[data-theme=light] .locbar input { background: #fff; }
+html[data-theme=light] .hero { padding-bottom: 60px; }
+html[data-theme=light] .scene .sun { opacity: .9; }
+html[data-theme=light] .modal::backdrop { background: rgba(28, 24, 38, .35); }
+html[data-theme=light] .stars .off { color: rgba(28, 24, 38, .15); }
+html[data-theme=light] .starpick label { color: rgba(28, 24, 38, .2); }
+html[data-theme=light] select option { background: #fff; }
+
+/* ---------- Retro: a seventies gig poster. Cream paper, brown ink, stacked shadows, sunset stripes ---------- */
+html[data-theme=retro] {
+  --bg: #f3e6cc; --surface: #fbf3e1; --surface-solid: #fbf3e1; --surface-2: #f0dfbd; --well: #fffaf0; --glass: none;
+  --text: #3b2416; --muted: #7a5a43; --magenta: #d4502a; --cyan: #2f7a72; --orange: #e8742a; --gold: #c98a12;
+  --grad: linear-gradient(100deg, #e8742a, #d4502a 55%, #8a3b1c); --sunset: linear-gradient(180deg, #f5c542 0%, #e8742a 38%, #d4502a 70%, #8a3b1c 100%);
+  --line: rgba(59, 36, 22, .2); --edge: #3b2416; --good: #2f7a52; --bad: #b83224;
+  --display: 'Shrikhand', 'DM Serif Display', Georgia, serif; --head: 'DM Serif Display', Georgia, serif; --r: 14px;
+  color-scheme: light;
+}
+html[data-theme=retro] body { background: radial-gradient(circle at 50% -20%, #f8eed8, transparent 60%), repeating-linear-gradient(0deg, rgba(59, 36, 22, .025) 0 2px, transparent 2px 4px), var(--bg); }
+html[data-theme=retro] .top { background: #f3e6cc; box-shadow: 0 4px 0 #e2a72e, 0 8px 0 #e8742a, 0 12px 0 #d4502a; margin-bottom: 12px; }
+html[data-theme=retro] :is(.poster, .brand-name, .sun-text, .foot-title) { background: none; color: #d4502a; -webkit-text-fill-color: currentColor; text-shadow: 3px 3px 0 #e2a72e, 6px 6px 0 #3b2416; }
+html[data-theme=retro] .poster { letter-spacing: .01em; }
+html[data-theme=retro] .brand-name { text-shadow: 2px 2px 0 #e2a72e; }
+html[data-theme=retro] .city { text-decoration-color: #2f7a72; }
+html[data-theme=retro] .h2, html[data-theme=retro] .h3 { font-weight: 400; }
+html[data-theme=retro] :is(.card, .stub, .ticket, .giveband, .review, .themeopt, .rmpban) { border: 2px solid var(--edge); box-shadow: 5px 5px 0 var(--edge); }
+html[data-theme=retro] .btn { background: #e8742a; border: 2px solid #3b2416; color: #fff8ec; box-shadow: 3px 3px 0 #3b2416; }
+html[data-theme=retro] .btn:hover { color: #fff8ec; filter: none; transform: translate(-1px, -1px); box-shadow: 4px 4px 0 #3b2416; }
+html[data-theme=retro] .btn.ghost { background: transparent; color: var(--text); box-shadow: 3px 3px 0 #3b2416; }
+html[data-theme=retro] .btn.gold { background: #e2a72e; color: #3b2416; }
+html[data-theme=retro] input, html[data-theme=retro] select, html[data-theme=retro] textarea { border: 2px solid #3b2416; border-radius: 10px; }
+html[data-theme=retro] :is(#nav a[aria-current], .tabs a[aria-current]) { border-bottom-color: #d4502a; border-bottom-width: 3px; }
+html[data-theme=retro] .tabbar { background: #f3e6cc; border-top: 3px solid #3b2416; border-image: none; }
+html[data-theme=retro] .tabbar a.main .ico { background: #e8742a; border: 2px solid #3b2416; box-shadow: 0 0 0 5px #f3e6cc; }
+html[data-theme=retro] .tabbar a.main svg { stroke: #fff8ec; }
+html[data-theme=retro] :is(.foot, .foot.slim) { background: #3b2416; color: #f3e6cc; border-top: 6px solid #e8742a; }
+html[data-theme=retro] .foot a, html[data-theme=retro] .foot-id { color: #f3e6cc; }
+html[data-theme=retro] .hero { background: repeating-conic-gradient(from 0deg at 80% 110%, rgba(226, 167, 46, .16) 0 6deg, transparent 6deg 12deg); border-bottom: 3px solid #3b2416; }
+html[data-theme=retro] .scene .sun { filter: none; box-shadow: none; }
+html[data-theme=retro] .modal::backdrop { background: rgba(59, 36, 22, .4); }
+html[data-theme=retro] .stars .off, html[data-theme=retro] .starpick label { color: rgba(59, 36, 22, .2); }
+html[data-theme=retro] #demo-bar { background: #e2a72e; color: #3b2416; border-color: #3b2416; }
+
+/* ---------- Underground: hand drawn and grimy. Red on black, marker and pen, grain over everything ---------- */
+html[data-theme=underground] {
+  --bg: #0b0707; --surface: rgba(20, 12, 12, .94); --surface-solid: #140c0c; --surface-2: #1a0f0f; --well: #1a0f0f; --glass: none;
+  --text: #e9e1d6; --muted: #a89a8c; --magenta: #e0242f; --cyan: #ff4a52; --orange: #e0242f; --gold: #e9c46a;
+  --grad: linear-gradient(100deg, #e0242f, #b81a24); --sunset: linear-gradient(180deg, #e0242f, #5a1218);
+  --line: #3a1418; --edge: #4a181d; --good: #9fdc7c; --bad: #ff4a52;
+  --display: 'Rock Salt', 'Permanent Marker', cursive; --head: 'Permanent Marker', cursive; --body: 'Patrick Hand', 'Comic Sans MS', cursive; --r: 8px;
+}
+html[data-theme=underground] body { font-size: 19px; }
+html[data-theme=underground] body::before { content: ''; position: fixed; inset: -60px; z-index: -1; pointer-events: none; background: var(--noise) 0 0 / 160px 160px; opacity: .32; animation: ndgrain .5s steps(4) infinite; }
+html[data-theme=underground] body::after { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(ellipse at center, transparent 45%, rgba(0, 0, 0, .75) 100%), radial-gradient(420px 420px at 20% 10%, rgba(58, 11, 16, .55), transparent), radial-gradient(520px 380px at 85% 40%, rgba(46, 9, 13, .6), transparent), radial-gradient(460px 460px at 15% 75%, rgba(52, 9, 14, .5), transparent); }
+@keyframes ndgrain { 0% { translate: 0 0; } 25% { translate: -20px 14px; } 50% { translate: 18px -22px; } 75% { translate: -12px -8px; } 100% { translate: 10px 20px; } }
+@media (prefers-reduced-motion: reduce) { html[data-theme=underground] body::before { animation: none; } }
+html[data-theme=underground] :is(.poster, .brand-name, .sun-text, .foot-title) { background: none; color: var(--text); -webkit-text-fill-color: currentColor; text-shadow: 4px 4px 0 #5a1218; }
+html[data-theme=underground] .poster { font-size: clamp(34px, 6vw, 70px); line-height: 1.15; letter-spacing: -1px; filter: url(#nd-rough); }
+html[data-theme=underground] .poster.tight { font-size: clamp(30px, 4.6vw, 54px); }
+html[data-theme=underground] .brand-name { font-family: 'Permanent Marker', cursive; text-shadow: 2px 2px 0 #5a1218; }
+html[data-theme=underground] .brand { transform: rotate(-2deg); }
+html[data-theme=underground] :is(.h2, .h3, .lbl, #nav a, .tabs a, .chip, .tabbar a) { font-family: var(--head); font-weight: 400; letter-spacing: .01em; }
+html[data-theme=underground] .h2 { transform: rotate(-.6deg); }
+html[data-theme=underground] .top { background: rgba(11, 7, 7, .96); box-shadow: none; border-bottom: 2px dashed #5a1218; }
+html[data-theme=underground] :is(.foot, .foot.slim) { position: relative; }
+html[data-theme=underground] .foot.slim::before { content: ''; display: block; position: absolute; left: 0; right: 0; top: -34px; height: 28px; pointer-events: none; background: url(themes/underground/barbed-wire.png) center / auto 28px repeat-x; opacity: .5; }
+html[data-theme=underground] .btn { font: 400 17px/1 var(--head); border: 2px solid var(--text); border-radius: 6px 14px 4px 12px; background: #e0242f; border-color: #e0242f; color: #0b0707; }
+html[data-theme=underground] .btn:hover { color: #0b0707; filter: none; transform: rotate(-1.5deg); }
+html[data-theme=underground] .btn.ghost { background: transparent; border-color: var(--text); color: var(--text); }
+html[data-theme=underground] .btn.ghost:hover { background: transparent; color: #ff4a52; }
+html[data-theme=underground] .btn.gold { background: #e9c46a; border-color: #e9c46a; color: #0b0707; }
+html[data-theme=underground] :is(.card, .stub, .ticket, .review, .themeopt, .giveband, .rmpban) { border: 2px solid #3a1418; border-radius: 6px 14px 4px 12px; background: rgba(20, 12, 12, .94); }
+html[data-theme=underground] .card:nth-child(even) { border-radius: 14px 4px 12px 6px; }
+html[data-theme=underground] .chip { border-style: dashed; }
+html[data-theme=underground] input, html[data-theme=underground] select, html[data-theme=underground] textarea { background: #1a0f0f; border: 2px solid #3a1418; border-radius: 4px 10px 6px 8px; font-size: 18px; }
+html[data-theme=underground] :is(#nav a[aria-current], .tabs a[aria-current]) { color: #ff4a52; border-bottom: 2px dashed #e0242f; }
+html[data-theme=underground] .tabs { border-bottom: 2px dashed #3a1418; }
+html[data-theme=underground] :focus-visible { outline: 3px dashed #e0242f; box-shadow: none; }
+html[data-theme=underground] .tabbar { background: rgba(11, 7, 7, .97); border-top: 2px dashed #5a1218; border-image: none; }
+html[data-theme=underground] .tabbar a.main .ico { background: #e0242f; border-radius: 46% 54% 50% 50%; box-shadow: 0 0 0 5px #0b0707; }
+html[data-theme=underground] :is(.foot, .foot.slim) { background: #070404; border-top: 2px dashed #5a1218; border-image: none; }
+html[data-theme=underground] .hero { overflow: hidden; padding-bottom: 70px; }
+html[data-theme=underground] .scene .sun { display: none; }
+html[data-theme=underground] .scene::before { content: ''; position: absolute; right: 6%; top: 8%; width: clamp(110px, 16vw, 200px); aspect-ratio: 1; background: url(themes/underground/skull.png) center / contain no-repeat; opacity: .55; transform: rotate(8deg); }
+html[data-theme=underground] .scene::after { content: 'tha underground'; position: absolute; left: 2%; bottom: 6px; font: 400 clamp(48px, 9vw, 120px)/1 'Permanent Marker', cursive; color: #3a1519; opacity: .8; transform: rotate(-4deg); white-space: nowrap; }
+html[data-theme=underground] .giveband, html[data-theme=underground] .givehero { position: relative; }
+html[data-theme=underground] .giveband::before, html[data-theme=underground] .givehero::before { content: ''; position: absolute; left: 50%; top: -14px; width: 100px; height: 30px; margin-left: -50px; background: url(themes/underground/tape.png) center / 100% 100% no-repeat; opacity: .9; }
+html[data-theme=underground] .gb-lbl { color: #e9c46a; font-family: 'Permanent Marker', cursive; }
+html[data-theme=underground] .stars { color: #e0242f; }
+html[data-theme=underground] .stars .off { color: rgba(233, 225, 214, .15); }
+html[data-theme=underground] .starpick label { color: rgba(233, 225, 214, .2); }
+html[data-theme=underground] .starpick input:checked ~ label, html[data-theme=underground] .starpick label:hover, html[data-theme=underground] .starpick label:hover ~ label { color: #e0242f; }
+html[data-theme=underground] #demo-bar { background: #1a0f0f; color: var(--muted); border-color: #3a1418; }
+html[data-theme=underground] .modal::backdrop { background: rgba(0, 0, 0, .75); }
+html[data-theme=underground] code { color: #ff4a52; }
+html:where([data-theme]:not([data-theme=synthwave])) :is(.dayhead, .total, .codes code, .kpis dd, .bar span) { text-shadow: none; }
+html:is([data-theme=light], [data-theme=retro]) .total { color: var(--text); }

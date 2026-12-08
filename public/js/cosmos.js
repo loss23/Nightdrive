@@ -80,7 +80,10 @@ export function startCosmos() {
     draw(dt);
     raf = requestAnimationFrame(loop);
   }
-  const run = () => { cancelAnimationFrame(raf); last = 0; if (!still.matches && !document.hidden) raf = requestAnimationFrame(loop); else draw(0); };
+  // the starfield belongs to the synthwave theme; other themes hide it, so it stops drawing
+  const off = () => (document.documentElement.dataset.theme || 'synthwave') !== 'synthwave';
+  const run = () => { cancelAnimationFrame(raf); last = 0; if (off()) { ctx.clearRect(0, 0, W, H); return; } if (!still.matches && !document.hidden) raf = requestAnimationFrame(loop); else draw(0); };
+  document.addEventListener('nd-theme', run);
 
   addEventListener('resize', resize);
   addEventListener('pointermove', e => { tx = e.clientX / innerWidth - 0.5; ty = e.clientY / innerHeight - 0.5; }, { passive: true });

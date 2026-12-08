@@ -1,5 +1,6 @@
 // "My stuff": your tickets, who you follow, merch orders, and links to your desks. Plus the after-payment page.
 import { html, $, $$, fmt, money, avatar, toast, modal, raw, busy, confirmBox, mapsLink } from '../ui.js';
+import { themePicker, wireThemePicker } from '../theme.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
 import { stubList, tabs, empty, statusChip, kindLabel } from './parts.js';
@@ -53,7 +54,10 @@ export async function me(ctx, params) {
 
   if (tab === 'account') {
     const co = ctx.artist?.kind === 'organizer';
-    body = html`<form class="card form" id="roles">
+    body = html`<section class="card" aria-labelledby="lookH"><h2 class="h2 flush" id="lookH">Theme</h2>
+        <p class="muted">How Nightdrive looks on this device. You can also change it at the bottom of any page.</p>
+        <div class="themes" role="radiogroup" aria-labelledby="lookH">${raw(themePicker('look'))}</div></section>
+      <form class="card form" id="roles">
         <h2 class="h2 flush">Registered as</h2>
         <p class="muted">Pick any. Turning one off takes that profile off the site; it’s kept, so turning it back on brings it back.</p>
         ${rolePicker(new Set(ctx.roles))}
@@ -84,7 +88,7 @@ export async function me(ctx, params) {
     ${body}
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
-  if (tab === 'account') { $('#adsOn')?.addEventListener('change', e => { setAdsOff(!e.target.checked); toast(e.target.checked ? 'Ad measurement is on.' : 'Ad measurement is off.', 'good'); setTimeout(() => location.reload(), 600); }); wireRoles(ctx, $('#roles'), true); $('#delAcct').onclick = () => deleteFlow(ctx); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
+  if (tab === 'account') { wireThemePicker(ctx.main, 'look'); $('#adsOn')?.addEventListener('change', e => { setAdsOff(!e.target.checked); toast(e.target.checked ? 'Ad measurement is on.' : 'Ad measurement is off.', 'good'); setTimeout(() => location.reload(), 600); }); wireRoles(ctx, $('#roles'), true); $('#delAcct').onclick = () => deleteFlow(ctx); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
   const claimLink = id => `${location.origin}${location.pathname}#/claim/${id}`;
   $$('[data-send]').forEach(b => b.onclick = () => sendFlow(ctx, tickets.find(t => t.code === b.dataset.send), claimLink));
   $$('[data-link]').forEach(b => b.onclick = () => copyLink(claimLink(b.dataset.link)));

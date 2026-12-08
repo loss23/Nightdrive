@@ -25,8 +25,20 @@ import * as gives from './views/giveaways.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
+import { initTheme, applyTheme, THEMES, currentTheme } from './theme.js';
 
+initTheme();
 const cosmos = startCosmos();
+// theme picker in the footer, for everyone (signed in or not)
+{
+  const sel = document.getElementById('footTheme');
+  if (sel) {
+    const paint = () => { sel.innerHTML = THEMES.map(t => `<option value="${t.id}" ${t.id === currentTheme() ? 'selected' : ''}>${t.name}</option>`).join(''); };
+    paint();
+    sel.onchange = () => applyTheme(sel.value);
+    document.addEventListener('nd-theme', () => { if (sel.value !== currentTheme()) paint(); });
+  }
+}
 enableTilt();
 
 // Shared state every view can read: who is signed in and which profiles they have.

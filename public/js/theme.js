@@ -1,0 +1,65 @@
+// Themes: a look each person picks for themselves (saved on this device). The page starts in the saved theme
+// before anything draws (a small script in index.html); this module switches it and offers the picker.
+export const THEMES = [
+  { id: 'synthwave', name: 'Synthwave', note: 'Neon sunset over a starfield', swatch: ['#04030a', '#ff8a3d', '#ff4fa3', '#a875ff'] },
+  { id: 'dark', name: 'Dark', note: 'Quiet and plain, easy on the eyes', swatch: ['#111317', '#1c1f26', '#e8eaf0', '#8b9cff'] },
+  { id: 'light', name: 'Light', note: 'Bright, for daytime', swatch: ['#f7f6f3', '#ffffff', '#1c1826', '#6a3de0'] },
+  { id: 'retro', name: 'Retro', note: 'Seventies poster: cream, orange and brown', swatch: ['#f3e6cc', '#e8742a', '#e2a72e', '#3b2416'] },
+  { id: 'underground', name: 'Underground', note: 'Hand drawn and grimy, red on black', swatch: ['#0b0707', '#3a1418', '#e9e1d6', '#e0242f'] },
+];
+const KEY = 'nd_theme';
+const FONTS = {
+  retro: 'https://fonts.googleapis.com/css2?family=Shrikhand&family=DM+Serif+Display&display=swap',
+  underground: 'https://fonts.googleapis.com/css2?family=Rock+Salt&family=Permanent+Marker&family=Patrick+Hand&display=swap',
+};
+const BAR = { synthwave: '#04030a', dark: '#111317', light: '#f7f6f3', retro: '#f3e6cc', underground: '#0b0707' };
+
+export const currentTheme = () => document.documentElement.dataset.theme || 'synthwave';
+
+function loadFonts(id) {
+  const href = FONTS[id];
+  if (!href || document.querySelector(`link[data-theme-font="${id}"]`)) return;
+  const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', href });
+  l.dataset.themeFont = id;
+  document.head.append(l);
+}
+// a grain tile for the underground look, drawn once
+function grain() {
+  if (document.documentElement.style.getPropertyValue('--noise')) return;
+  const c = document.createElement('canvas'); c.width = c.height = 160;
+  const x = c.getContext('2d'), img = x.createImageData(160, 160);
+  for (let i = 0; i < img.data.length; i += 4) { const v = Math.random(); img.data[i] = 205; img.data[i + 1] = 26; img.data[i + 2] = 26; img.data[i + 3] = v > 0.55 ? (v - 0.55) * 300 : 0; }
+  x.putImageData(img, 0, 0);
+  document.documentElement.style.setProperty('--noise', `url(${c.toDataURL('image/png')})`);
+}
+
+// the wobbly-ink filter used on underground headlines
+function rough() {
+  if (document.getElementById('nd-rough')) return;
+  document.body?.insertAdjacentHTML('beforeend', '<svg aria-hidden="true" width="0" height="0" style="position:absolute"><filter id="nd-rough"><feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="4"/></filter></svg>');
+}
+export function applyTheme(id, save = true) {
+  if (!THEMES.some(t => t.id === id)) id = 'synthwave';
+  document.documentElement.dataset.theme = id;
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', BAR[id]);
+  loadFonts(id);
+  if (id === 'underground') { grain(); rough(); }
+  if (save) try { localStorage.setItem(KEY, id); } catch {}
+  document.dispatchEvent(new CustomEvent('nd-theme', { detail: id }));
+}
+export function initTheme() {
+  let id = 'synthwave';
+  try { id = localStorage.getItem(KEY) || id; } catch {}
+  applyTheme(id, false);
+}
+
+// The picker: one choice per theme with a little preview of its colours.
+export function themePicker(name = 'theme') {
+  const cur = currentTheme();
+  return THEMES.map(t => `<label class="themeopt"><input type="radio" name="${name}" value="${t.id}" ${t.id === cur ? 'checked' : ''}>
+    <span class="tswatch" aria-hidden="true">${t.swatch.map(c => `<i style="background:${c}"></i>`).join('')}</span>
+    <span class="tname">${t.name}</span><span class="tnote">${t.note}</span></label>`).join('');
+}
+export function wireThemePicker(root, name = 'theme') {
+  root.querySelectorAll(`input[name="${name}"]`).forEach(r => r.addEventListener('change', () => applyTheme(r.value)));
+}
