@@ -18,7 +18,7 @@ html = re.sub(r'styles\.css\?v=[^"]*', f'styles.css?v={css}', html)
 open('index.html', 'w').write(html)
 # the service worker's cache name changes with the site, so installed apps pick up updates
 site = hashlib.sha1(html.encode()).hexdigest()[:10]  # the page carries every script's and the stylesheet's version
-for extra in ['manifest.webmanifest'] + sorted(os.path.join('icons', f) for f in os.listdir('icons')):
+for extra in ['manifest.webmanifest'] + sorted(os.path.join(r, f) for r, _, fs in os.walk('icons') for f in fs):
     site = hashlib.sha1((site + hashlib.sha1(open(extra, 'rb').read()).hexdigest()).encode()).hexdigest()[:10]
 sw = open('sw.js').read()
 sw = re.sub(r"const VERSION = '[^']*';", f"const VERSION = '{site}';", sw)

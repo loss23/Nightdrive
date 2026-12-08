@@ -44,6 +44,10 @@ export function applyTheme(id, save = true) {
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', BAR[id]);
   loadFonts(id);
   if (id === 'underground') { grain(); rough(); }
+  // each theme has its own version of the Nightdrive mark
+  const mark = id === 'synthwave' ? 'icons/nightdrive.svg' : `icons/themes/${id}.svg`;
+  const swap = () => document.querySelectorAll('img.nd-mark, .foot-id img').forEach(i => { if (!i.src.endsWith(mark)) i.src = mark; });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', swap, { once: true }); else swap();
   if (save) try { localStorage.setItem(KEY, id); } catch {}
   document.dispatchEvent(new CustomEvent('nd-theme', { detail: id }));
 }

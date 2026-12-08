@@ -1351,3 +1351,4 @@ html[data-theme=underground] .modal::backdrop { background: rgba(0, 0, 0, .75); 
 html[data-theme=underground] code { color: #ff4a52; }
 html:where([data-theme]:not([data-theme=synthwave])) :is(.dayhead, .total, .codes code, .kpis dd, .bar span) { text-shadow: none; }
 html:is([data-theme=light], [data-theme=retro]) .total { color: var(--text); }
+html:where([data-theme]:not([data-theme=synthwave])) .nd-mark { filter: none; }
