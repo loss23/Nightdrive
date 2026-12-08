@@ -268,3 +268,9 @@ test('ticket widgets: /embed pages can be framed anywhere and link to the show',
   const res = await worker.fetch(new Request('https://nightdrive.life/embed/show/nope'), { ASSETS: { fetch: async () => new Response('static') } });
   assert.notEqual(await res.text(), 'static');
 });
+
+test('GET /api/spotlight is open to anyone (it only lists public pictures and reviews)', async () => {
+  const { default: worker } = await import('../worker.js');
+  const r = await worker.fetch(new Request('https://nightdrive.life/api/spotlight'), { ASSETS: { fetch: async () => new Response('x') } });
+  assert.notEqual(r.status, 404);
+});

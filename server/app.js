@@ -146,7 +146,7 @@ export async function handleRequest(req, env, deps) {
       }
       return json(out, 200, cors);
     }
-    if (req.method !== 'POST') return json({ error: { message: 'Not found' } }, 404, cors);
+    if (req.method !== 'POST' && !(req.method === 'GET' && url.pathname === '/api/spotlight')) return json({ error: { message: 'Not found' } }, 404, cors);
 
     let app;
     try { app = setup(env, deps); }
