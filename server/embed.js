@@ -6,7 +6,7 @@
 // Options in the query string: theme=dark|light, accent=<hex without #>, limit=<1-20> (artist list).
 import * as L from './logic.js';
 
-export const EMBED_PATH = /^\/embed\/(show|artist)\/([A-Za-z0-9_-]{1,64})\/?$/;
+export const EMBED_PATH = /^\/embed\/(show|artist|studio)\/([A-Za-z0-9_-]{1,64})\/?$/;
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TZ = 'America/Chicago';
@@ -57,6 +57,7 @@ body{font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:va
 .btn{flex:none;display:inline-block;padding:10px 16px;border-radius:999px;font-weight:800;font-size:14px;text-decoration:none;color:var(--btnfg);background:linear-gradient(90deg,var(--acc),var(--acc2));white-space:nowrap}
 .btn:focus-visible{outline:3px solid var(--acc2);outline-offset:2px}
 .btn.off{background:transparent;color:var(--mute);border:1px solid var(--line)}
+.stuhead{display:flex;gap:14px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}.stuhead h2{font-size:19px}
 .foot{display:flex;justify-content:space-between;gap:8px;padding:8px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--mute)}
 .foot a{color:var(--mute)}
 .empty{padding:18px 16px;color:var(--mute)}
@@ -76,10 +77,10 @@ function showRow(origin, i, { photo = false } = {}) {
 </div>`;
 }
 
-function page({ title, body, css, origin }) {
+function page({ title, body, css, origin, by = 'Tickets' }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} | Nightdrive</title><meta name="robots" content="noindex"><style>${css}</style></head>
-<body><div class="nd">${body}<div class="foot"><span>Tickets by <a href="${origin}/" target="_blank" rel="noopener">Nightdrive</a></span></div></div>
+<body><div class="nd">${body}<div class="foot"><span>${by} by <a href="${origin}/" target="_blank" rel="noopener">Nightdrive</a></span></div></div>
 <script>(function(){var last=0;function send(){var h=Math.ceil(document.documentElement.scrollHeight);if(h!==last){last=h;parent.postMessage({nightdrive:'size',h:h,id:location.pathname},'*')}}
 addEventListener('load',send);new ResizeObserver(send).observe(document.body);send()})();</script></body></html>`;
 }
@@ -92,7 +93,17 @@ export async function embedPage(req, { db, now = Date.now() }) {
   const photo = q.get('photo') !== '0';
   let title = 'Tickets', body = '';
   try {
-    if (kind === 'show') {
+    if (kind === 'studio') {
+      const [st, rooms] = await Promise.all([db.doc(`studios/${id}`).get(), db.collection('rooms').where('studioId', '==', id).get()]);
+      const s = st.exists ? st.data() : null;
+      title = s ? `Book ${s.name}` : 'Studio not found';
+      const list = s ? rooms.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.active !== false).sort((a, b) => (a.rate || 0) - (b.rate || 0)) : [];
+      body = !s ? `<p class="empty">This studio isn’t available.</p>`
+        : `<div class="stu"><div class="stuhead">${s.photoURL ? `<img class="img" src="${origin}/og/studio/${esc(id)}" alt="">` : ''}<div class="info"><h2>${esc(s.name)}</h2><p>${esc(s.address || s.city || '')}</p></div></div>`
+          + (list.length ? list.map(r => `<div class="show"><div class="info"><h2>${esc(r.name)}</h2><p><span class="price">${money(r.rate || 0)}/hr</span> · ${r.minHours || 1}-hour minimum${r.depositPct ? ` · ${r.depositPct}% deposit` : ''}</p>${r.gear ? `<p>${esc(String(r.gear).slice(0, 120))}</p>` : ''}</div>`
+            + (s.payoutsReady ? `<a class="btn" href="${esc(`${origin}/studio/${id}?room=${r.id}&ref=embed`)}" target="_blank" rel="noopener">Book</a>` : `<span class="btn off">Booking soon</span>`) + '</div>').join('')
+            : `<p class="empty">No rooms listed yet.</p>`) + '</div>';
+    } else if (kind === 'show') {
       const snap = await db.doc(`shows/${id}`).get(), info = showInfo(id, snap.exists ? snap.data() : null, now);
       title = info ? info.title : 'Show not found';
       body = info ? showRow(origin, info, { photo }) : `<p class="empty">This show isn’t available.</p>`;
@@ -106,7 +117,7 @@ export async function embedPage(req, { db, now = Date.now() }) {
         : `<p class="empty">${artist ? `No upcoming shows right now. <a target="_blank" href="${origin}/${artist.kind === 'organizer' ? 'coordinator' : 'artist'}/${esc(id)}" rel="noopener">Follow ${esc(artist.name)} on Nightdrive</a> to hear about the next one.` : 'Not found.'}</p>`;
     }
   } catch { body = `<p class="empty">Tickets can’t load right now. <a target="_blank" href="${origin}/${kind}/${esc(id)}" rel="noopener">See them on Nightdrive</a>.</p>`; }
-  return new Response(page({ title, body, css, origin }), {
+  return new Response(page({ title, body, css, origin, by: kind === 'studio' ? 'Booking' : 'Tickets' }), {
     status: 200,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',

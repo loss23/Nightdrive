@@ -1708,3 +1708,4 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .shiftlist > li, .crewwho li { border-bottom: 0 !important; }
 .crewwho li { padding: 2px 0 !important; }
 .shiftlist > li { gap: 4px; }
+.bklist { display: grid; gap: 4px; } .bkreq { padding: 14px 0; border-top: 1px solid var(--edge); display: grid; gap: 6px; } .bkreq p { margin: 0; } .checks { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }

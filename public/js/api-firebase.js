@@ -136,6 +136,13 @@ export const api = {
   waitlistFor: async showId => (await many(query(collection(db, 'waitlist'), where('artistId', '==', need()), where('showId', '==', showId)))).sort((a, b) => a.at - b.at),
 
   // push notifications
+  // booking an artist
+  getArtistBooking: async id => { try { return await one(`artistBooking/${id}`); } catch { return null; } },
+  saveArtistBooking: guard(p => setDoc(doc(db, 'artistBooking', need()), { open: !!p.open, rateFrom: p.rateFrom || 0, note: p.note || '', kinds: p.kinds || [] })),
+  bookingsForMe: async () => (await many(query(collection(db, 'artistBookings'), where('artistId', '==', need())))).sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.at - a.at),
+  bookingsISent: async () => (await many(query(collection(db, 'artistBookings'), where('fromUid', '==', need())))).sort((a, b) => b.at - a.at),
+  requestArtistBooking: call('requestArtistBooking'),
+  answerArtistBooking: (id, accept, reply) => call('answerArtistBooking')({ id, accept, reply }),
   // crew and volunteers
   getCrew: async showId => { try { return await one(`crew/${showId}`); } catch { return null; } },
   saveCrew: guard(async (show, { shifts, open }) => {

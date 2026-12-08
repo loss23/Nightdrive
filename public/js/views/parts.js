@@ -187,7 +187,7 @@ export const coordOnly = ctx => isCoord(ctx) && !ctx.studio;
 // A QR code with the Nightdrive logo for flyers, merch tables and screens, plus copy, share and download.
 // Shared links. On the live site they're real paths (/show/<id>), which the server answers with that page's
 // title and image for link previews in chat apps; elsewhere (GitHub Pages, demo, local) they're #/ links.
-const PRETTY = /^(show|artist|coordinator|media|group|tour|giveaway|epk|friend|venue|city)\/[A-Za-z0-9_-]+$/;
+const PRETTY = /^(show|artist|coordinator|media|group|tour|giveaway|epk|friend|venue|city|studio)\/[A-Za-z0-9_-]+$/;
 const prettyHost = () => /(^|\.)nightdrive\.life$|\.workers\.dev$/.test(location.hostname);
 export const appLink = path => prettyHost() && PRETTY.test(path) ? `${location.origin}/${path}` : `${location.origin}${location.pathname}#/${path}`;
 export const showLink = id => appLink(`show/${id}`);
@@ -235,12 +235,12 @@ export function embedBox({ kind, id, title }) {
   const link = `${o}/${kind}/${id}`;
   const codes = () => ({
     widget: `<div class="nightdrive-tickets" ${attrs()}></div>\n<script async src="${o}/embed.js"></script>`,
-    iframe: `<iframe src="${src()}" title="${kind === 'show' ? 'Tickets' : 'Upcoming shows'} on Nightdrive" style="width:100%;max-width:640px;height:${kind === 'show' ? 160 : 460}px;border:0" loading="lazy"></iframe>`,
-    button: `<a href="${link}" target="_blank" rel="noopener" style="display:inline-block;padding:12px 22px;border-radius:999px;background:linear-gradient(90deg,#ff4fa3,#a875ff);color:#1a0e26;font:800 16px system-ui,sans-serif;text-decoration:none">Get tickets</a>`,
+    iframe: `<iframe src="${src()}" title="${kind === 'show' ? 'Tickets' : kind === 'studio' ? 'Book a session' : 'Upcoming shows'} on Nightdrive" style="width:100%;max-width:640px;height:${kind === 'show' ? 160 : kind === 'studio' ? 380 : 460}px;border:0" loading="lazy"></iframe>`,
+    button: `<a href="${link}" target="_blank" rel="noopener" style="display:inline-block;padding:12px 22px;border-radius:999px;background:linear-gradient(90deg,#ff4fa3,#a875ff);color:#1a0e26;font:800 16px system-ui,sans-serif;text-decoration:none">${kind === 'studio' ? 'Book a session' : 'Get tickets'}</a>`,
   });
   const d = modal(html`<div class="embedbox">
-    <h2 class="h2 flush">Put tickets on a website</h2>
-    <p class="muted">${kind === 'show' ? `A ticket box for ${title}` : `${title}’s upcoming shows, each with a ticket button`} for your own site, a venue’s site or a blog. It stays up to date, and buying happens on Nightdrive.</p>
+    <h2 class="h2 flush">${kind === 'studio' ? 'Put booking on a website' : 'Put tickets on a website'}</h2>
+    <p class="muted">${kind === 'show' ? `A ticket box for ${title} for your own site, a venue’s site or a blog` : kind === 'studio' ? `${title}’s rooms and rates with a Book button, for your own website or link in bio` : `${title}’s upcoming shows, each with a ticket button, for your own site, a venue’s site or a blog`}. It stays up to date, and ${kind === 'studio' ? 'booking and payment' : 'buying'} happens on Nightdrive.</p>
     <div class="row wrap">
       <label class="field sm"><span class="lbl">Look</span><select id="emTheme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
       ${kind === 'artist' ? html`<label class="field sm"><span class="lbl">Shows to list</span><select id="emLimit">${[3, 6, 10, 20].map(n => html`<option ${n === 6 ? 'selected' : ''}>${n}</option>`)}</select></label>` : ''}
@@ -251,7 +251,7 @@ export function embedBox({ kind, id, title }) {
     <div class="emcode"><div class="row between"><b>Plain iframe</b><button class="linkish small" data-copy="iframe">Copy code</button></div>
       <p class="hint">For builders that don’t allow scripts (Squarespace, Wix and Google Sites take an embed block).</p><textarea readonly rows="3" id="em-iframe"></textarea></div>
     <div class="emcode"><div class="row between"><b>Button only</b><button class="linkish small" data-copy="button">Copy code</button></div>
-      <p class="hint">A Get tickets button that opens ${kind === 'show' ? 'the show' : 'your page'} on Nightdrive. Or just use the link: <a href="${link}" target="_blank" rel="noopener">${link}</a></p><textarea readonly rows="3" id="em-button"></textarea></div>
+      <p class="hint">A ${kind === 'studio' ? 'Book a session' : 'Get tickets'} button that opens ${kind === 'show' ? 'the show' : 'your page'} on Nightdrive. Or just use the link: <a href="${link}" target="_blank" rel="noopener">${link}</a></p><textarea readonly rows="3" id="em-button"></textarea></div>
     <div class="row end"><button class="btn" data-close>Done</button></div></div>`, { wide: true });
   const draw = () => {
     const c = codes();
@@ -286,6 +286,10 @@ export function shareGiveaway(g) {
   return shareQr({ url: appLink(`giveaway/${g.id}`), heading: 'Share this giveaway', title: `Win ${prize}`, sub: `From ${g.hostName || 'the host'}. Entries close ${closes}.`,
     text: `Win ${prize} from ${g.hostName || 'Nightdrive'}. Enter free:`, file: 'giveaway',
     hint: 'Point a phone camera at the code to open the giveaway and enter. Put it in your story, on flyers or on the screen at a show.' });
+}
+export function shareStudio(s, id) {
+  return shareQr({ url: appLink(`studio/${id}`), heading: 'Share this studio', title: s.name, sub: [s.address || s.city, s.hoursLine].filter(Boolean).join(', '), text: `Book a session at ${s.name}`, file: 'studio',
+    hint: 'Point a phone camera at the code to see the rooms and book a session. Put it on the front desk, business cards or flyers.', embed: { kind: 'studio', id } });
 }
 // artists, DJs and event coordinators (artists/{uid}); media creators use kind 'media'
 export function shareProfile(a, id) {

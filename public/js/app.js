@@ -31,6 +31,7 @@ import * as spotlight from './views/spotlight.js';
 import { remember } from './refs.js';
 import * as places from './views/places.js';
 import * as crew from './views/crew.js';
+import * as booking from './views/booking.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
@@ -106,6 +107,7 @@ const routes = [
   [/^\/venue\/([A-Za-z0-9_-]+)$/, places.venue],
   [/^\/venues\/new$/, places.form],
   [/^\/crew\/([A-Za-z0-9_-]+)$/, crew.page],
+  [/^\/bookings$/, booking.page],
   [/^\/team\/([A-Za-z0-9]+)$/, team.join],
   [/^\/coordinator\/([^/]+)$/, people.coordinator],
   [/^\/coordinators$/, people.coordinators],

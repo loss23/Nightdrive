@@ -3,6 +3,7 @@ import { html, $, $$, money, toast, busy, avatar, confirmBox, spotifyInfo, spoti
 import { toMs, isAnnounced } from '../logic.js';
 import { giveawayCards } from './giveaways.js';
 import { friendButton } from './friends.js';
+import { bookButton } from './booking.js';
 import { profileReviews } from './reviews.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, verifiedMark, inGroup, isCoord, kindLabel, isDj, shareProfile } from './parts.js';
 import { groupsModal, banModal } from './admin.js';
@@ -186,7 +187,7 @@ export async function artist(ctx, params, id) {
         <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
         <p class="ameta">${[kindLabel(a), a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}${isRmp(a.name) ? html`<a class="rmpbadge" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP</a>` : ''}</p>
         <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming show', 'upcoming shows')}${played ? stat(played, 'show played', 'shows played') : ''}</ul>
-        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button><a class="btn ghost" href="#/epk/${id}">Press kit</a><span id="friendBtn"></span>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
+        <div class="row"><span id="bookBtn"></span><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button><a class="btn ghost" href="#/epk/${id}">Press kit</a><span id="friendBtn"></span>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
       </div>
     </header>
 
@@ -212,6 +213,7 @@ export async function artist(ctx, params, id) {
   followButton(ctx, a, $('#follow'));
   giveawayCards(ctx, $('#gives'), { field: 'hostId', id });
   friendButton(ctx, $('#friendBtn'), { uid: id, name: a.name });
+  if (a.kind !== 'organizer' && a.kind !== 'media') bookButton(ctx, $('#bookBtn'), a, id);
   profileReviews(ctx, $('#reviews'), id);
   $('#adminGroups')?.addEventListener('click', () => groupsModal(ctx, a, () => ctx.go(`#/artist/${id}?r=${Date.now()}`)));
   $('#follow').addEventListener('follow-change', async () => { $('#fc').textContent = await ctx.api.followerCount(id); });

@@ -3,9 +3,9 @@
 // (/show/<id>, /artist/<id>, …): this answers them with the site's page plus a title, description and image
 // for that show, artist or group, then hands over to the app at the matching #/ route.
 //   /og/<kind>/<id>  the page's photo as an image file (photos are stored inside the documents as data URLs)
-const KINDS = { venue: 'venues', show: 'shows', artist: 'artists', coordinator: 'artists', media: 'creators', group: 'groups', tour: 'tours', giveaway: 'giveaways', epk: 'artists', friend: 'friendLinks' };
-export const PREVIEW_PATH = /^\/(show|artist|coordinator|media|group|tour|giveaway|epk|friend|venue|city)\/([A-Za-z0-9_-]{1,64})\/?$/;
-export const OG_PATH = /^\/og\/(show|artist|coordinator|media|group|tour|giveaway|epk|venue)\/([A-Za-z0-9_-]{1,64})$/;
+const KINDS = { studio: 'studios', venue: 'venues', show: 'shows', artist: 'artists', coordinator: 'artists', media: 'creators', group: 'groups', tour: 'tours', giveaway: 'giveaways', epk: 'artists', friend: 'friendLinks' };
+export const PREVIEW_PATH = /^\/(show|artist|coordinator|media|group|tour|giveaway|epk|friend|venue|city|studio)\/([A-Za-z0-9_-]{1,64})\/?$/;
+export const OG_PATH = /^\/og\/(show|artist|coordinator|media|group|tour|giveaway|epk|venue|studio)\/([A-Za-z0-9_-]{1,64})$/;
 const SITE = 'Nightdrive';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -50,6 +50,8 @@ export function describe(kind, id, d, now = Date.now()) {
       const open = d.status === 'open' && toMs(d.endsAt) > now;
       return { title: `Win ${prize}`, desc: open ? `From ${d.hostName || 'the host'}. Free to enter until ${when(toMs(d.endsAt))}.` : 'This giveaway has closed.', photo: !!photoOf(kind, d) };
     }
+    case 'studio':
+      return { title: d.name, desc: clip(d.bio, 180) || `Recording studio${d.address || d.city ? ` in ${d.city || d.address}` : ''}. See the rooms and rates and book a session on Nightdrive.`, photo: !!photoOf(kind, d) };
     case 'venue':
       if (d.hidden) return null;
       return { title: `${d.name}${d.city ? `, ${d.city}` : ''}`, desc: clip(d.about, 180) || `${d.name}${d.capacity ? `, capacity ${d.capacity}` : ''}. Upcoming shows${d.bookable ? ' and booking requests' : ''} on Nightdrive.`, photo: !!photoOf(kind, d) };

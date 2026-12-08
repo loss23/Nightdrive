@@ -69,6 +69,7 @@ export async function me(ctx, params) {
     body = html`<section class="card" aria-labelledby="lookH"><h2 class="h2 flush" id="lookH">Theme</h2>
         <p class="muted">How Nightdrive looks on this device. You can also change it at the bottom of any page.</p>
         <div class="themes" role="radiogroup" aria-labelledby="lookH">${raw(themePicker('look'))}</div></section>
+      <p class="small"><a href="#/bookings">Booking requests</a>: artists you’ve asked to book, and their answers.</p>
       <section class="card" aria-labelledby="pushH" id="pushCard"><h2 class="h2 flush" id="pushH">Notifications</h2>
         <p class="muted">Show reminders the day before, messages from artists you follow, waitlist spots and giveaway wins, on this device.</p>
         <div id="pushBody"><p class="small muted">Checking…</p></div></section>

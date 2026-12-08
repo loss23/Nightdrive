@@ -452,6 +452,17 @@ service cloud.firestore {
         && resource.data.status == 'pending' && incoming().status == 'accepted' && onlyChanged(['status', 'acceptedAt', 'names']);
       allow delete: if signedIn() && request.auth.uid in resource.data.members;
     }
+    // Booking an artist: their settings are public; requests (made by the payment server) are seen by the artist and whoever asked
+    match /artistBooking/{uid} {
+      allow read: if true;
+      allow write: if isMe(uid) && isArtist() && incoming().open is bool && incoming().rateFrom is int && incoming().rateFrom >= 0 && incoming().rateFrom <= 10000000
+        && optText('note', 300) && incoming().kinds is list && incoming().kinds.size() <= 8
+        && request.resource.data.keys().hasOnly(['open', 'rateFrom', 'note', 'kinds']);
+    }
+    match /artistBookings/{id} {
+      allow read: if signedIn() && (resource.data.artistId == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow write: if false;
+    }
     // Crew and volunteer shifts: anyone can see a show's shifts; the host edits them. Sign-ups (and the counts)
     // go through the payment server so spots can't be overbooked.
     match /crew/{showId} {

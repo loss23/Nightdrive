@@ -291,3 +291,20 @@ test('city and venue links get their own previews; the sitemap lists them', asyn
   assert.match(xml, /nightdrive.life\/venue\/hideaway-huntsville</);
   assert.doesNotMatch(xml, /show\/b|decatur/);
 });
+
+test('studio booking widget lists rooms with Book buttons once payouts are ready', async () => {
+  const { embedPage } = await import('../embed.js');
+  const { describe } = await import('../preview.js');
+  const { makeDb } = await import('./mockdb.js');
+  const db = makeDb();
+  db.put('studios/stu1', { name: 'Gold Room', address: '12 Main St', payoutsReady: true });
+  db.put('rooms/rA', { studioId: 'stu1', name: 'A Room', rate: 6000, minHours: 2, depositPct: 50 });
+  db.put('rooms/rB', { studioId: 'stu1', name: 'Old room', rate: 4000, minHours: 1, active: false });
+  const body = await (await embedPage(new Request('https://nightdrive.life/embed/studio/stu1'), { db })).text();
+  assert.match(body, /A Room/); assert.match(body, /\$60\/hr/); assert.doesNotMatch(body, /Old room/);
+  assert.match(body, /href="https:\/\/nightdrive.life\/studio\/stu1\?room=rA&amp;ref=embed"/);
+  assert.match(body, /Booking by/);
+  db.put('studios/stu1', { name: 'Gold Room', payoutsReady: false });
+  assert.match(await (await embedPage(new Request('https://nightdrive.life/embed/studio/stu1'), { db })).text(), /Booking soon/);
+  assert.match(describe('studio', 'stu1', { name: 'Gold Room', city: 'Huntsville' }).desc, /book a session/);
+});

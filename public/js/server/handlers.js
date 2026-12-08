@@ -1576,6 +1576,42 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { sent: ok.length, skipped: uids.length - ok.length };
   }
 
+  // ── Book an artist: requests from their profile ────────────────────────────
+  // artistBooking/{uid} holds the artist's settings (open, rate, note); requests live in artistBookings/{id}.
+  const BOOK_KINDS = { show: 'Show or club night', private: 'Private party', wedding: 'Wedding', corporate: 'Company event', feature: 'Feature or session', other: 'Something else' };
+  async function requestArtistBooking(user, d = {}) {
+    const a = d.artistId && await get(`artists/${d.artistId}`);
+    if (!a || a.hidden || a.retired) fail('not-found', 'That artist page doesn’t exist.');
+    const prefs = await get(`artistBooking/${d.artistId}`);
+    if (!prefs?.open) fail('failed-precondition', `${a.name} isn’t taking booking requests right now.`);
+    if (d.artistId === user.uid) fail('failed-precondition', 'That’s you.');
+    const date = Number(d.date);
+    if (!(date > now())) fail('invalid-argument', 'Pick a date in the future.');
+    if (!BOOK_KINDS[d.kind]) fail('invalid-argument', 'Pick what kind of booking this is.');
+    const details = String(d.details || '').trim().slice(0, 1500);
+    if (details.length < 10) fail('invalid-argument', 'Tell them a little about it.');
+    const recent = (await db.collection('artistBookings').where('fromUid', '==', user.uid).get()).docs.map(x => x.data()).filter(r => r.at > now() - 86400e3);
+    if (recent.length >= 8) fail('resource-exhausted', 'You’ve sent a lot of requests today. Try again tomorrow.');
+    if (recent.some(r => r.artistId === d.artistId && r.status === 'pending')) fail('failed-precondition', `You already have a request waiting with ${a.name}.`);
+    const budget = Math.max(0, Math.min(10000000, Math.round(Number(d.budget) || 0)));
+    const ref = db.collection('artistBookings').doc();
+    await ref.set({ artistId: d.artistId, artistName: a.name || '', fromUid: user.uid, fromName: String(user.name || '').slice(0, 80), fromEmail: user.email || '', phone: String(d.phone || '').slice(0, 30),
+      kind: d.kind, date, city: String(d.city || '').slice(0, 60), venue: String(d.venue || '').slice(0, 80), budget, length: Math.max(0, Math.min(720, parseInt(d.length) || 0)), details, status: 'pending', at: now() });
+    const day = new Date(date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Chicago' });
+    await notify([d.artistId], { title: `Booking request from ${user.name || 'someone'}`, body: `${BOOK_KINDS[d.kind]}, ${day}${budget ? `, $${Math.round(budget / 100)}` : ''}${d.city ? ` in ${d.city}` : ''}.`, url: '/#/bookings', kind: 'booking' });
+    return { id: ref.id };
+  }
+  async function answerArtistBooking(user, { id, accept, reply = '' } = {}) {
+    const ref = db.doc(`artistBookings/${id}`), r = id && (await ref.get()).data();
+    if (!r) fail('not-found', 'That request is gone.');
+    if (r.artistId !== user.uid) fail('permission-denied', 'That request isn’t for you.');
+    if (r.status !== 'pending') return { ok: true };
+    await ref.update({ status: accept ? 'accepted' : 'declined', reply: String(reply).slice(0, 600), answeredAt: now() });
+    await notify([r.fromUid], { title: accept ? `${r.artistName} is interested` : `${r.artistName} can’t make it`,
+      body: reply ? String(reply).slice(0, 140) : accept ? 'They’ll reach out to sort out the details.' : 'They’re not available for that one.', url: '/#/bookings', kind: 'booking' });
+    return { ok: true };
+  }
+
   // ── Venue pages: artists and coordinators ask for a date ─────────────────────
   async function requestVenueDate(user, { venueId, date, note = '' } = {}) {
     const v = venueId && await get(`venues/${venueId}`);
@@ -1841,7 +1877,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     try { for (const d of (await db.collectionGroup('replies').where('authorId', '==', uid).get()).docs) await d.ref.update({ authorId: '', authorName: GONE }); }
     catch (e) { console.error('replies cleanup', e.message); }
     for (const d of await all('tickets', 'fanId', uid)) await d.ref.update({ fanName: GONE });
-    await drop('reviews', 'uid'); await drop('rides', 'uid'); await drop('messages', 'fromId');
+    await drop('reviews', 'uid'); await drop('rides', 'uid'); await drop('artistBookings', 'fromUid'); await drop('messages', 'fromId');
     // friends: friendships, "going" markers and the friend link
     for (const d of (await db.collection('friendships').where('members', 'array-contains', uid).get()).docs) await d.ref.delete();
     await drop('going', 'uid'); await drop('friendLinks', 'uid'); await drop('friendInvites', 'to'); await drop('friendInvites', 'from');
@@ -1852,5 +1888,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

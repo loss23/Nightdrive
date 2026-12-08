@@ -1,7 +1,7 @@
 // Studios directory and the studio page where artists book sessions.
 import { html, $, $$, fmt, money, toast, busy, avatar, mapsLink } from '../ui.js';
 import { distanceMiles, bookingQuote, checkBookingRequest, liveSlots, overlaps, hourLabel } from '../logic.js';
-import { empty } from './parts.js';
+import { empty, shareStudio } from './parts.js';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const hoursText = s => `${(s.openDays || [0, 1, 2, 3, 4, 5, 6]).length === 7 ? 'every day' : (s.openDays || []).map(d => DAYS[d]).join(', ')}, ${hourLabel(s.openHour ?? 10)}–${hourLabel(s.closeHour ?? 24)}`;
@@ -41,7 +41,7 @@ export async function studio(ctx, params, id) {
         <h1 class="poster tight">${s.name}</h1>
         <p><a href="${mapsLink({ venue: s.name, address: s.address })}" target="_blank" rel="noopener">${s.address || s.city}</a></p>
         <p class="muted">Open ${hoursText(s)}</p>
-        ${own ? html`<a class="btn ghost" href="#/studio-dash">Manage studio</a>` : ''}
+        <div class="row"><button class="btn ghost" id="shareStudio">Share</button>${own ? html`<a class="btn ghost" href="#/studio-dash">Manage studio</a>` : ''}</div>
       </div>
     </header>
     ${s.bio ? html`<p class="prose">${s.bio}</p>` : ''}
@@ -60,6 +60,7 @@ export async function studio(ctx, params, id) {
       <div id="summary"></div>
     </section>` : ''}
   </section>`);
+  $('#shareStudio').onclick = () => shareStudio({ ...s, hoursLine: `open ${hoursText(s)}` }, id);
   if (!rooms.length) return;
 
   const paintHours = () => {
