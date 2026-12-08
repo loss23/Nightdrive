@@ -452,6 +452,28 @@ service cloud.firestore {
         && resource.data.status == 'pending' && incoming().status == 'accepted' && onlyChanged(['status', 'acceptedAt', 'names']);
       allow delete: if signedIn() && request.auth.uid in resource.data.members;
     }
+    // Crew and volunteer shifts: anyone can see a show's shifts; the host edits them. Sign-ups (and the counts)
+    // go through the payment server so spots can't be overbooked.
+    match /crew/{showId} {
+      function validCrew() {
+        return incoming().shifts is list && incoming().shifts.size() <= 30 && incoming().open is bool
+          && optText('showTitle', 120) && optText('venue', 80)
+          && request.resource.data.keys().hasOnly(['artistId', 'showTitle', 'venue', 'startsAt', 'shifts', 'open', 'filled', 'reminded']);
+      }
+      allow read: if true;
+      allow create: if signedIn() && incoming().artistId == request.auth.uid && validCrew() && incoming().filled.size() == 0
+        && get(/databases/$(database)/documents/shows/$(showId)).data.artistId == request.auth.uid;
+      allow update: if signedIn() && resource.data.artistId == request.auth.uid && incoming().artistId == resource.data.artistId && validCrew()
+        && incoming().filled == resource.data.filled && incoming().get('reminded', {}) == resource.data.get('reminded', {});
+      allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
+      match /signups/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || get(/databases/$(database)/documents/crew/$(showId)).data.artistId == request.auth.uid);
+        allow write: if false;
+      }
+    }
+    // Unfinished checkouts and one-off nudges ("Still want tickets?"): payment server only
+    match /checkoutStarts/{id} { allow read, write: if false; }
+    match /nudges/{id} { allow read, write: if false; }
     // Street team links: the artist's own; the payment server checks them at checkout
     match /refLinks/{id} {
       function validRef() {

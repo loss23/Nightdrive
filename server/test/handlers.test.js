@@ -1132,3 +1132,69 @@ test('venue date requests: artists ask, the venue answers, both are told', async
   db.put('venues/closed-x', { ownerId: 'dana', name: 'Closed', city: 'X', citySlug: 'x', bookable: false });
   await assert.rejects(h.requestVenueDate({ uid: 'art1', name: 'Nova' }, { venueId: 'closed-x', date: NOW + 9e8 }), /isn’t taking booking requests/);
 });
+
+test('still want tickets: one nudge an hour after an unfinished checkout, none after paying', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [], clock = { t: NOW };
+  const push = { publicKey: 'B', send: async (sub, msg) => { sent.push([sub.endpoint, msg]); return 201; } };
+  const h = makeHandlers({ push, db, stripe, FieldValue, appUrl: '', now: () => clock.t });
+  db.put('shows/s1', { artistId: 'art1', artistName: 'Nova', title: 'Live', venue: 'Hall', startsAt: NOW + 7 * 86400e3, price: 1500, capacity: 100, sold: 90 });
+  db.put('artists/art1', { name: 'Nova' });
+  db.put('payouts/art1', { stripeAccountId: 'acct_art', ready: true });
+  for (const u of ['fan1', 'fan2']) db.put(`pushSubs/${u}`, { subs: [{ endpoint: `https://push.test/${u}`, keys: {} }] });
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  await h.checkout({ uid: 'fan2', name: 'Bo', email: 'b@t.dev' }, { kind: 'ticket', showId: 's1', qty: 1 });
+  await h.handleEvent(paid(stripe.calls.sessions[1])); // Bo paid
+  assert.equal(db.read('checkoutStarts/fan2_s1'), undefined);
+  clock.t = NOW + 30 * 60e3; await h.scheduled();
+  assert.equal(sent.filter(([, m]) => m.kind === 'nudge').length, 0); // too soon
+  clock.t = NOW + 70 * 60e3; await h.scheduled();
+  const n = sent.filter(([, m]) => m.kind === 'nudge');
+  assert.equal(n.length, 1);
+  assert.equal(n[0][0], 'https://push.test/fan1');
+  assert.match(n[0][1].title, /Still want tickets to Live\?/);
+  assert.match(n[0][1].body, /Only 9 left/);
+  clock.t = NOW + 3 * 3600e3; await h.scheduled();
+  assert.equal(sent.filter(([, m]) => m.kind === 'nudge').length, 1); // once
+  // starting checkout again doesn't bring the nudge back
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(db.read('checkoutStarts/fan1_s1').nudged, true);
+});
+
+test('crew sign-ups: spots are counted, overlaps and full shifts refused, the host can take people off', async () => {
+  const { db, h } = setup();
+  const T = NOW + 5 * 86400e3;
+  db.put('crew/s1', { artistId: 'art1', showTitle: 'Live', startsAt: new Date(T), open: true, filled: {},
+    shifts: [{ id: 'door', role: 'Door', start: T - 1800e3, end: T + 7200e3, slots: 1 }, { id: 'merch', role: 'Merch', start: T, end: T + 3600e3, slots: 2 }, { id: 'load', role: 'Load-in', start: T - 4 * 3600e3, end: T - 2 * 3600e3, slots: 2 }] });
+  await h.crewSignup(fan, { showId: 's1', shiftId: 'door', phone: '555-0100' });
+  assert.equal(db.read('crew/s1').filled.door, 1);
+  assert.equal(db.read('crew/s1/signups/fan1').phone, '555-0100');
+  await assert.rejects(h.crewSignup({ uid: 'u2', name: 'Bo' }, { showId: 's1', shiftId: 'door' }), /full/);
+  await assert.rejects(h.crewSignup(fan, { showId: 's1', shiftId: 'merch' }), /overlaps your Door shift/);
+  await h.crewSignup(fan, { showId: 's1', shiftId: 'load' });
+  assert.deepEqual(db.read('crew/s1/signups/fan1').shiftIds, ['door', 'load']);
+  await assert.rejects(h.crewSignup({ uid: 'art1', name: 'Nova' }, { showId: 's1', shiftId: 'merch' }), /host/);
+  await h.crewSignup(fan, { showId: 's1', shiftId: 'door', join: false });
+  assert.equal(db.read('crew/s1').filled.door, 0);
+  await assert.rejects(h.crewRemove(fan, { showId: 's1', uid: 'fan1' }), /isn’t your show/);
+  await h.crewRemove({ uid: 'art1', name: 'Nova' }, { showId: 's1', uid: 'fan1' });
+  assert.equal(db.read('crew/s1/signups/fan1'), undefined);
+  assert.equal(db.read('crew/s1').filled.load, 0);
+  db.put('crew/s1', { ...db.read('crew/s1'), open: false });
+  await assert.rejects(h.crewSignup(fan, { showId: 's1', shiftId: 'merch' }), /closed/);
+});
+
+test('crew reminders go out about 3 hours before a shift, once', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [], clock = { t: NOW };
+  const push = { publicKey: 'B', send: async (sub, msg) => { sent.push([sub.endpoint, msg]); return 201; } };
+  const h = makeHandlers({ push, db, stripe, FieldValue, appUrl: '', now: () => clock.t });
+  const T = NOW + 10 * 3600e3;
+  db.put('crew/s1', { artistId: 'art1', showTitle: 'Live', venue: 'Hall', startsAt: new Date(T), open: true, filled: { door: 1 }, shifts: [{ id: 'door', role: 'Door', start: T - 1800e3, end: T + 7200e3, slots: 2, note: 'Ask for Dana.' }] });
+  db.put('crew/s1/signups/fan1', { uid: 'fan1', name: 'Jay', shiftIds: ['door'] });
+  db.put('pushSubs/fan1', { subs: [{ endpoint: 'https://push.test/fan1', keys: {} }] });
+  await h.scheduled();
+  assert.equal(sent.length, 0);
+  clock.t = T - 1800e3 - 2.5 * 3600e3;
+  await h.scheduled(); await h.scheduled();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0][1].body, /Door at Live, Hall\. Ask for Dana\./);
+});

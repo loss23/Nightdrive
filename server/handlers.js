@@ -327,6 +327,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
     }, { stripeAccount: acct });
+    // for "Still want tickets?": a checkout that's started but not paid gets one nudge an hour later
+    try {
+      const sRef = db.doc(`checkoutStarts/${user.uid}_${showId}`), had = (await sRef.get()).data();
+      await sRef.set({ uid: user.uid, showId, showTitle: show.title || '', at: now(), nudged: !!had?.nudged });
+    } catch { /* never block a checkout on this */ }
     return { url: session.url, value: q.total, contentIds: [showId], numItems: qty };
   }
 
@@ -528,6 +533,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const unit = Math.round(o.amount_total / qty);
     const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : null });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
+    await db.doc(`checkoutStarts/${o.metadata.uid}_${o.metadata.showId}`).delete().catch(() => {});
     const show = await get(`shows/${o.metadata.showId}`);
     if (show?.hostKind === 'organizer') {
       const m = o.metadata || {}, email = o.customer_details?.email || o.customer_email || '';
@@ -1308,6 +1314,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const d = s.data(), subs = d.subs || [];
       if (msg.kind === 'reminder' && d.reminders === false) continue;
       if (msg.kind === 'weekend' && d.weekend === false) continue;
+      if (msg.kind === 'nudge' && d.reminders === false) continue;
       const keep = [];
       for (const sub of subs) {
         if (sent >= budget) { keep.push(sub); continue; }
@@ -1380,6 +1387,10 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       for (const d of docs) await d.ref.update({ remindedAt: t, remindedFor: low ? 'low' : 'soon' });
       out.interested = (out.interested || 0) + docs.length;
     }
+    // 3b. "Still want tickets?": checkouts left unfinished for an hour, and early bird about to end for interested fans
+    out.nudged = await stillWant(t).catch(e => { console.error('Nudges failed', e.message); return 0; });
+    // 3c. crew shifts starting in the next 3 hours
+    out.crew = await crewReminders(t).catch(e => { console.error('Crew reminders failed', e.message); return 0; });
     // 4. queued pushes, a batch at a time
     let budget = PUSH_BATCH;
     for (const j of (await db.collection('pushJobs').get()).docs.slice(0, 3)) {
@@ -1393,6 +1404,103 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     // 5. "This weekend near you": Thursday 4 PM to Friday noon (Central), a few people per run
     if (budget > 0) out.weekend = await weekendPicks(t, Math.min(8, budget)).catch(e => { console.error('Weekend picks failed', e.message); return 0; });
     return out;
+  }
+
+  async function stillWant(t) {
+    let sent = 0;
+    const stale = (await db.collection('checkoutStarts').where('at', '>=', t - 24 * 3600e3).where('at', '<=', t - 3600e3).get()).docs
+      .filter(d => !d.data().nudged).slice(0, 8);
+    for (const d of stale) {
+      const c = d.data();
+      await d.ref.update({ nudged: true });
+      const s = await get(`shows/${c.showId}`);
+      if (!s || s.status === 'cancelled' || s.hidden || L.toMs(s.startsAt) < t) continue;
+      const left = L.showLeft(s, t);
+      if (left === 0) continue;
+      const mine = (await db.collection('tickets').where('fanId', '==', c.uid).get()).docs.some(x => x.data().showId === c.showId && x.data().status !== 'refunded');
+      if (mine) continue;
+      const early = s.earlyPrice && L.toMs(s.earlyUntil) > t && L.toMs(s.earlyUntil) - t < 48 * 3600e3;
+      sent += await pushTo([c.uid], { title: `Still want tickets to ${s.title}?`, body: early ? 'Early bird pricing ends soon. Your spot isn’t held until you check out.' : left != null && left <= 25 ? `Only ${left} left. Your spot isn’t held until you check out.` : 'You didn’t finish checking out. Tickets are still available.', url: `/#/show/${c.showId}`, kind: 'nudge', tag: `nudge-${c.showId}` });
+    }
+    // early bird ends within a day: one heads-up for people who saved the show
+    const ending = (await db.collection('shows').where('earlyUntil', '>', t).where('earlyUntil', '<=', t + 24 * 3600e3).get()).docs
+      .map(d => ({ id: d.id, ...d.data() })).filter(s => s.earlyPrice && !s.hidden && s.status !== 'cancelled').slice(0, 6);
+    for (const s of ending) {
+      // marked in its own doc, so the show itself is left alone
+      const mark = db.doc(`nudges/early_${s.id}_${L.toMs(s.earlyUntil)}`);
+      if ((await mark.get()).exists) continue;
+      await mark.set({ at: t });
+      const fans = (await db.collection('going').where('showId', '==', s.id).get()).docs.map(d => d.data()).filter(g => g.status === 'interested').map(g => g.uid);
+      if (!fans.length) continue;
+      const when = new Date(L.toMs(s.earlyUntil)).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
+      await notify(fans, { title: `Early bird ends soon: ${s.title}`, body: `The lower price ends ${when}. You saved this show.`, url: `/#/show/${s.id}`, kind: 'nudge', tag: `early-${s.id}` });
+      sent += fans.length;
+    }
+    return sent;
+  }
+
+  // ── Crew and volunteers ─────────────────────────────────────────────────────
+  // crew/{showId}: the host's shifts ({ id, role, start, end, slots, note }) and how many are filled.
+  // crew/{showId}/signups/{uid}: who signed up for what (seen by the host and the volunteer).
+  async function crewSignup(user, { showId, shiftId, join = true, phone = '' } = {}) {
+    const cRef = db.doc(`crew/${showId}`), sRef = db.doc(`crew/${showId}/signups/${user.uid}`);
+    let note = null;
+    await db.runTransaction(async tx => {
+      const c = (await tx.get(cRef)).data(), me = (await tx.get(sRef)).data() || null;
+      if (!c || c.open === false) fail('failed-precondition', 'Sign-ups for this show are closed.');
+      if (c.artistId === user.uid) fail('failed-precondition', 'You’re the host of this show.');
+      const shift = (c.shifts || []).find(x => x.id === shiftId);
+      if (!shift) fail('not-found', 'That shift was removed.');
+      if (shift.start < now()) fail('failed-precondition', 'That shift has already started.');
+      const filled = { ...(c.filled || {}) }, mine = new Set(me?.shiftIds || []);
+      if (join) {
+        if (mine.has(shiftId)) return;
+        if ((filled[shiftId] || 0) >= (shift.slots || 1)) fail('resource-exhausted', 'That shift is full.');
+        const clash = (c.shifts || []).find(x => mine.has(x.id) && x.start < shift.end && shift.start < x.end);
+        if (clash) fail('failed-precondition', `That overlaps your ${clash.role} shift.`);
+        mine.add(shiftId); filled[shiftId] = (filled[shiftId] || 0) + 1;
+        note = { artistId: c.artistId, title: c.showTitle, role: shift.role };
+      } else {
+        if (!mine.has(shiftId)) return;
+        mine.delete(shiftId); filled[shiftId] = Math.max(0, (filled[shiftId] || 1) - 1);
+      }
+      tx.update(cRef, { filled });
+      if (mine.size) tx.set(sRef, { uid: user.uid, name: String(user.name || 'Volunteer').slice(0, 80), email: user.email || '', phone: String(phone || me?.phone || '').slice(0, 30), shiftIds: [...mine], at: now() });
+      else tx.delete(sRef);
+    });
+    if (note) await notify([note.artistId], { title: `${user.name || 'Someone'} signed up to help`, body: `${note.role} at ${note.title}.`, url: `/#/dash?tab=sales&show=${showId}`, kind: 'crew' });
+    return { ok: true };
+  }
+  async function crewRemove(user, { showId, uid } = {}) {
+    const cRef = db.doc(`crew/${showId}`), sRef = db.doc(`crew/${showId}/signups/${uid}`);
+    await db.runTransaction(async tx => {
+      const c = (await tx.get(cRef)).data(), s = (await tx.get(sRef)).data();
+      if (!c || c.artistId !== user.uid) fail('permission-denied', 'That isn’t your show.');
+      if (!s) return;
+      const filled = { ...(c.filled || {}) };
+      for (const id of s.shiftIds || []) filled[id] = Math.max(0, (filled[id] || 1) - 1);
+      tx.update(cRef, { filled });
+      tx.delete(sRef);
+    });
+    return { ok: true };
+  }
+  async function crewReminders(t) {
+    let sent = 0;
+    const docs = (await db.collection('crew').where('startsAt', '>=', new Date(t - 12 * 3600e3)).where('startsAt', '<=', new Date(t + 30 * 3600e3)).get()).docs.slice(0, 5);
+    for (const d of docs) {
+      const c = d.data(), done = { ...(c.reminded || {}) };
+      const due = (c.shifts || []).filter(s => !done[s.id] && s.start > t && s.start - t <= 3 * 3600e3 && (c.filled || {})[s.id]);
+      if (!due.length) continue;
+      const people = (await db.collection(`crew/${d.id}/signups`).get()).docs.map(x => x.data());
+      for (const s of due) {
+        done[s.id] = t;
+        const who = people.filter(p => (p.shiftIds || []).includes(s.id)).map(p => p.uid);
+        const at = new Date(s.start).toLocaleString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
+        if (who.length) { await notify(who, { title: `Your shift starts at ${at}`, body: `${s.role} at ${c.showTitle}${c.venue ? `, ${c.venue}` : ''}.${s.note ? ` ${s.note}` : ''}`, url: `/#/crew/${d.id}`, kind: 'crew' }); sent += who.length; }
+      }
+      await d.ref.update({ reminded: done });
+    }
+    return sent;
   }
 
   // Central time, without a library: the wall-clock parts of a moment, and the moment of a wall-clock day's midnight
@@ -1744,5 +1852,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

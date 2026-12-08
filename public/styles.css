@@ -1693,3 +1693,18 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .reqlist li { padding: 10px 0; border-top: 1px solid var(--edge); display: grid; gap: 4px; }
 @media (max-width: 860px) { .venuegrid { grid-template-columns: 1fr; } }
 .reqlist p { margin: 0; } .reqlist li { gap: 6px; }
+
+/* ---------- crew and volunteers ---------- */
+.crewcard { margin: 16px 0; display: grid; gap: 10px; }
+.crewcard p { margin: 0; }
+.shiftlist { display: grid; gap: 4px; }
+.shiftlist > li { padding: 12px 0; border-top: 1px solid var(--edge); display: grid; gap: 6px; }
+.shiftlist > li p { margin: 0; }
+.shiftlist.big > li { padding: 16px 18px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); margin-bottom: 10px; }
+.shiftlist.big > li.mine { border-color: var(--gold); }
+.crewwho { display: grid; gap: 4px; padding-left: 12px; border-left: 2px solid var(--edge); }
+.crewwho li { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.crewwho a { margin-left: 6px; }
+.shiftlist > li, .crewwho li { border-bottom: 0 !important; }
+.crewwho li { padding: 2px 0 !important; }
+.shiftlist > li { gap: 4px; }

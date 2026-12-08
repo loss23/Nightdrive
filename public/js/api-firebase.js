@@ -136,6 +136,17 @@ export const api = {
   waitlistFor: async showId => (await many(query(collection(db, 'waitlist'), where('artistId', '==', need()), where('showId', '==', showId)))).sort((a, b) => a.at - b.at),
 
   // push notifications
+  // crew and volunteers
+  getCrew: async showId => { try { return await one(`crew/${showId}`); } catch { return null; } },
+  saveCrew: guard(async (show, { shifts, open }) => {
+    const ref = doc(db, 'crew', show.id), had = (await getDoc(ref)).data();
+    const data = { artistId: need(), showTitle: String(show.title || '').slice(0, 120), venue: String(show.venue || '').slice(0, 80), startsAt: Timestamp.fromMillis(toMs(show.startsAt)), shifts: shifts.slice(0, 30), open: open !== false };
+    if (had) await updateDoc(ref, data); else await setDoc(ref, { ...data, filled: {} });
+  }),
+  crewSignups: async showId => many(collection(db, 'crew', showId, 'signups')),
+  myCrewSignup: async showId => { try { return await one(`crew/${showId}/signups/${need()}`); } catch { return null; } },
+  crewSignup: (showId, shiftId, join, phone = '') => call('crewSignup')({ showId, shiftId, join, phone }),
+  crewRemove: (showId, uid) => call('crewRemove')({ showId, uid }),
   // venue pages
   getVenue: async id => { try { return await one(`venues/${id}`); } catch { return null; } },
   venuesInCity: async slug => (await many(query(collection(db, 'venues'), where('citySlug', '==', slug)))).filter(v => !v.hidden).sort((a, b) => a.name.localeCompare(b.name)),

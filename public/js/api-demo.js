@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v21', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v22', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -94,6 +94,12 @@ export const api = {
   myWaitSpot: async showId => uid ? one(`waitlist/${showId}_${uid}`) : null,
   waitlistFor: async showId => all('waitlist', w => w.showId === showId && w.artistId === need()).sort((a, b) => a.at - b.at),
   pushConfig: async () => ({ publicKey: 'demo' }),
+  getCrew: async showId => one(`crew/${showId}`),
+  saveCrew: s(async (show, { shifts, open }) => { const cur = db.read(`crew/${show.id}`); db.put(`crew/${show.id}`, { filled: {}, ...(cur || {}), artistId: uid, showTitle: show.title, venue: show.venue, startsAt: show.startsAt, shifts, open: open !== false }); }),
+  crewSignups: async showId => [...db.store.entries()].filter(([p]) => p.startsWith(`crew/${showId}/signups/`)).map(([p, d]) => ({ id: p.split('/').pop(), ...structuredClone(d) })),
+  myCrewSignup: async showId => one(`crew/${showId}/signups/${uid}`),
+  crewSignup: s(async (showId, shiftId, join, phone = '') => server.crewSignup(user(), { showId, shiftId, join, phone })),
+  crewRemove: s(async (showId, id) => server.crewRemove(user(), { showId, uid: id })),
   getVenue: async id => one(`venues/${id}`),
   venuesInCity: async slug => all('venues', v => v.citySlug === slug && !v.hidden).sort((a, b) => a.name.localeCompare(b.name)),
   myVenues: async () => all('venues', v => v.ownerId === uid),
@@ -483,6 +489,12 @@ function seed() {
     // reviews of the past show, and a message to ticket holders
     const rv = [['f2', 'Lena M.', 5, 'Best show I’ve seen this year. The keys solo during Static Bloom gave me chills.'], ['f3', 'Theo', 4, 'Great set, sound was a little loud near the front.'], ['f5', 'Marcus D.', 5, ''], ['f7', 'Ken W.', 4, 'Fun crowd, started a bit late.']];
     rv.forEach(([u, n, rating, text], i) => put(`reviews/sh-past_${u}`, { showId: 'sh-past', showTitle: 'Winter warm-up', artistId: 'demo-artist', hostGroup: '', uid: u, name: n, rating, text, at: Date.now() - (i + 2) * 86400e3, createdAt: Date.now() - (i + 2) * 86400e3, ...(i === 1 ? { reply: 'Thanks Theo, we’ll turn it down a notch next time.' } : {}) }));
+    // crew shifts on Nova's release night; Rae is on the door
+    { const sh1 = db.read('shows/sh1');
+      if (sh1) { const st = toMs(sh1.startsAt);
+        put('crew/sh1', { artistId: 'demo-artist', showTitle: sh1.title, venue: sh1.venue, startsAt: sh1.startsAt, open: true, filled: { door1: 1 },
+          shifts: [{ id: 'load', role: 'Load-in', start: st - 3 * 3600e3, end: st - 3600e3, slots: 3, note: 'Help carry gear in. Free entry for the night.' }, { id: 'door1', role: 'Door', start: st - 1800e3, end: st + 2 * 3600e3, slots: 2, note: 'Scan tickets on your phone. Ask for Dana.' }, { id: 'merch', role: 'Merch table', start: st, end: st + 4 * 3600e3, slots: 1, note: 'Cash box and card reader provided.' }] });
+        put('crew/sh1/signups/demo-media', { uid: 'demo-media', name: 'Rae Okafor', email: 'rae@demo.nightdrive', phone: '312-555-0144', shiftIds: ['door1'], at: Date.now() - 86400e3 }); } }
     // venue pages: The Hideaway is Dana's room, and Kilo asked for a date there
     { const sh1 = db.read('shows/sh1'), sh2 = db.read('shows/sh2');
       const vk = (n, c) => [n, c].map(x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).join('-');
