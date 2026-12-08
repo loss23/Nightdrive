@@ -32,6 +32,8 @@ import { remember } from './refs.js';
 import * as places from './views/places.js';
 import * as crew from './views/crew.js';
 import * as booking from './views/booking.js';
+import * as community from './views/community.js';
+import { COMMUNITY_PATHS } from './views/community.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
@@ -101,6 +103,7 @@ const routes = [
   [/^\/friend\/([A-Za-z0-9_-]+)$/, friends.page],
   [/^\/openers$/, openers.page],
   [/^\/helping$/, team.page],
+  [/^\/community$/, community.page],
   [/^\/spotlight$/, spotlight.page],
   [/^\/cities$/, places.cities],
   [/^\/city\/([a-z0-9-]+)$/, places.city],
@@ -148,19 +151,23 @@ const routes = [
   [/^\/demo-onboard\/([^/]+)$/, account.demoOnboard],
 ];
 
+// Is the link for section h the one we're in? Sub-pages count (an artist page is under Artists).
+function inSection(h, cur) {
+  const p = cur.slice(1);
+  if (h === '#/') return p === '/' || p.startsWith('/show/');
+  if (h === '#/community') return COMMUNITY_PATHS.some(c => p === c || p.startsWith(c + '/') || p.startsWith(c + 's/'));
+  if (h === '#/artists') return p === '/artists' || p.startsWith('/artist/') || p.startsWith('/coordinator');
+  if (h === '#/studios') return p === '/studios' || p.startsWith('/studio/');
+  return cur === h.split('?')[0] || cur.startsWith(h + '/');
+}
 function renderNav() {
-  const co = coordOnly(ctx); // coordinators: events, artists and shows only
-  const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/spotlight', 'Spotlight'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/spotlight', 'Spotlight'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media'], ['#/studios', 'Studios']];
-  if (ctx.user && !co) links.push(['#/forum', 'Forum']);
-  // gigs board: artists and DJs looking for opening slots, and hosts who post them
-  if (ctx.artist) links.push(['#/openers', 'Gigs']);
-  if (ctx.artist) links.push(['#/dash', 'Desk']);
-  else if (ctx.studio) links.push(['#/studio-dash', 'Desk']);
-  else if (ctx.creator) links.push(['#/media-desk', 'Desk']);
-  if (ctx.doorTeams.length && !ctx.artist) links.push(['#/scan', 'Scan']);
-  if (ctx.showTeams.length) links.push(['#/helping', 'Team shows']);
+  const co = coordOnly(ctx); // coordinators: events, not studios
+  const desk = ctx.artist ? '#/dash' : ctx.studio ? '#/studio-dash' : ctx.creator ? '#/media-desk' : '';
+  const links = [['#/', 'Shows'], ['#/artists', 'Artists'], ...(co ? [] : [['#/studios', 'Studios']]), ['#/community', 'Community'], ...(desk ? [[desk, 'Desk']] : [])];
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
-  $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}${h === '#/dash' && ctx.lineupInvites ? html`<span class="navdot" title="${ctx.lineupInvites} invitation${ctx.lineupInvites === 1 ? '' : 's'} to perform">${ctx.lineupInvites}</span>` : ''}${h === '#/giveaways' && ctx.openGives ? html`<span class="navdot gold" title="${ctx.openGives} open giveaway${ctx.openGives === 1 ? '' : 's'}">${ctx.openGives}</span>` : ''}</a>`)}
+  const dot = h => h === '#/dash' && ctx.lineupInvites ? html`<span class="navdot" title="${ctx.lineupInvites} invitation${ctx.lineupInvites === 1 ? '' : 's'} to perform">${ctx.lineupInvites}</span>`
+    : h === '#/community' && ctx.openGives ? html`<span class="navdot gold" title="${ctx.openGives} open giveaway${ctx.openGives === 1 ? '' : 's'}">${ctx.openGives}</span>` : '';
+  $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${inSection(h, cur) ? html`aria-current="page"` : ''}>${l}${dot(h)}</a>`)}
     ${ctx.user ? html`<a class="btn sm ghost" href="#/me" ${cur === '#/me' ? html`aria-current="page"` : ''}>My stuff</a>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;
   renderTabbar(cur);
   tonight.renderStrip(ctx);
@@ -181,6 +188,7 @@ const ICONS = {
   studios: '<rect x="6" y="3" width="5" height="12" rx="2.5"/><path d="M3.5 11a5 5 0 0 0 10 0M8.5 16v4M5.5 20h6"/><path d="M15 8h5M15 12h5M15 16h5"/>',
   ticket: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h3v3H8zM13 7h3v3h-3zM8 12h3v3H8zM13.5 13.5h2v2h-2zM16 16v1M13 17h.5"/>',
   scan: '<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/>',
+  community: '<circle cx="8" cy="9" r="2.6"/><circle cx="16" cy="9" r="2.6"/><path d="M3 19c.5-3 2.6-4.6 5-4.6s4.5 1.6 5 4.6M11 19c.5-3 2.6-4.6 5-4.6s4.5 1.6 5 4.6"/>',
   forum: '<path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
   me: '<path d="M12 21s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.6-7 10-7 10z"/>',
   desk: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M8 14h3M8 17h6"/>',
@@ -193,11 +201,11 @@ function renderTabbar(cur) {
   // replaced by their own ticket on a show day they're going to as a fan
   const items = coordOnly(ctx)
     ? [['#/artists', 'Artists', 'artists'], ctx.soonTickets.length ? ['#/tonight', 'Ticket', 'ticket'] : ['#/dash?tab=door', 'Door', 'scan'], ['#/', 'Shows', 'shows'], ['#/dash', 'Desk', 'desk'], ['#/me', 'My stuff', 'me']]
-    : [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ctx.creator && !ctx.artist && !ctx.studio ? ['#/media-desk', 'Desk', 'desk'] : ['#/forum', 'Forum', 'forum'],
+    : [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ctx.artist ? ['#/dash', 'Desk', 'desk'] : ctx.studio ? ['#/studio-dash', 'Desk', 'desk'] : ctx.creator ? ['#/media-desk', 'Desk', 'desk'] : ['#/community', 'Community', 'community'],
       ctx.user ? ['#/me', 'My stuff', 'me'] : ['#/signin', 'Sign in', 'signin']];
   const deskTab = new URLSearchParams(location.hash.split('?')[1] || '').get('tab') || '';
   const doorish = cur === '#/dash' && ['door', 'checkin', 'guests'].includes(deskTab);
-  const on = h => h === '#/dash?tab=door' ? doorish : h === '#/dash' ? cur === '#/dash' && !(doorish && coordOnly(ctx)) : h === '#/' ? cur === '#/' || cur.startsWith('#/show/') : cur === h || cur.startsWith(h + '/') || (h === '#/forum' && cur.startsWith('#/post/')) || (h === '#/artists' && cur.startsWith('#/artist/')) || (h === '#/studios' && cur.startsWith('#/studio/')) || (h === '#/media-desk' && cur === '#/media-desk');
+  const on = h => h === '#/dash?tab=door' ? doorish : h === '#/dash' ? cur === '#/dash' && !(doorish && coordOnly(ctx)) : inSection(h, cur);
   $('#tabbar').innerHTML = html`${items.map(([h, l, i]) => html`<a href="${h}" class="${i === 'ticket' ? 'hot' : ''} ${i === 'shows' ? 'main' : ''}" ${on(h) ? html`aria-current="page"` : ''}><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${raw(ICONS[i])}</svg></span><span>${l}</span></a>`)}`;
 }
 

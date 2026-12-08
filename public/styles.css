@@ -263,6 +263,14 @@ a.sartist:hover { text-decoration: underline; }
 .tabs { display: flex; gap: 4px 24px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin: 12px 0 22px; }
 .tabs a { text-decoration: none; font-weight: 600; padding: 10px 0; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--muted); }
 .tabs a[aria-current] { color: var(--text); border-bottom-color: var(--magenta); box-shadow: 0 8px 12px -8px var(--magenta); }
+.subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin: -10px 0 22px; }
+.subtabs a { text-decoration: none; font-size: .9rem; font-weight: 600; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.subtabs a:hover { color: var(--text); }
+.subtabs a[aria-current] { color: var(--text); border-color: var(--magenta); background: color-mix(in srgb, var(--magenta) 14%, transparent); }
+.hub { list-style: none; padding: 0; margin: 8px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.hub a { display: flex; flex-direction: column; gap: 6px; height: 100%; padding: 18px 20px; border: 1px solid var(--edge); border-radius: var(--r); text-decoration: none; color: var(--text); background: var(--surface); }
+.hub a:hover, .hub a:focus-visible { border-color: var(--magenta); }
+.hub b { font-size: 1.1rem; display: flex; align-items: center; gap: 8px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0; margin: 0 0 10px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); overflow: hidden; }
 .kpis > div { padding: 18px 20px; border-right: 1px solid var(--line); }
 .kpis > div:last-child { border-right: 0; }

@@ -12,6 +12,17 @@ import { deskTab as openersDesk } from './openers.js';
 import { deskTab as bookingsDesk } from './booking.js';
 
 const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['bookings', 'Bookings'], ['openers', 'Openers'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile'], ['epk', 'Press kit']];
+// The tabs above sit in a few sections, so the desk shows five headings, not twelve.
+// Each section opens on its first tab; the rest show as small tabs under it. Old ?tab= links still work.
+const SECTIONS = [['Shows', ['shows', 'door', 'openers', 'giveaways']], ['Sales', ['sales', 'stats']], ['Inbox', ['messages', 'bookings', 'sessions']], ['Merch', ['merch']], ['Profile', ['profile', 'epk']]];
+const CO_SECTIONS = [['Events', ['shows', 'door', 'openers', 'giveaways']], ['Sales', ['sales', 'stats', 'data']], ['Messages', ['messages']], ['Profile', ['profile']]];
+function sectionTabs(co, tab) {
+  const names = Object.fromEntries(co ? CO_TABS : TABS);
+  const secs = co ? CO_SECTIONS : SECTIONS;
+  const on = secs.find(([, ks]) => ks.includes(tab)) || secs[0];
+  return html`<nav class="tabs" aria-label="Sections">${secs.map(([l, ks]) => html`<a href="#/dash?tab=${ks[0]}" ${ks === on[1] ? html`aria-current="page"` : ''}>${l}</a>`)}</nav>
+    ${on[1].length > 1 ? html`<nav class="subtabs" aria-label="${on[0]}">${on[1].map(k => html`<a href="#/dash?tab=${k}" ${k === tab ? html`aria-current="page"` : ''}>${names[k]}</a>`)}</nav>` : ''}`;
+}
 // event coordinators: the desk is about events; no studio sessions tab
 const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['openers', 'Openers'], ['giveaways', 'Giveaways'], ['data', 'Tracking'], ['profile', 'Profile']];
 const W = ctx => isCoordinator(ctx.artist) ? { show: 'event', Show: 'Event', shows: 'events', Shows: 'Events', addShow: 'Add an event' } : { show: 'show', Show: 'Show', shows: 'shows', Shows: 'Shows', addShow: 'Add a show' };
@@ -28,7 +39,7 @@ export async function dash(ctx, params) {
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">${a.name}</h1>${isCoordinator(a) ? html`<span class="chip">Event coordinator</span>` : ''}<a class="linkish" href="#/${isCoordinator(a) ? 'coordinator' : 'artist'}/${ctx.user.uid}">Public page</a><button class="btn ghost sm" id="shareMe">Share by QR code</button></div>
     ${!a.payoutsReady ? html`<p class="note">To sell tickets and merch, <a href="#/payouts">set up payouts</a>.</p>` : ''}
-    ${['guests', 'checkin'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=door${params.show ? `&show=${params.show}` : ''}">Back to the door page</a>` : tabs(isCoordinator(a) ? CO_TABS : TABS, tab, '#/dash')}
+    ${['guests', 'checkin'].includes(tab) ? html`<a class="linkish back" href="#/dash?tab=door${params.show ? `&show=${params.show}` : ''}">Back to the door page</a>` : sectionTabs(isCoordinator(a), tab)}
     <div id="tab">${body.html}</div>
   </section>`);
   $('#shareMe').onclick = () => shareProfile(a, ctx.user.uid);
