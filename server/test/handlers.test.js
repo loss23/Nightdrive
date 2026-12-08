@@ -897,3 +897,15 @@ test('push: notify sends to subscribed devices, drops dead ones, queues big audi
   assert.deepEqual(await plain.pushConfig(), { publicKey: '' });
   await plain.notify(['fan1'], { title: 'x' });
 });
+
+test('door list for offline check-in: host and door team only, no refunded tickets', async () => {
+  const { db, h } = setup();
+  db.put('tickets/AAAA-1111', { code: 'AAAA-1111', showId: 's1', fanId: 'fan1', fanName: 'Jay', status: 'valid', tierName: 'GA' });
+  db.put('tickets/BBBB-2222', { code: 'BBBB-2222', showId: 's1', fanId: 'fan1', status: 'refunded' });
+  db.put('tickets/CCCC-3333', { code: 'CCCC-3333', showId: 's1', fanId: 'fan2', status: 'valid', due: 1500, payAtDoor: true });
+  await assert.rejects(h.doorList(fan, { showId: 's1' }), /door team/);
+  const r = await h.doorList(artist, { showId: 's1' });
+  assert.deepEqual(r.tickets.map(t => t.code).sort(), ['AAAA-1111', 'CCCC-3333']);
+  assert.equal(r.tickets.find(t => t.code === 'CCCC-3333').due, 1500);
+  assert.equal(r.tickets.find(t => t.code === 'AAAA-1111').name, 'Jay');
+});

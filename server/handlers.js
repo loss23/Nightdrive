@@ -598,6 +598,16 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return res;
   }
 
+  // The guest list for offline check-in: the door's phone keeps a copy so codes can be checked with no signal,
+  // and check-ins made offline are sent with checkIn once it's back. `at` lets the device show how fresh it is.
+  async function doorList(user, { showId } = {}) {
+    const show = await doorShow(user, showId);
+    const rows = (await db.collection('tickets').where('showId', '==', showId).get()).docs.map(d => d.data())
+      .filter(t => t.status !== 'refunded')
+      .map(t => ({ code: t.code, status: t.status, name: t.fanName || '', tier: t.tierName || '', vip: t.type === 'vip', giveaway: t.type === 'giveaway', guestOf: t.inviteLabel || '', due: t.due && !t.paidAt ? t.due : 0 }));
+    return { showId, title: show.title, at: now(), tickets: rows };
+  }
+
   // ---------- selling at the door ----------
   async function doorShow(user, showId) {
     const show = showId && await get(`shows/${showId}`);
@@ -1413,11 +1423,14 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     catch (e) { console.error('replies cleanup', e.message); }
     for (const d of await all('tickets', 'fanId', uid)) await d.ref.update({ fanName: GONE });
     await drop('reviews', 'uid'); await drop('messages', 'fromId');
+    // friends: friendships, "going" markers and the friend link
+    for (const d of (await db.collection('friendships').where('members', 'array-contains', uid).get()).docs) await d.ref.delete();
+    await drop('going', 'uid'); await drop('friendLinks', 'uid');
     for (const d of await all('transfers', 'fromUid', uid)) if (d.data().status === 'pending') await d.ref.update({ status: 'cancelled' });
     for (const p of ['users', 'artists', 'studios', 'creators', 'integrations', 'integrationSecrets', 'fees', 'admins']) await db.doc(`${p}/${uid}`).delete();
     // payouts/{uid} stays: it links past sales to the Stripe account, which the person closes with Stripe
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

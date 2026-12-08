@@ -4,6 +4,7 @@ import { html, $, $$, fmt, toast, busy, confirmBox, timeAgo, money, modal, raw }
 import { toMs, normalizeCode, doorPrice, MAX_TICKETS_PER_ORDER, tiersOf, tierLeft } from '../logic.js';
 import { qrSvg } from '../qr.js';
 import { empty, field, statusChip } from './parts.js';
+import * as offline from '../door-offline.js';
 
 const doorLink = token => `${location.origin}${location.pathname}#/door/${token}`;
 const upcomingOnly = list => list.filter(s => s.status !== 'cancelled' && toMs(s.startsAt) > Date.now() - 24 * 3600e3).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
@@ -39,6 +40,7 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
         <p class="hint">Cash sales are checked in right away. For card, the guest scans a code and pays on their phone.</p>
       </details>`}
       <p class="counts"><b id="cin">${usedStart}</b> of ${total} checked in</p>
+      <div class="offstate" id="offState" aria-live="polite"></div>
       ${tickets ? html`<details><summary>Guest list</summary><ul class="plain guest">${tickets.map(t => html`<li><code>${t.code}</code> ${t.fanName || 'Guest'} ${statusChip(t.status)}</li>`)}</ul></details>` : ''}
     </div>`,
     wire(root) {
@@ -73,9 +75,10 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
           <div class="row"><button class="btn sm" id="dueCash">Took cash</button><button class="btn ghost sm" id="dueCard">Card</button></div></div>`);
         navigator.vibrate?.([40, 60, 40]);
         $('#dueCash').onclick = e => busy(e.currentTarget, async () => {
-          const x = await ctx.api.checkIn(cur.id, r.code, 'cash');
+          const x = await checkIn(r.code, 'cash');
           if (x.ok) { verdict(true, `Paid in cash: let them in${x.fanName ? `: ${x.fanName}` : ''}`); bump(1); } else verdict(false, x.reason);
         });
+        if (r.offline) $('#dueCard').hidden = true;
         $('#dueCard').onclick = e => busy(e.currentTarget, () => payByCard({ code: r.code }, r.fanName || 'Reservation'));
       };
       const sf = $('#sellf', root);
@@ -91,21 +94,58 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
             const tier = sf.tier?.value || '';
             if (how === 'card') return payByCard({ qty, tier }, `${qty} ticket${qty > 1 ? 's' : ''}`);
             if (unit() && !await confirmBox(`Took ${money(unit() * qty)} in cash for ${qty} ticket${qty > 1 ? 's' : ''}?`, 'Yes, sell')) return;
-            const r = await ctx.api.doorSale({ showId: cur.id, qty, method: 'cash', tier });
-            verdict(true, `Sold ${qty} at the door: let them in`, r.total ? `${money(r.total)} cash` : '');
+            let r;
+            try { r = await ctx.api.doorSale({ showId: cur.id, qty, method: 'cash', tier }); }
+            catch (err) { if (!offline.isNetworkError(err)) throw err; offline.queueSale(cur.id, { qty, tier }); r = { total: unit() * qty, offline: true }; paintOff(); }
+            verdict(true, `Sold ${qty} at the door: let them in`, `${r.total ? `${money(r.total)} cash` : ''}${r.offline ? `${r.total ? '. ' : ''}Saved on this phone; it’s recorded when there’s signal.` : ''}`);
             bump(qty);
             sf.qty.value = '1'; sf.qty.onchange();
           });
         };
       }
+      // online first; with no signal, the saved guest list
+      const checkIn = async (code, collect = '') => {
+        try { const r = await ctx.api.checkIn(cur.id, code, collect); if (r.ok) offline.markUsed(cur.id, code); return r; }
+        catch (e) { if (!offline.isNetworkError(e)) throw e; const r = offline.checkOffline(cur.id, code, collect); paintOff(); return r; }
+      };
       const check = async code => {
-        const r = await ctx.api.checkIn(cur.id, code);
+        const r = await checkIn(code);
         if (r.needsPay) { collect(r); return r; }
-        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok ${r.vip ? 'vip' : ''}">${r.vip ? 'Guest list: let them in' : 'Let them in'}${r.fanName ? `: ${r.fanName}` : ''}${r.vip && r.guestOf ? html`<span class="small">Guest list: ${r.guestOf}</span>` : ''}${r.tierName ? html`<span class="tierbig">${r.tierName}</span>` : ''}${r.giveaway ? html`<span class="small">Giveaway winner</span>` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
+        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok ${r.vip ? 'vip' : ''}">${r.vip ? 'Guest list: let them in' : 'Let them in'}${r.fanName ? `: ${r.fanName}` : ''}${r.vip && r.guestOf ? html`<span class="small">Guest list: ${r.guestOf}</span>` : ''}${r.tierName ? html`<span class="tierbig">${r.tierName}</span>` : ''}${r.giveaway ? html`<span class="small">Giveaway winner</span>` : ''}${r.offline ? html`<span class="small">Checked against the saved list. It syncs when there’s signal.</span>` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
         if (r.ok) $('#cin').textContent = tickets ? +$('#cin').textContent + 1 : (r.checkedIn ?? +$('#cin').textContent + 1);
         navigator.vibrate?.(r.ok ? 60 : [60, 80, 60]);
         return r;
       };
+      // offline readiness: save the guest list, show how fresh it is, sync check-ins made without signal
+      const paintOff = () => {
+        const box = $('#offState'); if (!box) return;
+        const l = offline.saved(cur.id), q = offline.queued(cur.id).length + offline.queuedSales(cur.id).length, on = navigator.onLine;
+        box.className = 'offstate ' + (on ? (l ? 'ready' : '') : 'off');
+        box.innerHTML = String(on
+          ? html`<span>${l ? `Ready for no signal: ${Object.keys(l.tickets).length} tickets saved ${offline.ago(l.at)}.` : 'Saving the guest list for when there’s no signal…'}${q ? ` ${q} waiting to send.` : ''}</span>${q ? html`<button class="linkish small" id="syncNow">Send now</button>` : html`<button class="linkish small" id="refreshList">Refresh</button>`}`
+          : html`<span><b>No signal.</b> Checking codes against the list saved ${l ? offline.ago(l.at) : '(none saved)'}.${q ? ` ${q} waiting to send.` : ''}</span>`);
+        const sb = $('#sellBox'); if (sb) sb.classList.toggle('nosignal', !on);
+        $('#syncNow', box)?.addEventListener('click', e => busy(e.target, doSync));
+        $('#refreshList', box)?.addEventListener('click', e => busy(e.target, async () => { await offline.prepare(ctx.api, cur.id); paintOff(); }));
+      };
+      const doSync = async () => {
+        if (!offline.queued(cur.id).length && !offline.queuedSales(cur.id).length) return;
+        const r = await offline.sync(ctx.api, cur.id);
+        if (r.sent || r.sold) toast(`Sent what happened with no signal: ${[r.sent && `${r.sent} check-in${r.sent > 1 ? 's' : ''}`, r.sold && `${r.sold} cash sale${r.sold > 1 ? 's' : ''}`].filter(Boolean).join(' and ')}.`, 'good');
+        if (r.conflicts.length) modal(html`<h2 class="h2 flush">Check these tickets</h2>
+          <p class="muted">These were let in with no signal, but the server says:</p>
+          <ul class="plain">${r.conflicts.map(c => html`<li><code>${c.code}</code> ${c.name} <span class="muted">${c.reason}</span></li>`)}</ul>
+          <p class="small muted">Usually the same ticket was shown twice, for example a screenshot.</p>
+          <div class="row end"><button class="btn" data-close>OK</button></div>`);
+        await offline.prepare(ctx.api, cur.id).catch(() => {});
+        paintOff();
+      };
+      const fresh = async () => { if (!navigator.onLine) return paintOff(); try { await doSync(); await offline.prepare(ctx.api, cur.id); } catch {} paintOff(); };
+      paintOff(); fresh();
+      const onOnline = () => fresh(), onOffline = () => paintOff();
+      window.addEventListener('online', onOnline); window.addEventListener('offline', onOffline);
+      const timer = setInterval(fresh, 120e3);
+      window.addEventListener('hashchange', () => { clearInterval(timer); window.removeEventListener('online', onOnline); window.removeEventListener('offline', onOffline); }, { once: true });
       f.onsubmit = e => {
         e.preventDefault();
         busy(e.submitter, async () => { await check(normalizeCode(f.code.value)); f.code.value = ''; f.code.focus(); });

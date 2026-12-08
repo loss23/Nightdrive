@@ -104,7 +104,11 @@ service cloud.firestore {
         && (!('noTransfers' in incoming()) || incoming().noTransfers is bool)
         // running order: [{ name, at (ms), end (ms) }]
         && (!('setTimes' in incoming()) || (incoming().setTimes is list && incoming().setTimes.size() <= 20))
-        && (!('waitlist' in incoming()) || incoming().waitlist is bool);
+        && (!('waitlist' in incoming()) || incoming().waitlist is bool)
+        // part of a tour (tours/{tourId}, which must be the host's)
+        && (!('tourId' in incoming()) || incoming().tourId == '' || (incoming().tourId is string && exists(/databases/$(database)/documents/tours/$(incoming().tourId))
+            && get(/databases/$(database)/documents/tours/$(incoming().tourId)).data.artistId == request.auth.uid))
+        && optText('tourName', 80);
     }
     function validGiveaway() {
       let g = incoming();
@@ -409,6 +413,44 @@ service cloud.firestore {
 
     // Presale and promo codes: written and read only by the show's host; the payment server checks them
     // and counts promo code uses (promoUsed), which the host can't change.
+    // Friends. friendships/{a}_{b} (ids sorted): requested by one, accepted by the other. Opening someone's
+    // friend link (friendLinks/{token}, which only they can make) makes the friendship right away.
+    match /friendLinks/{token} {
+      allow get: if true;
+      allow create, update: if signedIn() && incoming().uid == request.auth.uid && nonEmpty(incoming().name)
+        && (resource == null || resource.data.uid == request.auth.uid) && request.resource.data.keys().hasOnly(['uid', 'name', 'at']);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+    match /friendships/{id} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create: if signedIn() && incoming().from == request.auth.uid && incoming().members is list && incoming().members.size() == 2
+        && request.auth.uid in incoming().members && incoming().members[0] < incoming().members[1]
+        && id == incoming().members[0] + '_' + incoming().members[1] && incoming().names is map
+        && request.resource.data.keys().hasOnly(['members', 'names', 'from', 'status', 'via', 'at', 'acceptedAt'])
+        && (incoming().status == 'pending'
+          || (incoming().status == 'accepted' && incoming().via is string && incoming().via != ''
+            && get(/databases/$(database)/documents/friendLinks/$(incoming().via)).data.uid in incoming().members
+            && get(/databases/$(database)/documents/friendLinks/$(incoming().via)).data.uid != request.auth.uid));
+      // the other person accepts (and can fix how their own name reads)
+      allow update: if signedIn() && request.auth.uid in resource.data.members && resource.data.from != request.auth.uid
+        && resource.data.status == 'pending' && incoming().status == 'accepted' && onlyChanged(['status', 'acceptedAt', 'names']);
+      allow delete: if signedIn() && request.auth.uid in resource.data.members;
+    }
+    // "I'm going": seen only by the friends listed in viewers when it was saved (the app keeps the list current).
+    match /going/{id} {
+      allow read: if signedIn() && (request.auth.uid in resource.data.viewers || resource.data.uid == request.auth.uid);
+      allow create, update: if signedIn() && incoming().uid == request.auth.uid && id == incoming().showId + '_' + request.auth.uid
+        && incoming().viewers is list && incoming().viewers.size() <= 500 && optText('name', 80) && optText('showTitle', 120) && optText('venue', 80);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+    // Tours: a name and page over several of one host's shows (the shows carry tourId).
+    match /tours/{id} {
+      allow read: if true;
+      allow create, update: if isArtist() && incoming().artistId == request.auth.uid && (resource == null || resource.data.artistId == request.auth.uid)
+        && nonEmpty(incoming().name) && incoming().name.size() <= 80 && optText('desc', 2000) && optText('photoURL', 300000) && optText('artistName', 80)
+        && optText('genre', 60) && optNum('price') && optNum('capacity');
+      allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
+    }
     match /showSecrets/{showId} {
       allow read: if signedIn() && resource.data.artistId == request.auth.uid;
       allow create, update: if signedIn() && get(/databases/$(database)/documents/shows/$(showId)).data.artistId == request.auth.uid

@@ -30,7 +30,7 @@ const call = (name, { fresh = false } = {}) => async data => {
       headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken(fresh)}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(data || {}),
     });
-  } catch { throw new Error('Couldn’t reach the payment server. Check your connection and try again.'); }
+  } catch { throw Object.assign(new Error('Couldn’t reach the payment server. Check your connection and try again.'), { offline: true }); }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error?.message || 'Something went wrong. Try again.');
   return body;
@@ -100,6 +100,11 @@ export const api = {
     return (await addDoc(collection(db, 'shows'), { ...data, status: 'scheduled' })).id;
   }),
   deleteShow: guard(id => deleteDoc(doc(db, 'shows', id))),
+  // tours: several dates under one name and page
+  getTour: id => one(`tours/${id}`),
+  saveTour: guard(async t => { const data = { ...strip(t), artistId: need() }; if (t.id) { await updateDoc(doc(db, 'tours', t.id), data); return t.id; } return (await addDoc(collection(db, 'tours'), { ...data, createdAt: serverTimestamp() })).id; }),
+  showsByTour: async id => (await many(query(collection(db, 'shows'), where('tourId', '==', id), limit(100)))).filter(s => !s.hidden).sort(byStart),
+  toursByArtist: async id => many(query(collection(db, 'tours'), where('artistId', '==', id), limit(50))),
   // presale codes live apart from the show, readable only by the host (the payment server checks them)
   setPresaleCode: guard((showId, code) => setDoc(doc(db, 'showSecrets', showId), { presaleCode: code, artistId: need() }, { merge: true })),
   getPresaleCode: async showId => { try { return (await one(`showSecrets/${showId}`))?.presaleCode || ''; } catch { return ''; } },
@@ -144,6 +149,35 @@ export const api = {
   pushPrefs: async () => { try { return (await one(`pushSubs/${need()}`)) || {}; } catch { return {}; } },
   setPushReminders: guard(async on => { const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data() || {}; await setDoc(ref, { subs: had.subs || [], reminders: !!on, updatedAt: serverTimestamp() }, { merge: true }); }),
   testPush: () => call('testPush')({}),
+
+
+  // ---------- friends ----------
+  // friendships/{a}_{b} with members [a, b] sorted; friendLinks/{token} for sharing; going/{showId}_{uid}
+  myFriendLink: guard(async () => {
+    const me = need(), u = (await one(`users/${me}`)) || {};
+    let token = u.friendToken;
+    if (!token) { token = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 16); await setDoc(doc(db, 'users', me), { friendToken: token }, { merge: true }); }
+    await setDoc(doc(db, 'friendLinks', token), { uid: me, name: (current.name || 'Nightdrive user').slice(0, 80), at: Date.now() });
+    return token;
+  }),
+  getFriendLink: async token => { try { return await one(`friendLinks/${token}`); } catch { return null; } },
+  friendships: async () => current ? many(query(collection(db, 'friendships'), where('members', 'array-contains', current.uid), limit(500))) : [],
+  requestFriend: guard(async (other, otherName, via = '') => {
+    const me = need(), members = [me, other].sort();
+    await setDoc(doc(db, 'friendships', members.join('_')), { members, names: { [me]: (current.name || '').slice(0, 80), [other]: String(otherName || '').slice(0, 80) }, from: me, status: via ? 'accepted' : 'pending', via, at: Date.now(), ...(via ? { acceptedAt: Date.now() } : {}) });
+    return members.join('_');
+  }),
+  acceptFriend: guard(async (id, names) => updateDoc(doc(db, 'friendships', id), { status: 'accepted', acceptedAt: Date.now(), names: { ...names, [need()]: (current.name || '').slice(0, 80) } })),
+  removeFriend: guard(id => deleteDoc(doc(db, 'friendships', id))),
+  myGoing: async () => current ? many(query(collection(db, 'going'), where('uid', '==', current.uid))) : [],
+  setGoing: guard(async (show, on, viewers) => {
+    const ref = doc(db, 'going', `${show.id}_${need()}`);
+    if (!on) return deleteDoc(ref);
+    await setDoc(ref, { showId: show.id, uid: need(), name: (current.name || '').slice(0, 80), viewers: viewers.slice(0, 500), showTitle: String(show.title || '').slice(0, 120), venue: String(show.venue || '').slice(0, 80), startsAt: Timestamp.fromMillis(toMs(show.startsAt)), at: Date.now() });
+  }),
+  updateGoingViewers: guard((id, viewers) => updateDoc(doc(db, 'going', id), { viewers: viewers.slice(0, 500) })),
+  friendsGoing: async showId => current ? (await many(query(collection(db, 'going'), where('showId', '==', showId), where('viewers', 'array-contains', current.uid)))) : [],
+  friendsGoingAll: async () => current ? many(query(collection(db, 'going'), where('viewers', 'array-contains', current.uid), limit(300))) : [],
 
   // messages to fans
   messageFans: data => call('messageFans')(data),
@@ -201,6 +235,7 @@ export const api = {
   checkout: call('checkout'),
   cancelBooking: id => call('cancelBooking')({ bookingId: id }),
   checkIn: (showId, code, collect = '') => call('checkIn')({ showId, code, collect }),
+  doorList: showId => call('doorList')({ showId }),
   doorSale: data => call('doorSale')(data),
   doorSaleStatus: (showId, sessionId) => call('doorSaleStatus')({ showId, sessionId }),
   getDoorPay: id => one(`doorPay/${id}`),

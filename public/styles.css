@@ -1511,3 +1511,45 @@ section.card.invites li:last-child { padding-bottom: 0; }
 }
 html[data-theme] .buygives .givecard, .buygives .givecard { border: 0; box-shadow: none; background: transparent; padding: 0; border-radius: 0; }
 html[data-theme] .buygives .givecard::before { display: none; }
+
+/* ---------- offline check-in ---------- */
+.offstate { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; font-size: 14px; color: var(--muted); margin: 6px 0 12px; }
+.offstate:empty { display: none; }
+.offstate.ready::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--good); align-self: center; }
+.offstate.off { color: var(--text); padding: 10px 14px; border: 1px solid var(--gold); border-radius: var(--r); background: rgba(255, 212, 71, .08); }
+.sellbox.nosignal [value=card] { display: none; }
+.sellbox.nosignal::after { content: 'Card sales need signal. Cash sales are saved on this phone and recorded once it’s back.'; display: block; font-size: 13px; color: var(--muted); margin-top: 8px; }
+
+/* ---------- tours ---------- */
+.tourdates { border: 0; padding: 0; margin: 8px 0 0; }
+.tourrow, .tourhead { display: grid; grid-template-columns: 9.5em 7.5em 1.2fr 1.4fr 6em auto; gap: 8px; margin-bottom: 8px; align-items: center; }
+.tourhead { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+@media (max-width: 760px) {
+  .tourhead { display: none; }
+  .tourrow { grid-template-columns: 1fr 1fr; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .tourrow [name=d_venue], .tourrow [name=d_addr] { grid-column: 1 / -1; }
+}
+.tourhero { display: grid; grid-template-columns: minmax(0, 280px) 1fr; gap: 32px; align-items: end; margin-bottom: 12px; }
+.tourhero.noimg { grid-template-columns: 1fr; }
+.tourflyer { width: 100%; border-radius: var(--r); border: 1px solid var(--edge); display: block; }
+.tourhero .prose { max-width: 62ch; }
+.tourtag { margin: 4px 0 10px; font-weight: 600; }
+@media (max-width: 760px) { .tourhero { grid-template-columns: 1fr; } .tourflyer { max-width: 260px; } }
+
+/* ---------- friends ---------- */
+.friendcta { align-items: center; gap: 14px; margin-bottom: 8px; }
+.friendlist li { display: flex; align-items: center; gap: 12px; }
+.friendlist .av { width: 40px; height: 40px; font-size: 15px; }
+.friendlist .grow { flex: 1; min-width: 0; }
+.friendgoing li { display: grid; gap: 2px; }
+.friendland { text-align: center; }
+.friendcard { display: grid; justify-items: center; gap: 10px; padding-top: 24px; }
+.friendcard .poster { margin: 6px 0 0; }
+.friendcard .lede { margin: 0; }
+.av.sm { width: 28px; height: 28px; font-size: 12px; border: 2px solid var(--surface-solid, #100e1b); }
+.goingbox:empty { display: none; }
+.goingbox { margin: 0 0 16px; display: grid; gap: 8px; }
+.goingwho { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 15px; }
+.goingwho .avs { display: flex; }
+.goingwho .avs .av + .av { margin-left: -8px; }
+#going:empty { display: none; }

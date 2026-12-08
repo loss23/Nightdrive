@@ -16,6 +16,7 @@ const ACTIONS = {
   payoutStatus: (h, u, d) => h.payoutStatus(u, d),
   cancelBooking: (h, u, d) => h.cancelBooking(u, d),
   checkIn: (h, u, d) => h.checkIn(u, d),
+  doorList: (h, u, d) => h.doorList(u, d),
   cancelShow: (h, u, d) => h.cancelShow(u, d),
   claimVip: (h, u, d) => h.claimVip(u, d),
   claimAdmin: (h, u) => h.claimAdmin(u),

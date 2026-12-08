@@ -2,6 +2,7 @@
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY } from '../logic.js';
 import { setTimesBlock } from './settimes.js';
+import { goingBox } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
 import { showReviews } from './reviews.js';
 import { giveawayCards } from './giveaways.js';
@@ -250,6 +251,7 @@ export async function show(ctx, params, id) {
           : s.hostKind === 'organizer' ? html`<span class="postedby">Presented by</span> <a class="sartist" href="#/coordinator/${s.artistId}">${s.artistName}</a>${groupBadges(s.groups, ctx, s.artistName, true)}`
           : html`<a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName, true)}`}
         <h1 class="poster tight">${s.title}</h1>
+        ${s.tourId ? html`<p class="tourtag"><a href="#/tour/${s.tourId}">Part of ${s.tourName || 'a tour'}: see every date</a></p>` : ''}
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
         <dl class="facts">
           <div><dt>When</dt><dd>${fmt.long(s.startsAt)}, ${fmt.time(s.startsAt)}</dd></div>
@@ -279,6 +281,7 @@ export async function show(ctx, params, id) {
       </div>
       <aside class="buybox" aria-label="Tickets">
         ${myT.length ? html`<div class="have"><p>You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}.</p>${!past ? html`<a class="btn" href="#/tonight?show=${id}">Show my ticket${myT.length > 1 ? 's' : ''}</a>` : ''}</div>` : ''}
+        <div id="going"></div>
         ${!past && s.status !== 'cancelled' ? (sale.state === 'soon' ? html`<div class="salecd"><p class="lbl">${sale.presaleAt ? 'Presale starts in' : 'Tickets on sale in'}</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${shortWhen(sale.at)}${sale.presaleAt ? html`<br>${s.presaleMode === 'code' ? 'For people with the presale code.' : `For people who follow ${hostName(s)}.`} General sale ${shortWhen(sale.onSaleAt)}.` : ''}</p></div>`
           : sale.state === 'presale' ? html`<div class="salecd presale"><p class="lbl">Presale now. General sale in</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${sale.mode === 'code' ? 'Enter the presale code to buy now.' : `For people who follow ${hostName(s)}.`}</p></div>`
           : html`<div class="salecd quiet"><p class="lbl">Show starts in</p><div class="countdown" id="cd" role="timer"></div></div>`) : ''}
@@ -319,6 +322,7 @@ export async function show(ctx, params, id) {
   if ($('#cd')) liveCountdown($('#cd'), sale.state === 'soon' ? sale.at : sale.state === 'presale' ? sale.until : s.startsAt, () => sale.state !== 'open' && ctx.go(`#/show/${id}?r=${Date.now()}`));
   giveawayCards(ctx, $('#gives'), { field: 'showId', id });
   if ($('#wait')) waitBox(ctx, $('#wait'), { ...s, id });
+  goingBox(ctx, $('#going'), { ...s, id }, myT.length > 0);
   showReviews(ctx, $('#reviews'), { ...s, id }, myT).then(() => { if (params.review) $('#reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   const form = $('#buy');
   if (form) {

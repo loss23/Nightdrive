@@ -224,6 +224,10 @@ export function shareShow(s) {
   return shareQr({ url: showLink(s.id), heading: 'Share this show', title: s.title, sub: `${when}${s.venue ? `, ${s.venue}` : ''}`, text: `${s.title}, ${when}`, file: 'show',
     hint: 'Point a phone camera at the code to open the show. Put it on flyers, posters or a screen at the venue.' });
 }
+export function shareTour(t, dates = 0) {
+  return shareQr({ url: appLink(`tour/${t.id}`), heading: 'Share this tour', title: t.name, sub: `${t.artistName || ''}${dates ? `${t.artistName ? ', ' : ''}${dates} date${dates === 1 ? '' : 's'}` : ''}`, text: `${t.name} on Nightdrive`, file: 'tour',
+    hint: 'Point a phone camera at the code to see every date and get tickets.' });
+}
 export function shareGroup(g) {
   return shareQr({ url: appLink(`group/${g.id}`), heading: 'Share this group', title: g.name, sub: g.fullName || '', text: `${g.name} on Nightdrive`, file: 'group',
     hint: 'Point a phone camera at the code to open the group page and follow. Put it on flyers, merch tables or the screen at your events.' });

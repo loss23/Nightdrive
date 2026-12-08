@@ -23,6 +23,8 @@ import * as gm from './views/groupmanage.js';
 import * as media from './views/media.js';
 import * as gives from './views/giveaways.js';
 import * as epk from './views/epk.js';
+import * as tour from './views/tour.js';
+import * as friends from './views/friends.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
@@ -86,6 +88,8 @@ const routes = [
   [/^\/artists$/, people.list],
   [/^\/artist\/([^/]+)$/, people.artist],
   [/^\/epk\/([^/]+)$/, epk.page],
+  [/^\/tour\/([^/]+)$/, tour.page],
+  [/^\/friend\/([A-Za-z0-9_-]+)$/, friends.page],
   [/^\/coordinator\/([^/]+)$/, people.coordinator],
   [/^\/coordinators$/, people.coordinators],
   [/^\/cart$/, people.cart],

@@ -7,6 +7,7 @@ import { deskTab as giveDesk } from './giveaways.js';
 import { salesTab, messagesTab } from './sales.js';
 import { setTimesEditor, wireSetTimes, readSetTimes } from './settimes.js';
 import { deskTab as epkDesk } from './epk.js';
+import { tourForm } from './tour.js';
 
 const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile'], ['epk', 'Press kit']];
 // event coordinators: the desk is about events; no studio sessions tab
@@ -60,7 +61,7 @@ async function stats(ctx) {
       ${rows.map(s => {
         const pct = s.capacity ? Math.min(100, Math.round(100 * (s.sold || 0) / s.capacity)) : null;
         const isPast = past.includes(s);
-        return html`<tr class="${isPast ? 'past' : ''}"><td>${fmt.date(s.startsAt)}</td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
+        return html`<tr class="${isPast ? 'past' : ''}"><td>${fmt.date(s.startsAt)}</td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}${s.tourId ? html`, <a class="muted" href="#/tour/${s.tourId}">tour</a>` : ''}</span></td>
         <td class="num">${s.views ?? '—'}</td>
         <td><span class="bar" style="--p:${pct ?? 0}%"><span>${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</span></span>${pct != null ? html`<span class="small muted">${pct}% sold${s.views ? `, ${fmt.pct((s.sold || 0) - (s.comps || 0), s.views)} of viewers bought` : ''}</span>` : ''}${s.comps ? html`<span class="small vipnote">${s.comps} on the guest list</span>` : ''}</td>
         <td class="num">${isPast || s.checkedIn ? `${s.checkedIn || 0}${s.sold ? ` (${fmt.pct(s.checkedIn || 0, s.sold)})` : ''}` : '—'}</td><td class="num">${money(s.gross || 0)}</td></tr>`;
@@ -72,6 +73,7 @@ async function stats(ctx) {
 async function shows(ctx, params) {
   const co = isCoordinator(ctx.artist), w = W(ctx);
   // coordinators aren't booked to perform, so no invitations; they see each event's lineup instead
+  if (params.tour) return tourForm(ctx, params);
   const [list, invites] = await Promise.all([ctx.api.showsByArtist(ctx.user.uid), co ? [] : ctx.api.myLineupInvites(ctx.user.uid)]);
   const now = Date.now();
   const openInv = invites.filter(i => toMs(i.startsAt) > now - 6 * 3600e3).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
@@ -114,7 +116,7 @@ async function shows(ctx, params) {
       ${openInv.length && !editing ? html`<section class="card invites"><h2 class="h2 flush">Invitations to perform (${openInv.length})</h2>
         <ul class="plain">${openInv.map(i => html`<li class="row between"><span><b>${i.hostName}</b> invited you to <a href="#/show/${i.showId}">${i.showTitle}</a><br><span class="small muted">${fmt.date(i.startsAt)}, ${fmt.time(i.startsAt)}</span></span>
           <span class="row"><button class="btn sm" data-acc="${i.id}">Accept</button><button class="btn ghost sm" data-dec="${i.id}">Decline</button></span></li>`)}</ul></section>` : ''}
-      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">${w.addShow}</a></div>`}
+      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">${w.addShow}</a><a class="btn ghost" href="#/dash?tab=shows&tour=new">Add a tour</a></div>`}
       <h2 class="h2">Upcoming${co ? ' events' : ''}</h2>
       ${co ? (up.length ? html`<ul class="evlist">${up.map(evCard)}</ul>` : empty('No upcoming events.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add an event</a>`))
         : up.length ? html`<div class="tblwrap"><table class="tbl showtbl"><thead><tr><th>When</th><th>${w.Show}</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}

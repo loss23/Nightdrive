@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v12', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v13', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -98,6 +98,18 @@ export const api = {
   pushPrefs: async () => structuredClone(db.read(`pushSubs/${need()}`) || {}),
   setPushReminders: s(async on => { db.put(`pushSubs/${need()}`, { subs: [], ...(db.read(`pushSubs/${need()}`) || {}), reminders: !!on }); }),
   testPush: async () => ({ sent: 1, demo: true }),
+  // friends (demo)
+  myFriendLink: s(async () => { const me = need(), u = db.read(`users/${me}`) || {}; let token = u.friendToken; if (!token) { token = 'fl_' + rid(); db.put(`users/${me}`, { ...u, friendToken: token }); } db.put(`friendLinks/${token}`, { uid: me, name: user().name, at: Date.now() }); return token; }),
+  getFriendLink: async token => one(`friendLinks/${token}`),
+  friendships: async () => uid ? all('friendships', f => (f.members || []).includes(uid)) : [],
+  requestFriend: s(async (other, otherName, via = '') => { const me = need(); if (other === me) throw new Error('That’s you.'); const members = [me, other].sort(), id = members.join('_'); db.put(`friendships/${id}`, { members, names: { [me]: user().name, [other]: otherName }, from: me, status: via ? 'accepted' : 'pending', via, at: Date.now() }); return id; }),
+  acceptFriend: s(async (id, names) => { const f = db.read(`friendships/${id}`); if (!f || f.from === need() || !f.members.includes(need())) throw new Error('Not yours to accept.'); db.put(`friendships/${id}`, { ...f, status: 'accepted', acceptedAt: Date.now(), names: { ...names, [need()]: user().name } }); }),
+  removeFriend: s(async id => { db.store.delete(`friendships/${id}`); }),
+  myGoing: async () => uid ? all('going', g => g.uid === uid) : [],
+  setGoing: s(async (show, on, viewers) => { const id = `${show.id}_${need()}`; if (!on) return db.store.delete(`going/${id}`); db.put(`going/${id}`, { showId: show.id, uid: need(), name: user().name, viewers, showTitle: show.title, venue: show.venue || '', startsAt: toMs(show.startsAt), at: Date.now() }); }),
+  updateGoingViewers: s(async (id, viewers) => { const g = db.read(`going/${id}`); if (g) db.put(`going/${id}`, { ...g, viewers }); }),
+  friendsGoing: async showId => uid ? all('going', g => g.showId === showId && (g.viewers || []).includes(uid)) : [],
+  friendsGoingAll: async () => uid ? all('going', g => (g.viewers || []).includes(uid)) : [],
   messageFans: s(async data => server.messageFans(user(), data)),
   myMessages: async () => uid ? all('messages', m => (m.to || []).includes(uid)).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
   sentMessages: async () => all('messages', m => m.fromId === uid).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
@@ -142,6 +154,10 @@ export const api = {
     db.store.set(`shows/${id}`, { ...prev, ...strip(sh), artistId: me });
     return id;
   }),
+  getTour: async id => one(`tours/${id}`),
+  saveTour: s(async t => { const id = t.id || 'tr_' + rid(); db.put(`tours/${id}`, { ...(db.read(`tours/${id}`) || { createdAt: Date.now() }), ...strip(t), artistId: need() }); return id; }),
+  showsByTour: async id => all('shows', x => x.tourId === id && !x.hidden).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
+  toursByArtist: async id => all('tours', t => t.artistId === id),
   deleteShow: s(async id => { if (db.read(`shows/${id}`)?.sold) throw new Error('Tickets are sold. Cancel the show instead so fans get refunds.'); db.store.delete(`shows/${id}`); }),
   recordView: s(async id => { if (uid && !db.read(`views/${id}_${uid}`)) db.put(`views/${id}_${uid}`, { showId: id, at: Date.now() }); }),
   countViews: async id => all('views', v => v.showId === id).length,
@@ -172,7 +188,9 @@ export const api = {
   startPayouts: s(async (d) => server.connectOnboard(user(), d || {})),
   checkout: s(async data => server.checkout(user(), data)),
   cancelBooking: s(async id => server.cancelBooking(user(), { bookingId: id })),
-  checkIn: s(async (showId, code, collect = '') => server.checkIn(user(), { showId, code, collect })),
+  // demo: "offline" can be tried by turning the browser's network off (DevTools); checks then use the saved list
+  checkIn: s(async (showId, code, collect = '') => { if (!navigator.onLine) throw Object.assign(new Error('Offline.'), { offline: true }); return server.checkIn(user(), { showId, code, collect }); }),
+  doorList: async showId => server.doorList(user(), { showId }),
   doorSale: s(async data => { const r = await server.doorSale(user(), data); return r.payLink ? { ...r, payLink: location.href.split('#')[0] + r.payLink.replace(/^.*?#/, '#') } : r; }),
   doorSaleStatus: s(async (showId, sessionId) => server.doorSaleStatus(user(), { showId, sessionId })),
   getDoorPay: async id => one(`doorPay/${id}`),
@@ -485,4 +503,9 @@ function seed() {
   };
   bk('b1', 'r1', 1, 12, 4, 'a-paper', 'Paper Saints'); bk('b2', 'r1', 3, 18, 5, 'a-kilo', 'Kilo Varsity'); bk('b3', 'r2', 2, 14, 3, 'demo-artist', 'Nova Reyes');
   bk('b4', 'r4', 5, 15, 4, 'demo-artist', 'Nova Reyes'); bk('b5', 'r2', 8, 11, 2, 'a-wren', 'Wren & The Wire');
+  // friends: Jay and Rae are friends (Rae is going to the release night); Nova has asked Jay to be friends
+  put('friendships/demo-fan_demo-media', { members: ['demo-fan', 'demo-media'], names: { 'demo-fan': 'Jay Park', 'demo-media': 'Rae Okafor' }, from: 'demo-media', status: 'accepted', via: '', at: Date.now() - 9 * 86400e3, acceptedAt: Date.now() - 8 * 86400e3 });
+  put('friendships/demo-artist_demo-fan', { members: ['demo-artist', 'demo-fan'], names: { 'demo-fan': 'Jay Park', 'demo-artist': 'Nova Reyes' }, from: 'demo-artist', status: 'pending', via: '', at: Date.now() - 3600e3 });
+  const rel = db.read('shows/sh1');
+  if (rel) put('going/sh1_demo-media', { showId: 'sh1', uid: 'demo-media', name: 'Rae Okafor', viewers: ['demo-fan'], showTitle: rel.title, venue: rel.venue, startsAt: toMs(rel.startsAt), at: Date.now() - 86400e3 });
 }
