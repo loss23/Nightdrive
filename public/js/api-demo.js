@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v15', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v17', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -106,7 +106,7 @@ export const api = {
   acceptFriend: s(async (id, names) => { const f = db.read(`friendships/${id}`); if (!f || f.from === need() || !f.members.includes(need())) throw new Error('Not yours to accept.'); db.put(`friendships/${id}`, { ...f, status: 'accepted', acceptedAt: Date.now(), names: { ...names, [need()]: user().name } }); }),
   removeFriend: s(async id => { db.store.delete(`friendships/${id}`); }),
   myGoing: async () => uid ? all('going', g => g.uid === uid) : [],
-  setGoing: s(async (show, on, viewers) => { const id = `${show.id}_${need()}`; if (!on) return db.store.delete(`going/${id}`); db.put(`going/${id}`, { showId: show.id, uid: need(), name: user().name, viewers, showTitle: show.title, venue: show.venue || '', startsAt: toMs(show.startsAt), at: Date.now() }); }),
+  setGoing: s(async (show, on, viewers, status = 'going') => { const id = `${show.id}_${need()}`; if (!on) return db.store.delete(`going/${id}`); db.put(`going/${id}`, { showId: show.id, uid: need(), status, name: user().name, viewers, showTitle: show.title, venue: show.venue || '', startsAt: toMs(show.startsAt), at: Date.now() }); }),
   updateGoingViewers: s(async (id, viewers) => { const g = db.read(`going/${id}`); if (g) db.put(`going/${id}`, { ...g, viewers }); }),
   friendsGoing: async showId => uid ? all('going', g => g.showId === showId && (g.viewers || []).includes(uid)) : [],
   inviteFriends: s(async (showId, uids, note = '') => server.inviteFriends(user(), { showId, uids, note })),
@@ -115,6 +115,16 @@ export const api = {
   markInvite: s(async (id, status) => { const i = db.read(`friendInvites/${id}`); if (i?.to === need()) db.put(`friendInvites/${id}`, { ...i, status }); }),
   dismissInvite: s(async id => { db.store.delete(`friendInvites/${id}`); }),
   friendsGoingAll: async () => uid ? all('going', g => (g.viewers || []).includes(uid)) : [],
+  openSlots: async () => all('slots', x => x.status === 'open' && x.startsAt > Date.now()).sort((a, b) => a.startsAt - b.startsAt),
+  mySlots: async () => all('slots', x => x.hostId === need()).sort((a, b) => b.startsAt - a.startsAt),
+  getSlot: async id => one(`slots/${id}`),
+  saveSlot: s(async sl => { const id = sl.id || 'sl_' + rid(); const prev = db.read(`slots/${id}`) || { status: 'open', apps: 0, createdAt: Date.now() }; db.put(`slots/${id}`, { ...prev, ...strip(sl), hostId: need() }); return id; }),
+  setSlotStatus: s(async (id, status) => { const x = db.read(`slots/${id}`); if (x?.hostId === need()) db.put(`slots/${id}`, { ...x, status }); }),
+  deleteSlot: s(async id => { db.store.delete(`slots/${id}`); }),
+  appsForSlot: async id => [...db.store.entries()].filter(([p]) => p.startsWith(`slots/${id}/apps/`)).map(([p, d]) => ({ id: p.split('/').pop(), ...structuredClone(d) })).sort((a, b) => a.at - b.at),
+  myApp: async slotId => uid ? one(`slots/${slotId}/apps/${uid}`) : null,
+  applyOpener: s(async (slotId, message) => server.applyOpener(user(), { slotId, message })),
+  answerOpener: s(async (slotId, u, accept) => server.answerOpener(user(), { slotId, uid: u, accept })),
   messageFans: s(async data => server.messageFans(user(), data)),
   myMessages: async () => uid ? all('messages', m => (m.to || []).includes(uid)).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
   sentMessages: async () => all('messages', m => m.fromId === uid).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
@@ -209,6 +219,17 @@ export const api = {
   deleteDoorInvite: s(async token => { db.store.delete(`doorInvites/${token}`); }),
   listDoorStaff: async () => all('doorStaff', d => d.artistId === uid),
   removeDoorStaff: s(async id => { db.store.delete(`doorStaff/${id}`); }),
+  myShowTeams: async id => all('showTeams', t => (t.memberIds || []).includes(id)),
+  showTeam: async showId => one(`showTeams/${showId}`),
+  getTeamInvite: async token => one(`teamInvites/${token}`),
+  teamInvitesFor: async showId => all('teamInvites', i => i.artistId === uid && i.showId === showId && i.expiresAt > Date.now()),
+  deleteTeamInvite: s(async token => { db.store.delete(`teamInvites/${token}`); }),
+  createTeamInvite: s(async (showId, role) => server.createTeamInvite(user(), { showId, role })),
+  joinTeam: s(async token => server.joinTeam(user(), { token })),
+  leaveTeam: s(async showId => server.leaveTeam(user(), { showId })),
+  removeTeamMember: s(async (showId, id, role = '') => server.removeTeamMember(user(), { showId, uid: id, role })),
+  teamSales: async showId => server.teamSales(user(), { showId }),
+  updateShowDetails: s(async (showId, patch) => { const cur = db.read(`shows/${showId}`); db.put(`shows/${showId}`, { ...cur, ...patch }); }),
   myDoorTeams: async id => all('doorStaff', d => d.uid === id),
 
   // ---------- admins and groups ----------
@@ -512,6 +533,15 @@ function seed() {
   put('friendships/demo-fan_demo-media', { members: ['demo-fan', 'demo-media'], names: { 'demo-fan': 'Jay Park', 'demo-media': 'Rae Okafor' }, from: 'demo-media', status: 'accepted', via: '', at: Date.now() - 9 * 86400e3, acceptedAt: Date.now() - 8 * 86400e3 });
   put('friendships/demo-artist_demo-fan', { members: ['demo-artist', 'demo-fan'], names: { 'demo-fan': 'Jay Park', 'demo-artist': 'Nova Reyes' }, from: 'demo-artist', status: 'pending', via: '', at: Date.now() - 3600e3 });
   const rel = db.read('shows/sh1');
+  // Rae Okafor co-hosts Nova's release night; Dana works its door
+  put('showTeams/sh1', { artistId: 'demo-artist', showTitle: db.read('shows/sh1')?.title || '', startsAt: db.read('shows/sh1')?.startsAt, members: { 'demo-media': { role: 'manager', name: 'Rae Okafor', at: Date.now() - 3 * 86400e3 }, 'demo-coord': { role: 'door', name: 'Dana Brooks', at: Date.now() - 86400e3 } }, memberIds: ['demo-media', 'demo-coord'] });
+  // an open slot on Nova's acoustic set, with one application from Kilo Varsity
+  const ak = db.read('shows/sh7');
+  if (ak) {
+    put('slots/sl-demo', { hostId: 'demo-artist', hostName: 'Nova Reyes', hostKind: '', showId: 'sh7', title: 'Opener for Nova Reyes: acoustic set', startsAt: toMs(ak.startsAt) - 3600e3, slotLength: 30, venue: ak.venue, city: ak.city || 'Oak Park', lat: ak.lat, lng: ak.lng, pay: 15000, payNote: 'drink tickets', genres: 'Acoustic, singer-songwriter, soul', details: 'Keys and two vocal mics on stage. Load-in at 6.', status: 'open', apps: 1, createdAt: Date.now() - 2 * 86400e3 });
+    put('slots/sl-demo/apps/a-kilo', { uid: 'a-kilo', artistName: 'Kilo Varsity', genre: 'Hip-hop', city: 'Bronzeville', message: 'I can do a stripped-down set with a guitarist. Here since the Crate Tape show.', status: 'pending', at: Date.now() - 86400e3 });
+  }
+  put('slots/sl-demo2', { hostId: 'demo-coord', hostName: 'Lakeside Nights', hostKind: 'organizer', showId: '', title: 'DJ for the Lakeside Showcase changeovers', startsAt: new Date(new Date().setHours(21, 0, 0, 0) + 18 * 86400e3).getTime(), slotLength: 90, venue: 'Thalia Hall', city: 'Chicago', lat: 41.8575, lng: -87.6594, pay: 25000, payNote: '', genres: 'Open format, house', details: 'Play between the three bands. Our decks, bring your USB.', status: 'open', apps: 0, createdAt: Date.now() - 86400e3 });
   const ac = db.read('shows/sh2');
   if (ac) put('friendInvites/sh2_demo-fan', { showId: 'sh2', from: 'demo-media', fromName: 'Rae Okafor', to: 'demo-fan', note: 'I’m shooting this one. Come hang!', showTitle: ac.title, venue: ac.venue, startsAt: ac.startsAt, status: 'new', at: Date.now() - 2 * 3600e3 });
   if (rel) put('going/sh1_demo-media', { showId: 'sh1', uid: 'demo-media', name: 'Rae Okafor', viewers: ['demo-fan'], showTitle: rel.title, venue: rel.venue, startsAt: toMs(rel.startsAt), at: Date.now() - 86400e3 });

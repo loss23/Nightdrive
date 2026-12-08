@@ -937,3 +937,87 @@ test('no invites to a show that isn’t announced yet', async () => {
   db.put('friendships/fan1_fan2', { members: ['fan1', 'fan2'], status: 'accepted' });
   await assert.rejects(h.inviteFriends(fan, { showId: 's9', uids: ['fan2'] }), /hasn’t been announced/);
 });
+
+test('interested fans get one reminder when tickets run low or two days out', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [], clock = { t: NOW };
+  const push = { publicKey: 'B', send: async (sub, msg) => { sent.push([sub.endpoint, msg]); return 201; } };
+  const h = makeHandlers({ push, db, stripe, FieldValue, appUrl: '', now: () => clock.t });
+  db.put('shows/s1', { artistId: 'art1', title: 'Live', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 1500, capacity: 100, sold: 40 });
+  db.put('going/s1_fan1', { uid: 'fan1', showId: 's1', status: 'interested', startsAt: NOW + 5 * 86400e3 });
+  db.put('pushSubs/fan1', { subs: [{ endpoint: 'https://push.test/fan1', keys: {} }] });
+  await h.scheduled();
+  assert.equal(sent.length, 0); // plenty left, five days out
+  db.put('shows/s1', { ...db.read('shows/s1'), sold: 96 });
+  const out = await h.scheduled();
+  assert.equal(out.interested, 1);
+  assert.match(sent[0][1].title, /Tickets are running low: Live/);
+  assert.equal(db.read('going/s1_fan1').remindedFor, 'low');
+  await h.scheduled();
+  assert.equal(sent.length, 1); // only once
+});
+
+test('find an opener: artists apply, the host accepts one, it goes on the lineup, both get told', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [];
+  const push = { publicKey: 'B', send: async (sub, msg) => { sent.push([sub.endpoint, msg]); return 201; } };
+  const h = makeHandlers({ push, db, stripe, FieldValue, appUrl: '', now: () => NOW });
+  db.put('artists/art1', { name: 'Nova' }); db.put('artists/art2', { name: 'Kilo', genre: 'Hip-hop' }); db.put('artists/org1', { name: 'Lakeside', kind: 'organizer' });
+  db.put('shows/s1', { artistId: 'art1', title: 'Live', venue: 'Hall', startsAt: NOW + 5 * 86400e3 });
+  db.put('slots/sl1', { hostId: 'art1', title: 'Opener for Live', venue: 'Hall', showId: 's1', startsAt: NOW + 5 * 86400e3, status: 'open', pay: 10000 });
+  for (const u of ['art1', 'art2']) db.put(`pushSubs/${u}`, { subs: [{ endpoint: `https://push.test/${u}`, keys: {} }] });
+  await assert.rejects(h.applyOpener({ uid: 'art1', name: 'Nova' }, { slotId: 'sl1' }), /your own slot/);
+  await assert.rejects(h.applyOpener({ uid: 'org1', name: 'Lakeside' }, { slotId: 'sl1' }), /Only artists and DJs/);
+  await assert.rejects(h.applyOpener(fan, { slotId: 'sl1' }), /Only artists and DJs/);
+  await h.applyOpener({ uid: 'art2', name: 'Kilo' }, { slotId: 'sl1', message: 'Pick me' });
+  await h.applyOpener({ uid: 'art2', name: 'Kilo' }, { slotId: 'sl1', message: 'Pick me please' }); // editing the note
+  assert.equal(db.read('slots/sl1').apps, 1);
+  assert.equal(db.read('slots/sl1/apps/art2').message, 'Pick me please');
+  assert.equal(sent.filter(([e]) => e.endsWith('art1')).length, 1);
+  await assert.rejects(h.answerOpener({ uid: 'art2', name: 'Kilo' }, { slotId: "sl1", uid: "art2", accept: true }), /isn’t your slot/);
+  await h.answerOpener({ uid: 'art1', name: 'Nova' }, { slotId: 'sl1', uid: 'art2', accept: true });
+  assert.equal(db.read('slots/sl1').status, 'filled');
+  assert.equal(db.read('slots/sl1/apps/art2').status, 'accepted');
+  assert.equal(db.read('lineup/s1_art2').status, 'accepted');
+  assert.ok(sent.some(([e, m]) => e.endsWith('art2') && /Live/.test(m.title + m.body)));
+  await assert.rejects(h.applyOpener({ uid: 'art2', name: 'Kilo' }, { slotId: 'sl1' }), /isn’t open/);
+});
+
+test('show teams: join by link, roles decide door, sales and messages; host changes and removes', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [];
+  const push = { publicKey: 'B', send: async (sub, msg) => { sent.push([sub.endpoint, msg]); return 201; } };
+  const h = makeHandlers({ push, db, stripe, FieldValue, appUrl: '', now: () => NOW });
+  const host = { uid: 'art1', name: 'Nova' }, rae = { uid: 'u2', name: 'Rae' }, dana = { uid: 'u3', name: 'Dana' };
+  db.put('artists/art1', { name: 'Nova' });
+  db.put('shows/s1', { artistId: 'art1', artistName: 'Nova', title: 'Live', venue: 'Hall', startsAt: NOW + 5 * 86400e3, capacity: 50 });
+  db.put('tickets/AAAA-1111', { code: 'AAAA-1111', showId: 's1', artistId: 'art1', fanId: 'fan1', fanName: 'Jay', price: 1500, status: 'valid', createdAt: NOW - 1000 });
+  db.put('pushSubs/art1', { subs: [{ endpoint: 'https://push.test/art1', keys: {} }] });
+  await assert.rejects(h.createTeamInvite(rae, { showId: 's1', role: 'manager' }), /isn’t your show/);
+  const { token } = await h.createTeamInvite(host, { showId: 's1', role: 'manager' });
+  await assert.rejects(h.joinTeam(host, { token }), /host of this show/);
+  assert.deepEqual(await h.joinTeam(rae, { token }), { showId: 's1', role: 'manager' });
+  await assert.rejects(h.joinTeam(dana, { token }), /doesn’t work anymore/); // one use
+  assert.ok(sent.some(([e, m]) => e.endsWith('art1') && /Rae joined your team/.test(m.title)));
+  const { token: t2 } = await h.createTeamInvite(host, { showId: 's1', role: 'door' });
+  await h.joinTeam(dana, { token: t2 });
+  assert.deepEqual(db.read('showTeams/s1').memberIds, ['u2', 'u3']);
+  // door: both can check in; only the co-host sees sales and can message
+  assert.equal((await h.doorList(dana, { showId: 's1' })).tickets.length, 1);
+  await assert.rejects(h.teamSales(dana, { showId: 's1' }), /not on this show’s team/);
+  const s = await h.teamSales(rae, { showId: 's1' });
+  assert.equal(s.sold, 1); assert.equal(s.gross, 1500); assert.equal(s.role, 'manager');
+  const m = await h.messageFans(rae, { showId: 's1', audience: 'tickets', title: 'Doors at 8', body: 'See you there' });
+  assert.equal(m.sent, 1);
+  assert.equal(db.read(`messages/${m.id}`).fromName, 'Nova');
+  await assert.rejects(h.messageFans(dana, { showId: 's1', audience: 'tickets', title: 'x', body: 'y' }), /Only artists/);
+  // the host makes Dana a sales viewer: no more door, sales yes
+  await h.removeTeamMember(host, { showId: 's1', uid: 'u3', role: 'sales' });
+  await assert.rejects(h.doorList(dana, { showId: 's1' }), /door team/);
+  assert.equal((await h.teamSales(dana, { showId: 's1' })).sold, 1);
+  await h.removeTeamMember(host, { showId: 's1', uid: 'u2' });
+  await assert.rejects(h.teamSales(rae, { showId: 's1' }), /not on this show’s team/);
+  await h.leaveTeam(dana, { showId: 's1' });
+  assert.deepEqual(db.read('showTeams/s1').memberIds, []);
+  // expired links
+  const { token: t3 } = await h.createTeamInvite(host, { showId: 's1', role: 'sales' });
+  db.put(`teamInvites/${t3}`, { ...db.read(`teamInvites/${t3}`), expiresAt: NOW - 1 });
+  await assert.rejects(h.joinTeam(rae, { token: t3 }), /expired/);
+});

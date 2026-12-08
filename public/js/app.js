@@ -25,6 +25,8 @@ import * as gives from './views/giveaways.js';
 import * as epk from './views/epk.js';
 import * as tour from './views/tour.js';
 import * as friends from './views/friends.js';
+import * as openers from './views/openers.js';
+import * as team from './views/team.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
@@ -47,7 +49,7 @@ enableTilt();
 // Shared state every view can read: who is signed in and which profiles they have.
 meta.instrument(api);
 export const ctx = {
-  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [], lineupInvites: 0, openGives: 0, ban: null, feeBreak: null,
+  api, user: null, profile: null, artist: null, studio: null, isAdmin: false, groups: [], groupMap: {}, soonTickets: [], doorTeams: [], showTeams: [], lineupInvites: 0, openGives: 0, ban: null, feeBreak: null,
   get roles() { return this.profile?.roles || []; },
   async refresh() {
     const u = api.user;
@@ -62,15 +64,17 @@ export const ctx = {
       this.studio = this.studioDoc && !this.studioDoc.retired ? this.studioDoc : null;
       this.creator = this.creatorDoc && !this.creatorDoc.retired ? this.creatorDoc : null;
       // show-day tickets (saved on the phone for bad signal) and door teams
-      const [tix, teams] = await Promise.all([
+      const [tix, teams, showTeams] = await Promise.all([
         api.myTickets().then(t => tonight.cacheTickets(u.uid, t)).catch(() => tonight.cachedTickets(u.uid)),
         api.myDoorTeams(u.uid).catch(() => []),
+        api.myShowTeams(u.uid).catch(() => []),
       ]);
       this.soonTickets = tonight.soonTickets(tix);
       this.doorTeams = teams;
+      this.showTeams = showTeams;
       this.feeBreak = this.artist || this.studio ? await api.feeBreak(u.uid).catch(() => null) : null;
       this.lineupInvites = this.artist && this.artist.kind !== 'organizer' ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
-    } else { this.profile = this.artist = this.studio = this.artistDoc = this.studioDoc = this.creator = this.creatorDoc = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.ban = null; this.feeBreak = null; }
+    } else { this.profile = this.artist = this.studio = this.artistDoc = this.studioDoc = this.creator = this.creatorDoc = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.showTeams = []; this.ban = null; this.feeBreak = null; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
     // open giveaways, counted on the nav link
     try { this.openGives = (await api.openGiveaways()).length; } catch { this.openGives = 0; }
@@ -90,6 +94,9 @@ const routes = [
   [/^\/epk\/([^/]+)$/, epk.page],
   [/^\/tour\/([^/]+)$/, tour.page],
   [/^\/friend\/([A-Za-z0-9_-]+)$/, friends.page],
+  [/^\/openers$/, openers.page],
+  [/^\/helping$/, team.page],
+  [/^\/team\/([A-Za-z0-9]+)$/, team.join],
   [/^\/coordinator\/([^/]+)$/, people.coordinator],
   [/^\/coordinators$/, people.coordinators],
   [/^\/cart$/, people.cart],
@@ -133,10 +140,13 @@ function renderNav() {
   const co = coordOnly(ctx); // coordinators: events, artists and shows only
   const links = co ? [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media']] : [['#/', 'Shows'], ['#/artists', 'Artists'], ['#/groups', 'Groups'], ['#/giveaways', 'Giveaways'], ['#/media', 'Media'], ['#/studios', 'Studios']];
   if (ctx.user && !co) links.push(['#/forum', 'Forum']);
+  // gigs board: artists and DJs looking for opening slots, and hosts who post them
+  if (ctx.artist) links.push(['#/openers', 'Gigs']);
   if (ctx.artist) links.push(['#/dash', 'Desk']);
   else if (ctx.studio) links.push(['#/studio-dash', 'Desk']);
   else if (ctx.creator) links.push(['#/media-desk', 'Desk']);
   if (ctx.doorTeams.length && !ctx.artist) links.push(['#/scan', 'Scan']);
+  if (ctx.showTeams.length) links.push(['#/helping', 'Team shows']);
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
   $('#nav').innerHTML = html`${links.map(([h, l]) => html`<a href="${h}" ${cur === h ? html`aria-current="page"` : ''}>${l}${h === '#/dash' && ctx.lineupInvites ? html`<span class="navdot" title="${ctx.lineupInvites} invitation${ctx.lineupInvites === 1 ? '' : 's'} to perform">${ctx.lineupInvites}</span>` : ''}${h === '#/giveaways' && ctx.openGives ? html`<span class="navdot gold" title="${ctx.openGives} open giveaway${ctx.openGives === 1 ? '' : 's'}">${ctx.openGives}</span>` : ''}</a>`)}
     ${ctx.user ? html`<a class="btn sm ghost" href="#/me" ${cur === '#/me' ? html`aria-current="page"` : ''}>My stuff</a>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;

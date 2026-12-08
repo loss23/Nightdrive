@@ -13,7 +13,7 @@ import { installButton } from '../install.js';
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
   const tab = ['tickets', 'updates', 'friends', 'following', 'merch', 'account'].includes(params.tab) ? params.tab : 'tickets';
-  const [follows, tickets, orders, upcoming, messages, waits, friendList, invs] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), ctx.api.myMessages().catch(() => []), ctx.api.myWaitlist().catch(() => []), ctx.api.friendships().catch(() => []), ctx.api.myInvites().catch(() => [])]);
+  const [follows, tickets, orders, upcoming, messages, waits, friendList, invs, myGoing] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), ctx.api.myMessages().catch(() => []), ctx.api.myWaitlist().catch(() => []), ctx.api.friendships().catch(() => []), ctx.api.myInvites().catch(() => []), ctx.api.myGoing().catch(() => [])]);
   const seenKey = `nd_msgs_seen_${ctx.user.uid}`, seen = Number(localStorage.getItem(seenKey)) || 0;
   const unread = messages.filter(m => m.at > seen).length;
   if (ctx.stale()) return;
@@ -38,9 +38,12 @@ export async function me(ctx, params) {
     const waitBand = waits.length ? html`<section class="card waitband" aria-label="Waitlists">${offers.map(w => html`<p><b>A spot opened up:</b> <a href="#/show/${w.showId}">${w.showTitle}</a>. Held for you until ${fmt.time(w.until)}. <a class="btn sm" href="#/show/${w.showId}">Get ${w.qty > 1 ? 'tickets' : 'the ticket'}</a></p>`)}
       ${waiting.length ? html`<p class="small muted">On the waitlist for ${waiting.map((w, k) => html`${k ? ', ' : ''}<a href="#/show/${w.showId}">${w.showTitle}</a>`)}.</p>` : ''}</section>` : '';
     const nudge = up.length ? html`<div id="pushNudge"></div>` : '';
+    const haveT = new Set(tickets.filter(t => t.status !== 'refunded').map(t => t.showId));
+    const saved = myGoing.filter(g => g.status === 'interested' && toMs(g.startsAt) > Date.now() - 6 * 3600e3 && !haveT.has(g.showId)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
+    const savedBand = saved.length ? html`<section class="savedshows"><h2 class="h2">Saved shows</h2><ul class="plain">${saved.map(g => html`<li class="row between wrap"><span><a href="#/show/${g.showId}"><b>${g.showTitle}</b></a><br><span class="small muted">${fmt.date(g.startsAt)}${g.venue ? ` at ${g.venue}` : ''}</span></span><span class="row"><a class="btn sm" href="#/show/${g.showId}">Get tickets</a><button class="btn ghost sm" data-unsave="${g.showId}">Remove</button></span></li>`)}</ul></section>` : '';
     body = html`${waitBand}${nudge}${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
-      : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`)}`;
+      : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`)}${savedBand}`;
   }
   if (tab === 'updates') {
     body = messages.length ? html`<ul class="plain msglist">${messages.map(m => html`<li class="card msg ${m.at > seen ? 'new' : ''}">
@@ -101,6 +104,7 @@ export async function me(ctx, params) {
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
   fwire?.(ctx.main);
+  $$('[data-unsave]').forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.setGoing({ id: b.dataset.unsave }, false, []); b.closest('li').remove(); if (!$('.savedshows li')) $('.savedshows')?.remove(); }));
   syncGoing(ctx, friendList).catch(() => {});
   const nb = $('#pushNudge');
   if (nb && !localStorage.getItem('nd_push_nudged')) pushState().then(st => {

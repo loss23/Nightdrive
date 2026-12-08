@@ -170,10 +170,11 @@ export const api = {
   acceptFriend: guard(async (id, names) => updateDoc(doc(db, 'friendships', id), { status: 'accepted', acceptedAt: Date.now(), names: { ...names, [need()]: (current.name || '').slice(0, 80) } })),
   removeFriend: guard(id => deleteDoc(doc(db, 'friendships', id))),
   myGoing: async () => current ? many(query(collection(db, 'going'), where('uid', '==', current.uid))) : [],
-  setGoing: guard(async (show, on, viewers) => {
+  // status: 'going' (has tickets, telling friends) or 'interested' (saved; friends see it too)
+  setGoing: guard(async (show, on, viewers, status = 'going') => {
     const ref = doc(db, 'going', `${show.id}_${need()}`);
     if (!on) return deleteDoc(ref);
-    await setDoc(ref, { showId: show.id, uid: need(), name: (current.name || '').slice(0, 80), viewers: viewers.slice(0, 500), showTitle: String(show.title || '').slice(0, 120), venue: String(show.venue || '').slice(0, 80), startsAt: Timestamp.fromMillis(toMs(show.startsAt)), at: Date.now() });
+    await setDoc(ref, { showId: show.id, uid: need(), status, name: (current.name || '').slice(0, 80), viewers: viewers.slice(0, 500), showTitle: String(show.title || '').slice(0, 120), venue: String(show.venue || '').slice(0, 80), startsAt: Timestamp.fromMillis(toMs(show.startsAt)), at: Date.now() });
   }),
   updateGoingViewers: guard((id, viewers) => updateDoc(doc(db, 'going', id), { viewers: viewers.slice(0, 500) })),
   friendsGoing: async showId => current ? (await many(query(collection(db, 'going'), where('showId', '==', showId), where('viewers', 'array-contains', current.uid)))) : [],
@@ -183,6 +184,19 @@ export const api = {
   markInvite: guard((id, status) => updateDoc(doc(db, 'friendInvites', id), { status })),
   dismissInvite: guard(id => deleteDoc(doc(db, 'friendInvites', id))),
   friendsGoingAll: async () => current ? many(query(collection(db, 'going'), where('viewers', 'array-contains', current.uid), limit(300))) : [],
+
+
+  // ---------- find an opener ----------
+  openSlots: async () => (await many(query(collection(db, 'slots'), where('status', '==', 'open'), limit(200)))).filter(s => s.startsAt > Date.now()).sort((a, b) => a.startsAt - b.startsAt),
+  mySlots: async () => (await many(query(collection(db, 'slots'), where('hostId', '==', need()), limit(100)))).sort((a, b) => b.startsAt - a.startsAt),
+  getSlot: id => one(`slots/${id}`),
+  saveSlot: guard(async sl => { const data = { ...strip(sl), hostId: need() }; if (sl.id) { await updateDoc(doc(db, 'slots', sl.id), data); return sl.id; } return (await addDoc(collection(db, 'slots'), { ...data, status: 'open', createdAt: serverTimestamp() })).id; }),
+  setSlotStatus: guard((id, status) => updateDoc(doc(db, 'slots', id), { status })),
+  deleteSlot: guard(id => deleteDoc(doc(db, 'slots', id))),
+  appsForSlot: async id => (await many(query(collection(db, 'slots', id, 'apps')))).sort((a, b) => a.at - b.at),
+  myApp: async slotId => { if (!current) return null; try { return await one(`slots/${slotId}/apps/${current.uid}`); } catch { return null; } },
+  applyOpener: (slotId, message) => call('applyOpener')({ slotId, message }),
+  answerOpener: (slotId, uid, accept) => call('answerOpener')({ slotId, uid, accept }),
 
   // messages to fans
   messageFans: data => call('messageFans')(data),
@@ -254,6 +268,18 @@ export const api = {
   deleteDoorInvite: guard(token => deleteDoc(doc(db, 'doorInvites', token))),
   listDoorStaff: async () => many(query(collection(db, 'doorStaff'), where('artistId', '==', need()))),
   removeDoorStaff: guard(id => deleteDoc(doc(db, 'doorStaff', id))),
+  // show teams (co-hosts)
+  myShowTeams: async uid => { try { return await many(query(collection(db, 'showTeams'), where('memberIds', 'array-contains', uid))); } catch { return []; } },
+  showTeam: async showId => { try { const d = await getDoc(doc(db, 'showTeams', showId)); return d.exists() ? { id: d.id, ...d.data() } : null; } catch { return null; } },
+  getTeamInvite: async token => { const d = await getDoc(doc(db, 'teamInvites', token)); return d.exists() ? { id: d.id, ...d.data() } : null; },
+  teamInvitesFor: async showId => (await many(query(collection(db, 'teamInvites'), where('artistId', '==', need())))).filter(i => i.showId === showId && i.expiresAt > Date.now()),
+  deleteTeamInvite: guard(token => deleteDoc(doc(db, 'teamInvites', token))),
+  createTeamInvite: (showId, role) => call('createTeamInvite')({ showId, role }),
+  joinTeam: token => call('joinTeam')({ token }),
+  leaveTeam: showId => call('leaveTeam')({ showId }),
+  removeTeamMember: (showId, uid, role = '') => call('removeTeamMember')({ showId, uid, role }),
+  teamSales: showId => call('teamSales')({ showId }),
+  updateShowDetails: guard((showId, patch) => updateDoc(doc(db, 'shows', showId), patch)),
   myDoorTeams: async uid => { try { return await many(query(collection(db, 'doorStaff'), where('uid', '==', uid))); } catch { return []; } },
 
   // ---------- admins and groups ----------

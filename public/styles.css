@@ -1565,3 +1565,42 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .invlist li { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .invlist li .grow { flex: 1; min-width: 220px; }
 .invlist li.new { border-left: 3px solid var(--gold); padding-left: 12px; }
+
+/* ---------- interested ---------- */
+#keen:empty { display: none; }
+#keenBtn.on { color: var(--gold); border-color: var(--gold); }
+.savedshows { margin-top: 28px; }
+.savedshows li { gap: 12px; align-items: center; }
+
+/* ---------- for you ---------- */
+.foryou { margin: 0 0 24px; }
+.fylist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 12px; }
+.fycard { display: flex; gap: 14px; height: 100%; padding: 14px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); text-decoration: none; color: var(--text); }
+.fycard:hover, .fycard:focus-visible { border-color: var(--magenta); color: var(--text); }
+.fydate { flex: none; width: 54px; display: grid; place-content: center; text-align: center; font: 400 15px/1.1 var(--display); color: var(--muted); }
+.fydate b { display: block; font-weight: 400; font-size: 34px; color: var(--text); }
+.fybody { display: grid; gap: 3px; align-content: start; min-width: 0; }
+.fywhy { font-size: 13px; font-weight: 700; color: var(--gold); }
+.fytitle { font-weight: 800; line-height: 1.25; }
+
+/* ---------- gigs (find an opener) ---------- */
+.slotlist { list-style: none; margin: 12px 0 24px; padding: 0; display: grid; gap: 12px; }
+.slotcard { display: flex; gap: 18px; padding: 16px 18px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); }
+.slotcard.dim { opacity: .6; }
+.slotdate { flex: none; width: 64px; display: grid; align-content: center; text-align: center; font: 400 15px/1.1 var(--display); color: var(--muted); }
+.slotdate b { font-weight: 400; font-size: 40px; color: var(--text); }
+.slotbody { display: grid; gap: 4px; min-width: 0; }
+.slotbody p { margin: 0; }
+.slotpay { font-weight: 800; color: var(--gold); }
+.slottitle { margin: 0; font: 800 20px/1.25 var(--head); }
+.slottitle a { color: var(--text); text-decoration: none; }
+.slotbody .row { margin-top: 6px; align-items: center; }
+.applist li { display: grid; gap: 6px; }
+.appsbox { margin: 16px 0; }
+
+/* ---------- show teams ---------- */
+.teamcard, .teamshow { margin: 16px 0; display: grid; gap: 10px; }
+.teamcard p, .teamshow p { margin: 0; }
+.teamlist { display: grid; gap: 6px; }
+.teamlist li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--edge); }
+.teamlist select { width: auto; }

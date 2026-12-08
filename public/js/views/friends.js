@@ -103,24 +103,40 @@ export async function page(ctx, params, token) {
   });
 }
 
-// Show page: who of my friends is going, and a switch to say I'm going.
+// Show page: which friends are going or interested, and a switch to tell friends I'm going.
+const who = list => html`<b>${list.slice(0, 2).map(g => g.name).join(' and ')}</b>${list.length > 2 ? ` and ${list.length - 2} more` : ''}`;
 export async function goingBox(ctx, box, show, hasTickets) {
   if (!box || !ctx.user) return;
   const [friends, list, mine] = await Promise.all([ctx.api.friendsGoing(show.id).catch(() => []), ctx.api.friendships().catch(() => []), ctx.api.myGoing().catch(() => [])]);
-  const ids = acceptedIds(list, ctx.user.uid), on = mine.some(g => g.showId === show.id);
+  const ids = acceptedIds(list, ctx.user.uid), my = mine.find(g => g.showId === show.id), on = !!my && my.status !== 'interested';
+  const going = friends.filter(g => g.status !== 'interested'), keen = friends.filter(g => g.status === 'interested');
   const past = toMs(show.startsAt) < Date.now() - 6 * 3600e3;
-  if (!friends.length && !ids.length && !hasTickets) { box.innerHTML = ''; return; }
+  if (!friends.length && !(hasTickets && !past)) { box.innerHTML = ''; return; }
   box.innerHTML = String(html`<div class="goingbox">
-    ${friends.length ? html`<p class="goingwho"><span class="avs">${friends.slice(0, 4).map(g => avatar(g.name, '', 'sm'))}</span><span><b>${friends.slice(0, 2).map(g => g.name).join(' and ')}</b>${friends.length > 2 ? ` and ${friends.length - 2} more` : ''} ${friends.length === 1 ? 'is' : 'are'} going</span></p>` : ''}
-    ${past ? '' : ids.length ? html`<label class="check sm"><input type="checkbox" id="goingOn" ${on ? 'checked' : ''}> Let my friends see I’m going</label>`
-      : hasTickets ? html`<p class="small muted"><a href="#/me?tab=friends">Add friends</a> to see who else is going.</p>` : ''}
+    ${friends.length ? html`<p class="goingwho"><span class="avs">${friends.slice(0, 4).map(g => avatar(g.name, '', 'sm'))}</span><span>${going.length ? html`${who(going)} ${going.length === 1 ? 'is' : 'are'} going.` : ''}${going.length && keen.length ? ' ' : ''}${keen.length ? html`${who(keen)} ${keen.length === 1 ? 'is' : 'are'} interested.` : ''}</span></p>` : ''}
+    ${past || !hasTickets ? '' : ids.length ? html`<label class="check sm"><input type="checkbox" id="goingOn" ${on ? 'checked' : ''}> Let my friends see I’m going</label>`
+      : html`<p class="small muted"><a href="#/me?tab=friends">Add friends</a> to see who else is going.</p>`}
   </div>`);
   $('#goingOn', box)?.addEventListener('change', async e => {
     e.target.disabled = true;
-    try { await ctx.api.setGoing(show, e.target.checked, ids); toast(e.target.checked ? `${ids.length === 1 ? 'Your friend' : `Your ${ids.length} friends`} can see you’re going.` : 'Friends won’t see this show.', 'good'); }
+    try { await ctx.api.setGoing(show, e.target.checked, ids, 'going'); toast(e.target.checked ? `${ids.length === 1 ? 'Your friend' : `Your ${ids.length} friends`} can see you’re going.` : 'Friends won’t see this show.', 'good'); }
     catch (err) { e.target.checked = !e.target.checked; toast(err.message, 'bad'); }
     e.target.disabled = false;
   });
+}
+
+// Show page: save a show as interested (a reminder when tickets run low or two days before; friends see it).
+export async function interestedButton(ctx, el, show) {
+  if (!el) return;
+  const mine = ctx.user ? await ctx.api.myGoing().catch(() => []) : [];
+  let on = mine.some(g => g.showId === show.id && g.status === 'interested');
+  const paint = () => { el.innerHTML = String(html`<button class="btn ghost ${on ? 'on' : ''}" id="keenBtn" aria-pressed="${on}">${on ? '★ Interested' : '☆ Interested'}</button>`);
+    $('#keenBtn', el).onclick = e => { if (!ctx.requireUser()) return; busy(e.currentTarget, async () => {
+      const ids = acceptedIds(await ctx.api.friendships().catch(() => []), ctx.user.uid);
+      await ctx.api.setGoing(show, !on, ids, 'interested'); on = !on; paint();
+      toast(on ? 'Saved. We’ll remind you if tickets run low or the day gets close.' : 'Removed from your saved shows.', 'good');
+    }); }; };
+  paint();
 }
 
 // Artist pages: ask to be friends.

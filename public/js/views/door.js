@@ -172,13 +172,16 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
 // #/scan: the door team's page. Shows from every artist whose team you're on.
 export async function scan(ctx, params) {
   if (!ctx.requireUser()) return;
-  const teams = await ctx.api.myDoorTeams(ctx.user.uid);
-  const lists = await Promise.all(teams.map(async t => {
+  const [doorTeams, showTeams] = await Promise.all([ctx.api.myDoorTeams(ctx.user.uid), ctx.api.myShowTeams(ctx.user.uid).catch(() => [])]);
+  const lists = await Promise.all(doorTeams.map(async t => {
     const shows = upcomingOnly(await ctx.api.showsByArtist(t.artistId));
     return t.all ? shows : shows.filter(s => (t.shows || []).includes(s.id));
   }));
+  // shows where they're a co-host or door help on the show's team
+  const fromTeams = await Promise.all(showTeams.filter(t => ['manager', 'door'].includes(t.members?.[ctx.user.uid]?.role)).map(t => ctx.api.getShow(t.id).catch(() => null)));
   if (ctx.stale()) return;
-  const shows = lists.flat().sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
+  const seen = new Set(), teams = [...doorTeams, ...showTeams];
+  const shows = [...lists.flat(), ...upcomingOnly(fromTeams.filter(Boolean))].filter(s => !seen.has(s.id) && seen.add(s.id)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
   const cur = shows.find(s => s.id === params.show) || shows[0];
   if (!teams.length || !cur) {
     ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster tight">Scan tickets</h1>

@@ -8,10 +8,11 @@ import { salesTab, messagesTab } from './sales.js';
 import { setTimesEditor, wireSetTimes, readSetTimes } from './settimes.js';
 import { deskTab as epkDesk } from './epk.js';
 import { tourForm } from './tour.js';
+import { deskTab as openersDesk } from './openers.js';
 
-const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile'], ['epk', 'Press kit']];
+const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['openers', 'Openers'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile'], ['epk', 'Press kit']];
 // event coordinators: the desk is about events; no studio sessions tab
-const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['giveaways', 'Giveaways'], ['data', 'Tracking'], ['profile', 'Profile']];
+const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['openers', 'Openers'], ['giveaways', 'Giveaways'], ['data', 'Tracking'], ['profile', 'Profile']];
 const W = ctx => isCoordinator(ctx.artist) ? { show: 'event', Show: 'Event', shows: 'events', Shows: 'Events', addShow: 'Add an event' } : { show: 'show', Show: 'Show', shows: 'shows', Shows: 'Shows', addShow: 'Add a show' };
 
 export async function dash(ctx, params) {
@@ -19,7 +20,7 @@ export async function dash(ctx, params) {
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
   // coordinators' desk is events only: merch and studio sessions are artist tools
   const tab = isCoordinator(ctx.artist) && ['merch', 'sessions', 'epk'].includes(params.tab) ? 'shows' : params.tab || 'shows';
-  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData, giveaways: giveDesk, sales: salesTab, messages: messagesTab, epk: epkDesk }[tab] || shows;
+  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData, giveaways: giveDesk, sales: salesTab, messages: messagesTab, epk: epkDesk, openers: openersDesk }[tab] || shows;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
   const a = ctx.artist;

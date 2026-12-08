@@ -756,7 +756,15 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // tickets in (all shows, or one show), and nothing else. Links can be single-use and always expire.
   async function canScan(uid, artistId, showId) {
     const m = await get(`doorStaff/${artistId}_${uid}`);
-    return !!m && (m.all === true || (m.shows || []).includes(showId));
+    if (m && (m.all === true || (m.shows || []).includes(showId))) return true;
+    // a show's team: managers and door staff can check tickets in
+    return ['manager', 'door'].includes(await teamRole(uid, showId));
+  }
+  // someone's role on a show's team (showTeams/{showId}): 'manager', 'sales', 'door' or ''
+  async function teamRole(uid, showId) {
+    if (!showId || !uid) return '';
+    const t = await get(`showTeams/${showId}`);
+    return t?.members?.[uid]?.role || '';
   }
 
   async function createDoorInvite(user, { showId = '', label = '', maxUses = 1, days = 7 }) {
@@ -1213,13 +1221,14 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (groupId && !group) fail('not-found', 'That group doesn’t exist.');
     const groupAdmin = !!group && (group.ownerId === user.uid || (group.admins || []).includes(user.uid) || !!(await get(`admins/${user.uid}`)));
     if (group && !groupAdmin) fail('permission-denied', `Only ${group.name}’s admins can message its fans.`);
-    if (!me && !group) fail('permission-denied', 'Only artists, DJs and event coordinators can message fans.');
+    const managing = !group && audience === 'tickets' && showId && await teamRole(user.uid, showId) === 'manager';
+    if (!me && !group && !managing) fail('permission-denied', 'Only artists, DJs and event coordinators can message fans.');
     const recent = (await db.collection('messages').where('fromId', '==', user.uid).get()).docs.filter(d => (d.data().at || 0) > now() - 86400e3).length;
     if (recent >= 10) fail('resource-exhausted', 'You can send up to 10 messages a day. Try again tomorrow.');
     let to = [], show = null;
     if (audience === 'tickets') {
       show = showId && await get(`shows/${showId}`);
-      if (!show || !(group ? show.hostGroup === groupId : show.artistId === user.uid)) fail('permission-denied', group ? `That isn’t a ${group.name} event.` : 'That isn’t your show.');
+      if (!show || !(group ? show.hostGroup === groupId : show.artistId === user.uid || managing)) fail('permission-denied', group ? `That isn’t a ${group.name} event.` : 'That isn’t your show.');
       to = (await db.collection('tickets').where('showId', '==', showId).get()).docs.map(d => d.data()).filter(t => t.status !== 'refunded' && t.fanId).map(t => t.fanId);
     } else if (audience === 'followers') {
       to = (await db.collection('follows').where(group ? 'groupId' : 'artistId', '==', group ? groupId : user.uid).get()).docs.map(d => d.data().fanId).filter(Boolean);
@@ -1227,8 +1236,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     to = [...new Set(to)].filter(u => u !== user.uid).slice(0, 20000);
     if (!to.length) fail('failed-precondition', audience === 'tickets' ? 'Nobody has a ticket to this show yet.' : group ? `Nobody follows ${group.name} yet.` : 'Nobody follows you yet.');
     const ref = db.collection('messages').doc();
-    await ref.set({ fromId: user.uid, fromName: group ? group.name : me.name || '', ...(group ? { groupId } : {}), audience, showId: show ? showId : '', showTitle: show?.title || '', title, body, to, count: to.length, at: now(), createdAt: ts() });
-    await notify(to, { title: `${group ? group.name : me.name || 'Nightdrive'}: ${title}`, body, url: '/#/me?tab=updates', kind: 'message', tag: `msg-${ref.id}` });
+    await ref.set({ fromId: user.uid, fromName: group ? group.name : managing && show.artistId !== user.uid ? (show.hostName || show.artistName || '') : me.name || '', ...(managing && show.artistId !== user.uid ? { sentBy: user.name || '' } : {}), ...(group ? { groupId } : {}), audience, showId: show ? showId : '', showTitle: show?.title || '', title, body, to, count: to.length, at: now(), createdAt: ts() });
+    await notify(to, { title: `${group ? group.name : managing && show.artistId !== user.uid ? (show.hostName || show.artistName || 'Nightdrive') : me.name || 'Nightdrive'}: ${title}`, body, url: '/#/me?tab=updates', kind: 'message', tag: `msg-${ref.id}` });
     return { sent: to.length, id: ref.id };
   }
 
@@ -1300,7 +1309,24 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (s?.holds?.[w.uid]) await sref.update({ holds: Object.fromEntries(Object.entries(s.holds).filter(([u]) => u !== w.uid)) });
       out.expired++;
     }
-    // 3. queued pushes, a batch at a time
+    // 3. "interested" fans: one reminder when tickets run low or two days before the show
+    const keen = (await db.collection('going').where('status', '==', 'interested').get()).docs.filter(d => !d.data().remindedAt && L.toMs(d.data().startsAt) > t).slice(0, 30);
+    const byShow = {};
+    for (const d of keen) (byShow[d.data().showId] ||= []).push(d);
+    for (const [sid, docs] of Object.entries(byShow).slice(0, 5)) {
+      const s = await get(`shows/${sid}`);
+      if (!s || s.status === 'cancelled' || s.hidden) { for (const d of docs) await d.ref.update({ remindedAt: t }); continue; }
+      const left = L.showLeft(s, t), start = L.toMs(s.startsAt);
+      const low = s.capacity && left > 0 && left <= Math.max(5, Math.ceil(s.capacity * 0.1)), soon = start - t < 48 * 3600e3;
+      if (!low && !soon) continue;
+      const day = new Date(start).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
+      await notify(docs.map(d => d.data().uid), low
+        ? { title: `Tickets are running low: ${s.title}`, body: `Only ${left} left for ${day} at ${s.venue}.`, url: `/#/show/${sid}`, kind: 'interested', tag: `keen-${sid}` }
+        : { title: `Coming up: ${s.title}`, body: `${day} at ${s.venue}. You saved this show. Tickets are on Nightdrive.`, url: `/#/show/${sid}`, kind: 'interested', tag: `keen-${sid}` });
+      for (const d of docs) await d.ref.update({ remindedAt: t, remindedFor: low ? 'low' : 'soon' });
+      out.interested = (out.interested || 0) + docs.length;
+    }
+    // 4. queued pushes, a batch at a time
     let budget = PUSH_BATCH;
     for (const j of (await db.collection('pushJobs').get()).docs.slice(0, 3)) {
       if (budget <= 0) break;
@@ -1334,6 +1360,109 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const when = new Date(L.toMs(show.startsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
     await notify(ok, { title: `${fromName} invited you to ${show.title}`, body: `${when} at ${show.venue}.${note ? ` “${note}”` : ''}`, url: `/#/show/${showId}`, kind: 'invite', tag: `inv-${showId}` });
     return { sent: ok.length, skipped: uids.length - ok.length };
+  }
+
+  // ── Show teams (co-hosts) ───────────────────────────────────────────────────
+  // The host shares a one-time link (teamInvites/{token}, made by the host under firestore.rules). Whoever
+  // opens it joins the show's team with that role: manager (sales, door, details, messages), sales or door.
+  const ROLE_NAME = { manager: 'co-host', sales: 'sales viewer', door: 'door staff' };
+  async function joinTeam(user, { token } = {}) {
+    const ref = db.doc(`teamInvites/${token}`), inv = token && await ref.get();
+    if (!inv?.exists) fail('not-found', 'This team link doesn’t work anymore. Ask the host for a new one.');
+    const v = inv.data();
+    if ((v.expiresAt || 0) < now()) { await ref.delete(); fail('failed-precondition', 'This team link has expired. Ask the host for a new one.'); }
+    const show = await get(`shows/${v.showId}`);
+    if (!show || show.artistId !== v.artistId) fail('not-found', 'That show doesn’t exist anymore.');
+    if (show.artistId === user.uid) fail('failed-precondition', 'You’re the host of this show.');
+    const tRef = db.doc(`showTeams/${v.showId}`), cur = (await tRef.get()).data() || { artistId: show.artistId, members: {}, memberIds: [] };
+    if (!cur.members[user.uid] && cur.memberIds.length >= 20) fail('resource-exhausted', 'This show’s team is full (20 people).');
+    const members = { ...cur.members, [user.uid]: { role: v.role, name: String(user.name || user.email || 'Team member').slice(0, 80), at: now() } };
+    await tRef.set({ artistId: show.artistId, showTitle: show.title || '', startsAt: show.startsAt, members, memberIds: Object.keys(members) });
+    await ref.delete();
+    await notify([show.artistId], { title: `${user.name || 'Someone'} joined your team`, body: `They’re ${ROLE_NAME[v.role]} for ${show.title}.`, url: `/#/dash?tab=sales&show=${v.showId}`, kind: 'team' });
+    return { showId: v.showId, role: v.role };
+  }
+  async function ownShow(user, showId) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show || show.artistId !== user.uid) fail('permission-denied', 'That isn’t your show.');
+    return show;
+  }
+  async function createTeamInvite(user, { showId, role } = {}) {
+    if (!ROLE_NAME[role]) fail('invalid-argument', 'Pick a role.');
+    const show = await ownShow(user, showId);
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', bytes = new Uint8Array(24);
+    (globalThis.crypto?.getRandomValues ? globalThis.crypto.getRandomValues(bytes) : bytes.forEach((_, i) => { bytes[i] = Math.floor(rand() * 256); }));
+    let token = ''; bytes.forEach(b => { token += abc[b % abc.length]; });
+    await db.doc(`teamInvites/${token}`).set({ artistId: user.uid, showId, showTitle: show.title || '', hostName: show.artistName || '', role, expiresAt: now() + 7 * 86400e3, createdAt: now() });
+    return { token };
+  }
+  async function removeTeamMember(user, { showId, uid, role = '' } = {}) {
+    await ownShow(user, showId);
+    const tRef = db.doc(`showTeams/${showId}`), t = (await tRef.get()).data();
+    if (!t?.members?.[uid]) return { ok: true };
+    const members = { ...t.members };
+    if (role) { if (!ROLE_NAME[role]) fail('invalid-argument', 'Pick a role.'); members[uid] = { ...members[uid], role }; }
+    else delete members[uid];
+    await tRef.set({ ...t, members, memberIds: Object.keys(members) });
+    return { ok: true };
+  }
+  // what a co-host or sales viewer sees: counts and money, plus names for the door
+  async function teamSales(user, { showId } = {}) {
+    const show = await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'Show not found.');
+    const role = show.artistId === user.uid ? 'host' : await teamRole(user.uid, showId);
+    if (!['host', 'manager', 'sales'].includes(role)) fail('permission-denied', 'You’re not on this show’s team.');
+    const ts = (await db.collection('tickets').where('showId', '==', showId).get()).docs.map(d => d.data()).filter(t => t.status !== 'refunded');
+    const paid = t => (t.payAtDoor && !t.paidAt ? 0 : t.price || 0);
+    return { role, sold: ts.length, checkedIn: ts.filter(t => t.status === 'used').length, gross: ts.reduce((a, t) => a + paid(t), 0),
+      capacity: show.capacity || 0, recent: ts.sort((a, b) => L.toMs(b.createdAt) - L.toMs(a.createdAt)).slice(0, 8).map(t => ({ name: t.fanName || '', tier: t.tierName || '', at: L.toMs(t.createdAt) || 0, status: t.status })) };
+  }
+  async function leaveTeam(user, { showId } = {}) {
+    const tRef = db.doc(`showTeams/${showId}`), t = (await tRef.get()).data();
+    if (!t?.members?.[user.uid]) return { ok: true };
+    const members = Object.fromEntries(Object.entries(t.members).filter(([u]) => u !== user.uid));
+    await tRef.set({ ...t, members, memberIds: Object.keys(members) });
+    return { ok: true };
+  }
+
+  // ── Find an opener ──────────────────────────────────────────────────────────
+  // Hosts post open slots (slots/{id}, written by the host under firestore.rules). Artists apply here
+  // (slots/{id}/apps/{uid}); the host accepts or declines. An accepted act goes on the show's lineup.
+  const slotWhen = ms => new Date(ms).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Chicago' });
+  async function applyOpener(user, { slotId, message = '' } = {}) {
+    message = String(message || '').trim().slice(0, 600);
+    const slot = slotId && await get(`slots/${slotId}`);
+    if (!slot || slot.status !== 'open' || L.toMs(slot.startsAt) < now()) fail('failed-precondition', 'This slot isn’t open anymore.');
+    if (slot.hostId === user.uid) fail('failed-precondition', 'That’s your own slot.');
+    const me = await get(`artists/${user.uid}`);
+    if (!me || me.kind === 'organizer' || me.retired) fail('permission-denied', 'Only artists and DJs can apply. Add an artist profile first.');
+    const ref = db.doc(`slots/${slotId}/apps/${user.uid}`), had = await ref.get();
+    if (had.exists && had.data().status !== 'pending') fail('failed-precondition', 'The host already answered your application.');
+    await ref.set({ uid: user.uid, artistName: me.name || '', genre: me.genre || '', city: me.city || me.hood || '', message, status: 'pending', at: now() });
+    if (!had.exists) {
+      await db.doc(`slots/${slotId}`).update({ apps: inc(1) });
+      await notify([slot.hostId], { title: `${me.name} wants to open`, body: `${slot.title}, ${slotWhen(L.toMs(slot.startsAt))}.${message ? ` “${message.slice(0, 120)}”` : ''}`, url: `/#/dash?tab=openers&slot=${slotId}`, kind: 'opener', tag: `slot-${slotId}` });
+    }
+    return { ok: true };
+  }
+  async function answerOpener(user, { slotId, uid, accept } = {}) {
+    const slot = slotId && await get(`slots/${slotId}`);
+    if (!slot) fail('not-found', 'That slot doesn’t exist.');
+    if (slot.hostId !== user.uid) fail('permission-denied', 'That isn’t your slot.');
+    const ref = db.doc(`slots/${slotId}/apps/${uid}`), app = await ref.get();
+    if (!app.exists) fail('not-found', 'That application doesn’t exist.');
+    const a = app.data();
+    if (accept && slot.status === 'filled' && slot.filledBy?.uid !== uid) fail('failed-precondition', 'This slot is already filled. Reopen it first.');
+    await ref.update({ status: accept ? 'accepted' : 'declined', answeredAt: now() });
+    if (accept) {
+      await db.doc(`slots/${slotId}`).update({ status: 'filled', filledBy: { uid, name: a.artistName } });
+      const show = slot.showId ? await get(`shows/${slot.showId}`) : null;
+      if (show && show.artistId === user.uid) await db.doc(`lineup/${slot.showId}_${uid}`).set({ showId: slot.showId, artistId: uid, artistName: a.artistName, hostId: user.uid, hostName: (show.hostName || show.artistName || '').slice(0, 80), showTitle: (show.title || '').slice(0, 80), startsAt: show.startsAt, status: 'accepted', invitedAt: ts(), respondedAt: ts(), via: 'opener' });
+    }
+    await notify([uid], accept
+      ? { title: `You got the slot: ${slot.title}`, body: `${slot.hostName || 'The host'} picked you for ${slotWhen(L.toMs(slot.startsAt))} at ${slot.venue}.`, url: slot.showId ? `/#/show/${slot.showId}` : '/#/openers', kind: 'opener' }
+      : { title: `Update on ${slot.title}`, body: `${slot.hostName || 'The host'} went with another act this time. Thanks for applying.`, url: '/#/openers', kind: 'opener' });
+    return { ok: true };
   }
 
   // ── Waitlist ─────────────────────────────────────────────────────────────────
@@ -1449,11 +1578,12 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     // friends: friendships, "going" markers and the friend link
     for (const d of (await db.collection('friendships').where('members', 'array-contains', uid).get()).docs) await d.ref.delete();
     await drop('going', 'uid'); await drop('friendLinks', 'uid'); await drop('friendInvites', 'to'); await drop('friendInvites', 'from');
+    for (const d of await all('slots', 'hostId', uid)) await d.ref.update({ status: 'closed' });
     for (const d of await all('transfers', 'fromUid', uid)) if (d.data().status === 'pending') await d.ref.update({ status: 'cancelled' });
     for (const p of ['users', 'artists', 'studios', 'creators', 'integrations', 'integrationSecrets', 'fees', 'admins']) await db.doc(`${p}/${uid}`).delete();
     // payouts/{uid} stays: it links past sales to the Stripe account, which the person closes with Stripe
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

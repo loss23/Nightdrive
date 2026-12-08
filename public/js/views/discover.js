@@ -2,7 +2,7 @@
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
 import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY } from '../logic.js';
 import { setTimesBlock } from './settimes.js';
-import { goingBox, inviteFriendsFlow, inviteBanner } from './friends.js';
+import { goingBox, inviteFriendsFlow, inviteBanner, interestedButton } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
 import { showReviews } from './reviews.js';
 import { giveawayCards } from './giveaways.js';
@@ -128,6 +128,7 @@ export async function home(ctx, params) {
     </header>
     ${rmpBanner(shows)}
     <div id="giveBand"></div>
+    <div id="forYou"></div>
     <div class="filters" role="group" aria-label="Filter shows">
       <div class="seg" role="radiogroup" aria-label="When">
         ${[['all', 'Any date'], ['week', 'Next 7 days'], ['weekend', 'This weekend']].map(([k, l]) => html`<button role="radio" aria-checked="${st.when === k}" data-when="${k}">${l}</button>`)}
@@ -188,6 +189,7 @@ export async function home(ctx, params) {
   $('#fol')?.addEventListener('change', e => { st.following = e.target.checked; draw(); });
   parallax($('.hero'));
   draw();
+  forYou(ctx, $('#forYou'), shows, { followed, followedGroups, loc });
   // open giveaways: a band linking to them
   ctx.api.openGiveaways().then(gs => {
     const box = $('#giveBand');
@@ -272,6 +274,7 @@ export async function show(ctx, params, id) {
         <div class="row">
           <button class="btn ghost" id="shareShow">Share</button>
           <button class="btn ghost" id="ics">Add to calendar</button>
+          ${!past && s.status !== 'cancelled' && !myT.length ? html`<span id="keen"></span>` : ''}
           ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="inviteBtn">Invite friends</button>` : ''}
           ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : html`<span id="follow"></span>`}
           ${canPics ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
@@ -326,6 +329,7 @@ export async function show(ctx, params, id) {
   if ($('#wait')) waitBox(ctx, $('#wait'), { ...s, id });
   goingBox(ctx, $('#going'), { ...s, id }, myT.length > 0);
   inviteBanner(ctx, $('#invBanner'), { ...s, id });
+  interestedButton(ctx, $('#keen'), { ...s, id });
   $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));
   showReviews(ctx, $('#reviews'), { ...s, id }, myT).then(() => { if (params.review) $('#reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   const form = $('#buy');
@@ -379,6 +383,39 @@ export async function photoDataUrl(file) {
     if (url.length <= 340000) return url;
   }
   throw new Error(`${file.name} is too detailed to store. Try a smaller picture.`);
+}
+
+// "For you": up to four upcoming shows picked from who you follow, where your friends are going, artists
+// you've seen before and the genres they play. Each says why it's there.
+async function forYou(ctx, box, shows, { followed, followedGroups, loc }) {
+  if (!box || !ctx.user) return;
+  const [tickets, friends] = await Promise.all([ctx.api.myTickets().catch(() => []), ctx.api.friendsGoingAll().catch(() => [])]);
+  if (ctx.stale() || !box.isConnected) return;
+  const have = new Set(tickets.filter(t => t.status !== 'refunded').map(t => t.showId));
+  const seen = new Map(tickets.map(t => [t.artistId, t.artistName]));
+  const likedGenres = new Set(shows.filter(s => seen.has(s.artistId) || followed.has(s.artistId)).map(s => s.genre).filter(Boolean));
+  const radius = loc ? Number(loc.radius ?? 25) : 0;
+  const picks = shows.filter(s => !have.has(s.id) && s.artistId !== ctx.user.uid && s.status !== 'cancelled' && toMs(s.startsAt) > Date.now()
+      && !(loc && radius && (distanceMiles(loc, s) ?? 1e9) > radius))
+    .map(s => {
+      const fr = friends.filter(g => g.showId === s.id), going = fr.filter(g => g.status !== 'interested');
+      const followsHost = followed.has(s.artistId) || followedGroups.has(s.hostGroup) || (s.groups || []).some(g => followedGroups.has(g));
+      const reasons = [];
+      let score = 0;
+      if (going.length) { score += 4 + going.length; reasons.push(`${going[0].name}${going.length > 1 ? ` and ${going.length - 1} more` : ''} ${going.length > 1 ? 'are' : 'is'} going`); }
+      else if (fr.length) { score += 3; reasons.push(`${fr[0].name} is interested`); }
+      if (followsHost) { score += 5; reasons.push(`You follow ${hostName(s)}`); }
+      else if (seen.has(s.artistId)) { score += 3; reasons.push(`You’ve seen ${s.artistName} before`); }
+      if (s.genre && likedGenres.has(s.genre)) { score += 1; if (!reasons.length) reasons.push(`More ${s.genre}`); }
+      return { s, score, why: reasons[0] };
+    })
+    .filter(p => p.score > 0).sort((a, b) => b.score - a.score || toMs(a.s.startsAt) - toMs(b.s.startsAt)).slice(0, 4);
+  if (!picks.length) return;
+  box.innerHTML = String(html`<section class="foryou" aria-labelledby="fyH"><h2 class="h2" id="fyH">For you</h2>
+    <ul class="fylist">${picks.map(({ s, why }) => html`<li><a class="fycard" href="#/show/${s.id}">
+      <span class="fydate"><b>${fmt.dnum(s.startsAt)}</b>${fmt.mon(s.startsAt)}</span>
+      <span class="fybody"><span class="fywhy">${why}</span><span class="fytitle">${s.title}</span><span class="small muted">${hostName(s)}, ${fmt.day(s.startsAt)} at ${s.venue}</span></span>
+    </a></li>`)}</ul></section>`);
 }
 
 // Sold out: join the waitlist, or see where you stand.

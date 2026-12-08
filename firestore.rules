@@ -110,6 +110,17 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/tours/$(incoming().tourId)).data.artistId == request.auth.uid))
         && optText('tourName', 80);
     }
+    // someone's role on a show's team (showTeams/{showId}), or '' if they aren't on it
+    function teamRole(showId) {
+      return exists(/databases/$(database)/documents/showTeams/$(showId))
+        ? get(/databases/$(database)/documents/showTeams/$(showId)).data.members.get(request.auth.uid, {}).get('role', '') : '';
+    }
+    function validSlot() {
+      return nonEmpty(incoming().title) && nonEmpty(incoming().venue) && optText('hostName', 80) && optText('city', 80) && optText('details', 1500)
+        && optText('genres', 120) && optText('payNote', 120) && optText('showId', 40) && optNum('lat') && optNum('lng')
+        && incoming().startsAt is int && incoming().pay is int && incoming().pay >= 0 && incoming().pay <= 1000000
+        && (!('slotLength' in incoming()) || (incoming().slotLength is int && incoming().slotLength >= 0 && incoming().slotLength <= 600));
+    }
     function validGiveaway() {
       let g = incoming();
       return g.kind in ['tickets', 'merch'] && g.winners is int && g.winners >= 1 && g.winners <= 20
@@ -229,6 +240,10 @@ service cloud.firestore {
         // admins keep a show's group list in step when they change an artist's groups
         || (isAdmin() && onlyChanged(['groups', 'groupChange']) && incoming().groups is list && incoming().groups.size() <= 20)
         || (signedIn() && onlyChanged(['groups', 'groupChange']) && incoming().groups is list && incoming().groups.size() <= 20 && oneGroupDelta())
+        // the show's co-hosts (team managers) can change its details, not its tickets or prices
+        || (signedIn() && teamRole(showId) == 'manager' && onlyChanged(['title', 'desc', 'venue', 'address', 'city', 'lat', 'lng', 'photoURL', 'setTimes', 'genre', 'ages'])
+          && nonEmpty(incoming().title) && nonEmpty(incoming().venue) && optText('desc', 2000) && optText('photoURL', 300000) && optText('address', 200)
+          && (!('setTimes' in incoming()) || (incoming().setTimes is list && incoming().setTimes.size() <= 20)))
         // artists leaving a group drop it from their own shows
         || (signedIn() && resource.data.artistId == request.auth.uid && onlyChanged(['groups']) && resource.data.get('groups', []).toSet().hasAll(incoming().get('groups', [])));
       // Shows with tickets sold must be cancelled (which refunds fans) instead of deleted.
@@ -263,7 +278,8 @@ service cloud.firestore {
     }
 
     match /tickets/{code} {
-      allow read: if signedIn() && (resource.data.fanId == request.auth.uid || resource.data.artistId == request.auth.uid);
+      allow read: if signedIn() && (resource.data.fanId == request.auth.uid || resource.data.artistId == request.auth.uid
+        || teamRole(resource.data.showId) in ['manager', 'sales']);
       allow write: if false;
     }
 
@@ -436,6 +452,34 @@ service cloud.firestore {
         && resource.data.status == 'pending' && incoming().status == 'accepted' && onlyChanged(['status', 'acceptedAt', 'names']);
       allow delete: if signedIn() && request.auth.uid in resource.data.members;
     }
+    // Show teams: the host adds people by link (joined through the payment server) and can change roles or remove them.
+    match /showTeams/{showId} {
+      allow read: if signedIn() && (resource.data.artistId == request.auth.uid || request.auth.uid in resource.data.memberIds);
+      allow update: if signedIn() && resource.data.artistId == request.auth.uid && incoming().artistId == request.auth.uid
+        && incoming().memberIds is list && incoming().memberIds.size() <= 20 && incoming().members is map;
+      allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
+      allow create: if false;
+    }
+    match /teamInvites/{token} {
+      allow get: if true;
+      allow list: if signedIn() && resource.data.artistId == request.auth.uid;
+      allow create: if signedIn() && incoming().artistId == request.auth.uid && incoming().role in ['manager', 'sales', 'door']
+        && get(/databases/$(database)/documents/shows/$(incoming().showId)).data.artistId == request.auth.uid
+        && incoming().expiresAt is int && request.resource.data.keys().hasOnly(['artistId', 'showId', 'showTitle', 'hostName', 'role', 'expiresAt', 'createdAt']);
+      allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
+    }
+    // Find an opener: hosts post open slots; artists apply through the payment server (apps/{uid}).
+    match /slots/{id} {
+      allow read: if true;
+      allow create: if isArtist() && incoming().hostId == request.auth.uid && validSlot() && incoming().status == 'open' && lacks(['apps', 'filledBy']);
+      allow update: if signedIn() && resource.data.hostId == request.auth.uid && incoming().hostId == request.auth.uid && validSlot()
+        && untouched(['apps', 'filledBy']) && incoming().status in ['open', 'filled', 'closed'];
+      allow delete: if signedIn() && resource.data.hostId == request.auth.uid;
+      match /apps/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || get(/databases/$(database)/documents/slots/$(id)).data.hostId == request.auth.uid);
+        allow write: if false;
+      }
+    }
     // Invites from friends to a show (made by the payment server). The friend can mark them seen or dismiss them.
     match /friendInvites/{id} {
       allow read: if signedIn() && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
@@ -447,7 +491,8 @@ service cloud.firestore {
     match /going/{id} {
       allow read: if signedIn() && (request.auth.uid in resource.data.viewers || resource.data.uid == request.auth.uid);
       allow create, update: if signedIn() && incoming().uid == request.auth.uid && id == incoming().showId + '_' + request.auth.uid
-        && incoming().viewers is list && incoming().viewers.size() <= 500 && optText('name', 80) && optText('showTitle', 120) && optText('venue', 80);
+        && incoming().viewers is list && incoming().viewers.size() <= 500 && optText('name', 80) && optText('showTitle', 120) && optText('venue', 80)
+        && (!('status' in incoming()) || incoming().status in ['going', 'interested']);
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
     // Tours: a name and page over several of one host's shows (the shows carry tourId).
@@ -459,7 +504,7 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
     }
     match /showSecrets/{showId} {
-      allow read: if signedIn() && resource.data.artistId == request.auth.uid;
+      allow read: if signedIn() && (resource.data.artistId == request.auth.uid || teamRole(showId) in ['manager', 'sales']);
       allow create, update: if signedIn() && get(/databases/$(database)/documents/shows/$(showId)).data.artistId == request.auth.uid
         && request.resource.data.artistId == request.auth.uid && optText('presaleCode', 30)
         && (!('promos' in incoming()) || (incoming().promos is list && incoming().promos.size() <= 20))

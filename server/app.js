@@ -19,6 +19,13 @@ const ACTIONS = {
   checkIn: (h, u, d) => h.checkIn(u, d),
   doorList: (h, u, d) => h.doorList(u, d),
   inviteFriends: (h, u, d) => h.inviteFriends(u, d),
+  applyOpener: (h, u, d) => h.applyOpener(u, d),
+  joinTeam: (h, u, d) => h.joinTeam(u, d),
+  leaveTeam: (h, u, d) => h.leaveTeam(u, d),
+  createTeamInvite: (h, u, d) => h.createTeamInvite(u, d),
+  removeTeamMember: (h, u, d) => h.removeTeamMember(u, d),
+  teamSales: (h, u, d) => h.teamSales(u, d),
+  answerOpener: (h, u, d) => h.answerOpener(u, d),
   cancelShow: (h, u, d) => h.cancelShow(u, d),
   claimVip: (h, u, d) => h.claimVip(u, d),
   claimAdmin: (h, u) => h.claimAdmin(u),
@@ -182,7 +189,7 @@ export async function handleRequest(req, env, deps) {
 
 // Cron (wrangler.toml [triggers]): reminders, expired waitlist holds and queued pushes.
 export async function handleScheduled(env, deps) {
-  try { const out = await setup(env, deps).handlers.scheduled(); if (out.reminders || out.expired || out.pushed) console.log('scheduled', JSON.stringify(out)); }
+  try { const out = await setup(env, deps).handlers.scheduled(); if (out.reminders || out.expired || out.pushed || out.interested) console.log('scheduled', JSON.stringify(out)); }
   catch (e) { console.error('Scheduled job failed:', e.message); }
 }
 
