@@ -4,6 +4,8 @@
 name = "nightdrive"
 main = "server/worker.js"
 compatibility_date = "2025-01-01"
+# Keep variables set in the Cloudflare dashboard (like SPLIT_OWNERS, who can open the Earnings page) when deploying
+keep_vars = true
 
 # Keep request logs and errors in the Cloudflare dashboard (Workers → nightdrive → Logs)
 [observability]
