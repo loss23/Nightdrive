@@ -1130,27 +1130,39 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const p = await get(`payouts/group_${SHARE_GROUP}`);
     return p?.stripeAccountId && p.ready ? p.stripeAccountId : null;
   }
+  // The site's earnings ledger: one doc per month (siteFees/YYYY-MM, entries keyed by Stripe fee id), so a day's
+  // sync is a handful of reads and writes however many sales there were. Each entry: a amount, r refunded,
+  // c created (ms), acct seller's Stripe account, k kind of sale, p RMP's percentage, s RMP's share.
+  const monthOf = ms => new Date(ms).toISOString().slice(0, 7);
   async function syncSiteSplit() {
     const split = await get('splits/site');
-    if (!split?.history?.length) return { skipped: true };
-    const since = Math.max(Number(split.history[0].from) || 0, now() - 120 * 86400e3);
+    const job = await get('jobs/siteSplit');
+    const start = Number(split?.history?.[0]?.from) || Infinity;
+    // first run: everything; after that, the last 120 days (to catch refunds)
+    const since = job?.lastRun ? now() - 120 * 86400e3 : 0;
     let fees = [], after = null;
     for (let page = 0; page < 30; page++) {
-      const r = await stripe.applicationFees.list({ limit: 100, created: { gte: Math.floor(since / 1000) }, ...(after ? { starting_after: after } : {}) });
+      const r = await stripe.applicationFees.list({ limit: 100, ...(since ? { created: { gte: Math.floor(since / 1000) } } : {}), ...(after ? { starting_after: after } : {}) });
       fees = fees.concat(r.data || []);
       if (!r.has_more || !r.data?.length) break;
       after = r.data.at(-1).id;
     }
+    const months = Object.fromEntries((await db.collection('siteFees').get()).docs.map(d => [d.id, d.data().fees || {}]));
+    const changed = new Set();
     for (const f of fees) {
-      if ((f.currency || 'usd') !== 'usd' || (f.created || 0) * 1000 < Number(split.history[0].from)) continue;
-      const pct = L.sharePctAt(split, (f.created || 0) * 1000), share = L.feeShare(f, pct);
-      const cur = await get(`feeShares/${f.id}`);
-      if (cur && cur.share === share && cur.refunded === L.cents(f.amount_refunded)) continue;
-      await db.doc(`feeShares/${f.id}`).set({ amount: L.cents(f.amount), refunded: L.cents(f.amount_refunded), pct, share, created: (f.created || 0) * 1000, account: f.account || '' });
+      if ((f.currency || 'usd') !== 'usd') continue;
+      const c = (f.created || 0) * 1000, m = monthOf(c), ch = typeof f.charge === 'object' ? f.charge : null;
+      const pct = c >= start ? L.sharePctAt(split, c) : 0;
+      const e = { a: L.cents(f.amount), r: L.cents(f.amount_refunded), c, acct: f.account || '', k: ch?.payment_intent?.metadata?.kind || ch?.metadata?.kind || '', p: pct, s: L.feeShare(f, pct) };
+      const cur = (months[m] ||= {})[f.id];
+      if (cur && cur.a === e.a && cur.r === e.r && cur.s === e.s && (cur.k || !e.k)) continue;
+      months[m][f.id] = cur ? { ...e, k: e.k || cur.k } : e;
+      changed.add(m);
     }
-    const [shares, sent] = await Promise.all([db.collection('feeShares').get(), db.collection('siteTransfers').get()]);
-    const earned = shares.docs.reduce((a, d) => a + (d.data().amount - d.data().refunded), 0);
-    const owed = shares.docs.reduce((a, d) => a + d.data().share, 0);
+    for (const m of changed) await db.doc(`siteFees/${m}`).set({ fees: months[m] });
+    const all = Object.values(months).flatMap(x => Object.values(x));
+    const earned = all.reduce((a, e) => a + e.a - e.r, 0), owed = all.reduce((a, e) => a + e.s, 0);
+    const sent = await db.collection('siteTransfers').get();
     let paid = sent.docs.map(d => d.data()).filter(t => t.status === 'paid' || t.status === 'pending').reduce((a, t) => a + t.amount, 0);
     let due = owed - paid, transfer = null, error = '';
     const acct = await shareAccount();
@@ -1175,6 +1187,34 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     await db.doc('jobs/siteSplit').set({ lastRun: now(), earned, owed, paid, due, error });
     return { earned, owed, paid, due, transfer, error };
   }
+  // Rough earnings estimate for the page, from Nightdrive's own records (no Stripe calls): each card sale times the
+  // site's fee for that kind of sale, after any price break. Cash at the door, comps, free tickets and refunds don't count.
+  async function earningsEstimate() {
+    const [tix, orders, bookings, breaks] = await Promise.all([
+      db.collection('tickets').select('price', 'status', 'door', 'paidMethod', 'createdAt', 'artistId', 'artistName').get(),
+      db.collection('orders').select('total', 'status', 'createdAt', 'artistId', 'artistName', 'groupId').get(),
+      db.collection('bookings').select('deposit', 'status', 'createdAt', 'studioId', 'studioName').get(),
+      db.collection('fees').get()]);
+    const brk = Object.fromEntries(breaks.docs.map(d => [d.id, d.data()]));
+    const fee = (kind, key, amount, at) => L.feeFor(amount, L.feePct(kind, brk[key], at));
+    const out = [];
+    for (const d of tix.docs) {
+      const t = d.data(), a = L.cents(t.price), c = L.toMs(t.createdAt);
+      if (!a || t.status === 'refunded' || (t.door && t.paidMethod === 'cash')) continue;
+      out.push({ c, a, f: fee('ticket', t.artistId, a, c), k: t.door ? 'door' : 'ticket', who: t.artistName || 'Seller' });
+    }
+    for (const d of orders.docs) {
+      const o = d.data(), a = L.cents(o.total), c = L.toMs(o.createdAt);
+      if (!a || !['paid', 'shipped'].includes(o.status)) continue;
+      out.push({ c, a, f: fee('merch', o.groupId ? `group_${o.groupId}` : o.artistId, a, c), k: 'merch', who: o.artistName || 'Seller' });
+    }
+    for (const d of bookings.docs) {
+      const b = d.data(), a = L.cents(b.deposit), c = L.toMs(b.createdAt);
+      if (!a || !['confirmed', 'completed'].includes(b.status)) continue;
+      out.push({ c, a, f: fee('booking', b.studioId, a, c), k: 'booking', who: b.studioName || 'Studio' });
+    }
+    return out.filter(e => e.c).sort((x, y) => y.c - x.c);
+  }
   async function splitAccess(user) { return { allowed: isSplitOwner(user) }; }
   async function getSplit(user) {
     requireSplitOwner(user);
@@ -1183,6 +1223,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       groupName: g?.name || 'RMP', payoutReady: !!acct, pct: L.sharePctAt(split, now()), started: split?.history?.[0]?.from || null,
       totals: job ? { earned: job.earned, owed: job.owed, paid: job.paid, due: job.due, lastRun: job.lastRun, error: job.error || '' } : null,
       transfers: sent.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.at - a.at).slice(0, 12),
+      earnings: await earningsEstimate(),
       log: (split?.history || []).slice(-15).reverse(),
     };
   }
@@ -1541,10 +1582,10 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     }
     // 5. "This weekend near you": Thursday 4 PM to Friday noon (Central), a few people per run
     if (budget > 0) out.weekend = await weekendPicks(t, Math.min(8, budget)).catch(e => { console.error('Weekend picks failed', e.message); return 0; });
-    // 6. once a day: RMP's share of the site's earnings
+    // 6. once a day: the site's earnings ledger, and RMP's share of them
     try {
-      const job = await get('jobs/siteSplit'), split = await get('splits/site');
-      if (split?.history?.length && (!job?.lastRun || t - job.lastRun > 23 * 3600e3)) { const r = await syncSiteSplit(); out.splitSent = r.transfer?.amount || 0; }
+      const job = await get('jobs/siteSplit');
+      if (splitOwners && (!job?.lastRun || t - job.lastRun > 23 * 3600e3)) { const r = await syncSiteSplit(); out.splitSent = r.transfer?.amount || 0; }
     } catch (e) { out.splitError = String(e.message || e).slice(0, 200); }
     return out;
   }

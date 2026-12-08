@@ -457,7 +457,7 @@ service cloud.firestore {
     match /splits/{id} {
       allow read, write: if false;
     }
-    match /feeShares/{id} {
+    match /siteFees/{id} {
       allow read, write: if false;
     }
     match /siteTransfers/{id} {

@@ -1301,3 +1301,21 @@ test('site earnings split: only listed owners; RMP gets its share of the site fe
   await h.scheduled();
   assert.equal(stripe.calls.transfers.length, 3);
 });
+
+test('earnings estimate: card sales times the site fee, by kind and seller; cash, comps and refunds left out', async () => {
+  const db = makeDb(), stripe = makeStripe();
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://app.test', now: () => NOW, splitOwners: 'boss@site.test' });
+  const owner = { uid: 'b', email: 'boss@site.test', emailVerified: true };
+  const at = new Date(NOW - 86400e3);
+  db.put('tickets/T1', { price: 2000, status: 'valid', createdAt: at, artistId: 'art1', artistName: 'Nova' });
+  db.put('tickets/T2', { price: 2000, status: 'refunded', createdAt: at, artistId: 'art1', artistName: 'Nova' });
+  db.put('tickets/T3', { price: 1500, status: 'used', door: true, paidMethod: 'card', createdAt: at, artistId: 'art1', artistName: 'Nova' });
+  db.put('tickets/T4', { price: 1500, status: 'used', door: true, paidMethod: 'cash', createdAt: at, artistId: 'art1', artistName: 'Nova' });
+  db.put('tickets/T5', { price: 0, status: 'valid', type: 'vip', createdAt: at, artistId: 'art1', artistName: 'Nova' });
+  db.put('orders/o1', { total: 4000, status: 'shipped', createdAt: at, artistId: 'a2', artistName: 'Kilo' });
+  db.put('orders/o2', { total: 4000, status: 'pending', createdAt: at, artistId: 'a2', artistName: 'Kilo' });
+  db.put('bookings/b1', { deposit: 5000, status: 'confirmed', createdAt: at, studioId: 'stu1', studioName: 'Gold Room' });
+  db.put('fees/a2', { merchPct: 2 });
+  const e = (await h.getSplit(owner)).earnings;
+  assert.deepEqual(e.map(x => [x.k, x.who, x.a, x.f]).sort(), [['booking', 'Gold Room', 5000, 400], ['door', 'Nova', 1500, 90], ['merch', 'Kilo', 4000, 80], ['ticket', 'Nova', 2000, 120]]);
+});

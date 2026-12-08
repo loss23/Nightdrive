@@ -24,10 +24,23 @@ const stripe = {
   checkout: { sessions: { create: async o => { const id = 'cs_' + rid(); db.put(`demo_sessions/${id}`, { ...o, id, uid }); return { id, url: `#/demo-pay/${id}` }; } } },
   refunds: { create: async o => { db.put(`demo_refunds/${rid()}`, o); return { id: 're_' + rid() }; } },
   // the site's earnings split: pretend fees from a few demo sales, a pretend balance, and pretend transfers
-  applicationFees: { list: async () => ({ data: [{ id: 'fee_demo1', amount: 1720, amount_refunded: 0, currency: 'usd', created: Math.ceil(Date.now() / 1000) + 1 }, { id: 'fee_demo2', amount: 540, amount_refunded: 0, currency: 'usd', created: Math.ceil(Date.now() / 1000) + 2 }], has_more: false }) },
+  applicationFees: { list: async () => ({ data: demoFees(), has_more: false }) },
   balance: { retrieve: async () => ({ available: [{ currency: 'usd', amount: 100000 }] }) },
   transfers: { create: async o => ({ id: 'tr_' + rid(), ...o }) },
 };
+// pretend site fees: about six months of sales across the demo sellers, plus one from a moment ago
+function demoFees() {
+  const sellers = ['demo-artist', 'a-kilo', 'a-dune', 'demo-studio', 'demo-coord', 'a-paper', 'a-mo'], kinds = ['ticket', 'ticket', 'ticket', 'merch', 'door', 'booking'];
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const out = [], nowS = Math.floor(Date.now() / 1000);
+  for (let i = 0; i < 70; i++) {
+    const who = sellers[Math.floor(rnd() * sellers.length)], kind = who === 'demo-studio' ? 'booking' : kinds[Math.floor(rnd() * 5)];
+    const amount = Math.round((kind === 'booking' ? 900 + rnd() * 1800 : kind === 'merch' ? 120 + rnd() * 300 : 90 + rnd() * 900));
+    out.push({ id: `fee_demo${i}`, amount, amount_refunded: rnd() < 0.06 ? amount : 0, currency: 'usd', created: nowS - Math.floor(rnd() * 180 * 86400), account: 'acct_' + who, charge: { payment_intent: { metadata: { kind } } } });
+  }
+  out.push({ id: 'fee_demo_new', amount: 1720, amount_refunded: 0, currency: 'usd', created: nowS + 2, account: 'acct_demo-artist', charge: { payment_intent: { metadata: { kind: 'ticket' } } } });
+  return out.sort((a, b) => b.created - a.created);
+}
 // demo: webhooks and Meta calls are pretend, nothing leaves the browser
 const server = makeHandlers({ db, stripe, FieldValue, appUrl: '', adminEmails: 'demo-artist@demo.nightdrive', splitOwners: 'demo-artist@demo.nightdrive', fetch: async () => ({ ok: true, status: 200, text: async () => '' }) });
 
