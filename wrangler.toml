@@ -23,6 +23,9 @@ FIREBASE_PROJECT_ID = "nightdrive-9cf12"
 APP_URL = "https://nightdrive.life"
 # Other sites allowed to call the API, comma separated (localhost is always allowed)
 ALLOWED_ORIGINS = "https://www.nightdrive.life,https://loss23.github.io,https://nightdrive.creynolds1126-2006.workers.dev"
+# Push notifications: the public half of the key pair (the private half is the VAPID_PRIVATE_KEY secret)
+VAPID_PUBLIC_KEY = "BFog77rII0uixTvF8mDluhs8G3YDfFiauLPEQRZFHy-8v2gman-9_4JR6fuq_qJEZGbgI5ZsqVQnM8Q5I_mhuFE"
+VAPID_SUBJECT = "mailto:Remunerativerecords@gmail.com"
 
 # Secrets (set once from the repo root with `npx wrangler secret put NAME`; never commit them):
 #   FIREBASE_SERVICE_ACCOUNT  whole JSON key from Firebase → Project settings → Service accounts
@@ -32,4 +35,4 @@ ALLOWED_ORIGINS = "https://www.nightdrive.life,https://loss23.github.io,https://
 #   META_CAPI_TOKEN           Conversions API access token from Meta Events Manager (optional)
 #   META_TEST_EVENT_CODE      optional, from Events Manager → Test events, while testing
 #   VAPID_PRIVATE_KEY         push notifications: the private half of the key pair (see README → Push notifications)
-# and in [vars] above, once you have the key pair:  VAPID_PUBLIC_KEY = "B…" 
+#   (VAPID_PUBLIC_KEY is in [vars] above)
