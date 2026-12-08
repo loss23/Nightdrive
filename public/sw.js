@@ -5,7 +5,7 @@
 // - Never touches the payment server, Firebase's data, Stripe, Meta or any other site's data: those always
 //   go to the network.
 // VERSION is rewritten by stamp.sh whenever the site changes; old caches are cleared on update.
-const VERSION = '7257f16d2c';
+const VERSION = 'cdbfb7f871';
 const CACHE = `nightdrive-${VERSION}`;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/nightdrive.svg', './icons/app.svg', './icons/app-192.png', './icons/app-512.png', './icons/favicon-32.png', './images/rmp-logo.jpg'];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
@@ -33,9 +33,10 @@ self.addEventListener('fetch', e => {
 
   // the page itself: network first, saved copy when offline
   if (req.mode === 'navigate') {
+    // shared links (/show/<id> …) are the same app with that page's preview tags: only the plain page is kept
+    const plain = new URL('./', self.registration.scope).pathname, isPlain = url.pathname === plain || url.pathname === plain + 'index.html';
     e.respondWith(fetch(req).then(res => {
-      const copy = res.clone();
-      caches.open(CACHE).then(c => c.put('./index.html', copy)).catch(() => {});
+      if (isPlain && res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put('./index.html', copy)).catch(() => {}); }
       return res;
     }).catch(() => caches.match('./index.html').then(r => r || caches.match('./'))));
     return;

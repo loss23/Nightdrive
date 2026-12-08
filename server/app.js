@@ -9,6 +9,7 @@ import { makeFirestore, FieldValue } from './lib/firestore-rest.js';
 import { makeServiceAccountAuth, makeIdTokenVerifier } from './lib/google-auth.js';
 import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
 import { makeWebPush } from './lib/webpush.js';
+import { previewPage, previewImage, PREVIEW_PATH, OG_PATH } from './preview.js';
 
 const ACTIONS = {
   checkout: (h, u, d) => h.checkout(u, d),
@@ -183,4 +184,14 @@ export async function handleRequest(req, env, deps) {
 export async function handleScheduled(env, deps) {
   try { const out = await setup(env, deps).handlers.scheduled(); if (out.reminders || out.expired || out.pushed) console.log('scheduled', JSON.stringify(out)); }
   catch (e) { console.error('Scheduled job failed:', e.message); }
+}
+
+// Link previews: shared links (/show/<id> and so on) and their images (/og/...). Without the service account
+// the page still opens, just with the site's general title and image.
+export function isPreview(pathname) { return PREVIEW_PATH.test(pathname) || OG_PATH.test(pathname); }
+export async function handlePreview(req, env, deps) {
+  let db;
+  try { db = setup(env, deps).db; } catch { db = { doc: () => ({ get: async () => { throw new Error('not configured'); } }) }; }
+  const { pathname } = new URL(req.url);
+  return OG_PATH.test(pathname) ? previewImage(req, { db }) : previewPage(req, { db, assets: env.ASSETS });
 }

@@ -3,7 +3,7 @@
 // quotes, photos, a stage plot and rider, and a booking contact. Printable, shareable at #/epk/:id.
 import { html, $, fmt, toast, busy, spotifyInfo, spotifyPlayer, raw } from '../ui.js';
 import { toMs } from '../logic.js';
-import { field, photoInput, wirePhotos } from './parts.js';
+import { field, photoInput, wirePhotos, appLink } from './parts.js';
 import { stars } from './reviews.js';
 import { qrSvg } from '../qr.js';
 
@@ -12,7 +12,7 @@ const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } ca
 const nice = n => n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 // shortens text at a word boundary, for the printed page
 const clip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length <= n ? t : t.slice(0, t.lastIndexOf(' ', n - 1) > n * .6 ? t.lastIndexOf(' ', n - 1) : n - 1).replace(/[,;:.\s]+$/, '') + '…'; };
-export const epkLink = id => `${location.origin}${location.pathname}#/epk/${id}`;
+export const epkLink = id => appLink(`epk/${id}`);
 
 export async function page(ctx, params, id) {
   const a = await ctx.api.getArtist(id);

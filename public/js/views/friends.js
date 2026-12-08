@@ -2,9 +2,9 @@
 // also ask an artist from their page. Friends can see which shows you've marked as going (only friends).
 import { html, $, $$, fmt, toast, busy, confirmBox, avatar, modal } from '../ui.js';
 import { toMs } from '../logic.js';
-import { empty } from './parts.js';
+import { empty, appLink } from './parts.js';
 
-export const friendLink = token => `${location.origin}${location.pathname}#/friend/${token}`;
+export const friendLink = token => appLink(`friend/${token}`);
 const other = (f, me) => f.members.find(m => m !== me);
 const nameOf = (f, uid) => f.names?.[uid] || 'Nightdrive user';
 export const acceptedIds = (list, me) => list.filter(f => f.status === 'accepted').map(f => other(f, me));

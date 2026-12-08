@@ -202,3 +202,41 @@ test('a banned account (or its email on a new account) is refused at the API', a
   const ok = await call('/api/checkout', { token: await cloud.idToken({ sub: 'u3' }), body: { kind: 'wat' } });
   assert.equal(ok.status, 400); // not banned: reaches the action
 });
+
+test('link previews: shared paths get their own title, description and image, then open the app', async () => {
+  const { describe, metaTags, previewPage, previewImage } = await import('../preview.js');
+  const NOW = Date.parse('2027-03-01T12:00:00Z');
+  const show = { title: 'Static Bloom release night', artistName: 'Nova Reyes', venue: 'The Hideaway', city: 'Chicago', startsAt: NOW + 86400e3, price: 1500, photoURL: 'data:image/png;base64,iVBORw0KGgo=' };
+  const d = describe('show', 's1', show, NOW);
+  assert.equal(d.title, 'Static Bloom release night');
+  assert.match(d.desc, /Nova Reyes at The Hideaway, Chicago\. .*Tickets from \$15\./);
+  assert.equal(d.photo, true);
+  assert.match(describe('show', 's1', { ...show, publishAt: NOW + 86400e3 }, NOW).title, /Something’s coming from Nova Reyes/);
+  assert.equal(describe('show', 's1', { ...show, hidden: true }, NOW), null);
+  assert.equal(describe('artist', 'a', { name: 'X', retired: true }), null);
+  assert.match(describe('friend', 't', { name: 'Jay' }).title, /Jay wants to be friends/);
+  assert.match(metaTags({ title: 'A "quote" <b>', desc: 'd', url: 'u', image: 'i' }), /og:title" content="A &quot;quote&quot; &lt;b&gt;"/);
+  const docs = { 'shows/s1': show };
+  const db = { doc: p => ({ get: async () => ({ exists: !!docs[p], data: () => docs[p] }) }) };
+  const assets = { fetch: async () => new Response('<!doctype html><html><head>\n  <title>Nightdrive: home</title>\n  <meta name="description" content="general">\n</head><body></body></html>') };
+  const page = await (await previewPage(new Request('https://nightdrive.life/show/s1'), { db, assets })).text();
+  assert.match(page, /<base href="\/">/);
+  assert.match(page, /history\.replaceState\(null, '', "\/#\/show\/s1"\)/);
+  assert.match(page, /<title>Static Bloom release night \| Nightdrive<\/title>/);
+  assert.match(page, /og:image" content="https:\/\/nightdrive\.life\/og\/show\/s1"/);
+  assert.ok(!page.includes('general'));
+  // a missing show still opens the app, with the general tags
+  const missing = await (await previewPage(new Request('https://nightdrive.life/show/nope'), { db, assets })).text();
+  assert.match(missing, /<title>Nightdrive: home<\/title>/);
+  assert.match(missing, /"\/#\/show\/nope"/);
+  // the photo as an image file, and the default card when there is none
+  const img = await previewImage(new Request('https://nightdrive.life/og/show/s1'), { db });
+  assert.equal(img.headers.get('Content-Type'), 'image/png');
+  const none = await previewImage(new Request('https://nightdrive.life/og/show/nope'), { db });
+  assert.equal(none.status, 302);
+  assert.match(none.headers.get('Location'), /og-default\.png$/);
+  // the worker routes these paths (no service account: plain page)
+  const ASSETS = assets;
+  const r = await worker.fetch(new Request('https://w.dev/show/s1'), { ASSETS, FIREBASE_PROJECT_ID: 'p' });
+  assert.match(await r.text(), /"\/#\/show\/s1"/);
+});
