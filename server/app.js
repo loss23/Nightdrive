@@ -10,6 +10,7 @@ import { makeServiceAccountAuth, makeIdTokenVerifier } from './lib/google-auth.j
 import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
 import { makeWebPush } from './lib/webpush.js';
 import { previewPage, previewImage, PREVIEW_PATH, OG_PATH } from './preview.js';
+import { EMBED_PATH, embedPage } from './embed.js';
 
 const ACTIONS = {
   checkout: (h, u, d) => h.checkout(u, d),
@@ -195,10 +196,11 @@ export async function handleScheduled(env, deps) {
 
 // Link previews: shared links (/show/<id> and so on) and their images (/og/...). Without the service account
 // the page still opens, just with the site's general title and image.
-export function isPreview(pathname) { return PREVIEW_PATH.test(pathname) || OG_PATH.test(pathname); }
+export function isPreview(pathname) { return PREVIEW_PATH.test(pathname) || OG_PATH.test(pathname) || EMBED_PATH.test(pathname); }
 export async function handlePreview(req, env, deps) {
   let db;
   try { db = setup(env, deps).db; } catch { db = { doc: () => ({ get: async () => { throw new Error('not configured'); } }) }; }
   const { pathname } = new URL(req.url);
+  if (EMBED_PATH.test(pathname)) return embedPage(req, { db });
   return OG_PATH.test(pathname) ? previewImage(req, { db }) : previewPage(req, { db, assets: env.ASSETS });
 }

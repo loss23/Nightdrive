@@ -240,3 +240,31 @@ test('link previews: shared paths get their own title, description and image, th
   const r = await worker.fetch(new Request('https://w.dev/show/s1'), { ASSETS, FIREBASE_PROJECT_ID: 'p' });
   assert.match(await r.text(), /"\/#\/show\/s1"/);
 });
+
+test('ticket widgets: /embed pages can be framed anywhere and link to the show', async () => {
+  const { default: worker } = await import('../worker.js');
+  const { makeDb } = await import('./mockdb.js');
+  const { embedPage, showInfo } = await import('../embed.js');
+  const now = Date.parse('2027-03-01T12:00:00Z');
+  const db = makeDb();
+  db.put('artists/a1', { name: 'Nova' });
+  db.put('shows/s1', { artistId: 'a1', artistName: 'Nova', title: 'Release <night>', venue: 'Hall', city: 'Chicago', startsAt: now + 5 * 86400e3, price: 1500, capacity: 100, sold: 90 });
+  db.put('shows/s2', { artistId: 'a1', title: 'Secret', venue: 'Hall', startsAt: now + 9 * 86400e3, publishAt: now + 86400e3, price: 0 });
+  db.put('shows/s3', { artistId: 'a1', title: 'Old', venue: 'Hall', startsAt: now - 9 * 86400e3, price: 0 });
+  const r = await embedPage(new Request('https://nightdrive.life/embed/show/s1?theme=light'), { db, now });
+  assert.match(r.headers.get('Content-Security-Policy'), /frame-ancestors \*/);
+  assert.equal(r.headers.get('X-Frame-Options'), null);
+  const body = await r.text();
+  assert.match(body, /Release &lt;night&gt;/);
+  assert.match(body, /href="https:\/\/nightdrive.life\/show\/s1" target="_blank"/);
+  assert.match(body, /10 left/);
+  assert.match(body, /#ffffff/);
+  const list = await (await embedPage(new Request('https://nightdrive.life/embed/artist/a1'), { db, now })).text();
+  assert.match(list, /Release/);
+  assert.doesNotMatch(list, /Secret|Old/); // not announced yet, already happened
+  assert.equal(showInfo('s2', db.read('shows/s2'), now), null);
+  assert.equal(showInfo('s1', { ...db.read('shows/s1'), sold: 100 }, now).status, 'out');
+  // the worker sends /embed paths to the widget, not the static files
+  const res = await worker.fetch(new Request('https://nightdrive.life/embed/show/nope'), { ASSETS: { fetch: async () => new Response('static') } });
+  assert.notEqual(await res.text(), 'static');
+});

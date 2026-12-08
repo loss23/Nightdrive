@@ -1604,3 +1604,11 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .teamlist { display: grid; gap: 6px; }
 .teamlist li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--edge); }
 .teamlist select { width: auto; }
+
+/* ---------- ticket widget code (Put tickets on a website) ---------- */
+.embedbox { display: grid; gap: 14px; }
+.embedbox p { margin: 0; }
+.emprev { width: 100%; height: 140px; border: 0; border-radius: var(--r); background: transparent; }
+.emcode { display: grid; gap: 4px; }
+.emcode textarea { font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
+.embedbox .field { flex: 0 0 auto; } .embedbox select { width: auto; min-width: 160px; }

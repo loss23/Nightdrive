@@ -191,7 +191,7 @@ const PRETTY = /^(show|artist|coordinator|media|group|tour|giveaway|epk|friend)\
 const prettyHost = () => /(^|\.)nightdrive\.life$|\.workers\.dev$/.test(location.hostname);
 export const appLink = path => prettyHost() && PRETTY.test(path) ? `${location.origin}/${path}` : `${location.origin}${location.pathname}#/${path}`;
 export const showLink = id => appLink(`show/${id}`);
-async function shareQr({ url, heading, title, sub = '', hint, text, file }) {
+async function shareQr({ url, heading, title, sub = '', hint, text, file, embed = null }) {
   const { qrSvg } = await import('../qr.js');
   const svg = qrSvg(url, { logo: true, label: `QR code for ${title}` });
   const d = modal(html`<div class="sharebox">
@@ -204,10 +204,12 @@ async function shareQr({ url, heading, title, sub = '', hint, text, file }) {
       <button class="btn" id="copyLink">Copy link</button>
       ${navigator.share ? html`<button class="btn ghost" id="nativeShare">Share…</button>` : ''}
       <button class="btn ghost" id="dlQr">Download QR code</button>
+      ${embed ? html`<button class="btn ghost" id="embedBtn">Put tickets on a website</button>` : ''}
       <button class="btn ghost" data-close>Done</button>
     </div></div>`);
   d.querySelector('#shareUrl').onfocus = e => e.target.select();
   d.querySelector('#copyLink').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied.', 'good'); } catch { d.querySelector('#shareUrl').select(); } };
+  d.querySelector('#embedBtn')?.addEventListener('click', () => { d.close(); embedBox({ ...embed, title }); });
   d.querySelector('#nativeShare')?.addEventListener('click', async () => { try { await navigator.share({ title, text, url }); } catch { /* cancelled */ } });
   d.querySelector('#dlQr').onclick = async () => {
     // a big PNG, ready to print: the code on white with room around it
@@ -223,9 +225,51 @@ async function shareQr({ url, heading, title, sub = '', hint, text, file }) {
     document.body.append(a); a.click(); a.remove();
   };
 }
+// Ticket widgets for other websites (served by the Worker at /embed/show/<id> and /embed/artist/<id>).
+const EMBED_ORIGIN = () => prettyHost() ? location.origin : 'https://nightdrive.life';
+export function embedBox({ kind, id, title }) {
+  const o = EMBED_ORIGIN(), opts = { theme: 'dark', limit: 6 };
+  const attrs = () => `data-${kind}="${id}"${opts.theme === 'light' ? ' data-theme="light"' : ''}${kind === 'artist' && opts.limit !== 6 ? ` data-limit="${opts.limit}"` : ''}`;
+  const q = () => [opts.theme === 'light' ? 'theme=light' : '', kind === 'artist' && opts.limit !== 6 ? `limit=${opts.limit}` : ''].filter(Boolean).join('&');
+  const src = () => `${o}/embed/${kind}/${id}${q() ? `?${q()}` : ''}`;
+  const link = `${o}/${kind}/${id}`;
+  const codes = () => ({
+    widget: `<div class="nightdrive-tickets" ${attrs()}></div>\n<script async src="${o}/embed.js"></script>`,
+    iframe: `<iframe src="${src()}" title="${kind === 'show' ? 'Tickets' : 'Upcoming shows'} on Nightdrive" style="width:100%;max-width:640px;height:${kind === 'show' ? 160 : 460}px;border:0" loading="lazy"></iframe>`,
+    button: `<a href="${link}" target="_blank" rel="noopener" style="display:inline-block;padding:12px 22px;border-radius:999px;background:linear-gradient(90deg,#ff4fa3,#a875ff);color:#1a0e26;font:800 16px system-ui,sans-serif;text-decoration:none">Get tickets</a>`,
+  });
+  const d = modal(html`<div class="embedbox">
+    <h2 class="h2 flush">Put tickets on a website</h2>
+    <p class="muted">${kind === 'show' ? `A ticket box for ${title}` : `${title}’s upcoming shows, each with a ticket button`} for your own site, a venue’s site or a blog. It stays up to date, and buying happens on Nightdrive.</p>
+    <div class="row wrap">
+      <label class="field sm"><span class="lbl">Look</span><select id="emTheme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+      ${kind === 'artist' ? html`<label class="field sm"><span class="lbl">Shows to list</span><select id="emLimit">${[3, 6, 10, 20].map(n => html`<option ${n === 6 ? 'selected' : ''}>${n}</option>`)}</select></label>` : ''}
+    </div>
+    ${prettyHost() ? html`<iframe id="emPrev" class="emprev" title="Preview" src="${src()}"></iframe>` : ''}
+    <div class="emcode"><div class="row between"><b>Widget</b><button class="linkish small" data-copy="widget">Copy code</button></div>
+      <p class="hint">Works on most sites. Paste it where the box should go; it sizes itself.</p><textarea readonly rows="3" id="em-widget"></textarea></div>
+    <div class="emcode"><div class="row between"><b>Plain iframe</b><button class="linkish small" data-copy="iframe">Copy code</button></div>
+      <p class="hint">For builders that don’t allow scripts (Squarespace, Wix and Google Sites take an embed block).</p><textarea readonly rows="3" id="em-iframe"></textarea></div>
+    <div class="emcode"><div class="row between"><b>Button only</b><button class="linkish small" data-copy="button">Copy code</button></div>
+      <p class="hint">A Get tickets button that opens ${kind === 'show' ? 'the show' : 'your page'} on Nightdrive. Or just use the link: <a href="${link}" target="_blank" rel="noopener">${link}</a></p><textarea readonly rows="3" id="em-button"></textarea></div>
+    <div class="row end"><button class="btn" data-close>Done</button></div></div>`, { wide: true });
+  const draw = () => {
+    const c = codes();
+    for (const k of Object.keys(c)) d.querySelector(`#em-${k}`).value = c[k];
+    const f = d.querySelector('#emPrev'); if (f && f.src !== src()) f.src = src();
+  };
+  d.querySelector('#emTheme').onchange = e => { opts.theme = e.target.value; draw(); };
+  d.querySelector('#emLimit')?.addEventListener('change', e => { opts.limit = Number(e.target.value); draw(); });
+  d.querySelectorAll('textarea').forEach(t => t.onfocus = () => t.select());
+  d.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => { const t = d.querySelector(`#em-${b.dataset.copy}`); try { await navigator.clipboard.writeText(t.value); toast('Code copied. Paste it into your site.', 'good'); } catch { t.select(); } });
+  // the preview sizes itself like it would on a site
+  const onMsg = e => { const f = d.querySelector('#emPrev'); if (f && e.source === f.contentWindow && e.data?.nightdrive === 'size') f.style.height = `${Math.min(900, e.data.h)}px`; };
+  addEventListener('message', onMsg); d.addEventListener('close', () => removeEventListener('message', onMsg));
+  draw();
+}
 export function shareShow(s) {
   const when = new Date(toMs(s.startsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  return shareQr({ url: showLink(s.id), heading: 'Share this show', title: s.title, sub: `${when}${s.venue ? `, ${s.venue}` : ''}`, text: `${s.title}, ${when}`, file: 'show',
+  return shareQr({ url: showLink(s.id), heading: 'Share this show', title: s.title, sub: `${when}${s.venue ? `, ${s.venue}` : ''}`, text: `${s.title}, ${when}`, file: 'show', embed: { kind: 'show', id: s.id },
     hint: 'Point a phone camera at the code to open the show. Put it on flyers, posters or a screen at the venue.' });
 }
 export function shareTour(t, dates = 0) {
@@ -248,7 +292,7 @@ export function shareProfile(a, id) {
   const media = a.kind === 'media', co = a.kind === 'organizer';
   const what = media ? 'media creator' : co ? 'event coordinator' : a.kind === 'dj' ? 'DJ' : 'artist';
   return shareQr({ url: appLink(`${media ? 'media' : co ? 'coordinator' : 'artist'}/${id}`), heading: `Share this ${what}`, title: a.name, sub: [a.genre, a.hood || a.city].filter(Boolean).join(', '),
-    text: `${a.name} on Nightdrive`, file: 'profile',
+    text: `${a.name} on Nightdrive`, file: 'profile', ...(media ? {} : { embed: { kind: 'artist', id } }),
     hint: media ? 'Point a phone camera at the code to see their work. Put it on business cards or your camera bag.'
       : `Point a phone camera at the code to open the page and follow. Put it on merch tables, flyers or the screen during ${co ? 'your events' : 'your set'}.` });
 }
