@@ -1234,7 +1234,7 @@ html[data-theme=dark] .scene .sun { display: none; }
 html[data-theme=dark] :is(.top, .tabbar) { background: rgba(17, 19, 23, .96); }
 html[data-theme=dark] .tabbar a.main .ico { box-shadow: 0 0 0 5px #111317; }
 html[data-theme=dark] :is(.foot, .foot.slim) { background: #0d0f12; }
-html[data-theme=dark] .hero { padding-bottom: 40px; }
+html[data-theme=dark] .hero { padding-bottom: 20px; }
 html[data-theme=dark] .modal::backdrop { background: rgba(0, 0, 0, .6); }
 
 /* ---------- Light: daytime, white panels, the RMP colours a shade deeper so they read ---------- */
@@ -1426,3 +1426,56 @@ html:where([data-theme]:not([data-theme=synthwave])) .nd-mark { filter: none; }
   .epk .stars .off { color: #ccc !important; }
   .epk-side .card p { overflow-wrap: anywhere; }
 }
+
+/* ---------- cleanup pass ---------- */
+.givecard { gap: 8px; align-content: start; }
+.givetitle { margin: 0; font: 800 19px/1.25 var(--head); }
+.givetitle a { color: var(--text); text-decoration: none; }
+.givetitle a:hover, .givetitle a:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+.giveacts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.buygives:empty { display: none; }
+.buygives { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
+.buygives .givecard { margin: 0; background: transparent; border: 0; padding: 0; box-shadow: none; }
+.buybox .have { margin-bottom: 16px; }
+.buybox .salecd { margin-bottom: 16px; }
+.givesec:has(.givestrip:empty) { display: none; }
+.givesec .givestrip { margin-top: 0; }
+.plain.reviews > li.review { padding: 16px 18px; border: 1px solid var(--line); }
+.review .row.between { align-items: baseline; gap: 12px; }
+/* merch: actions sit at the bottom so a row of cards lines up */
+.item .row.tight, .item .flag { margin-top: auto; padding-top: 8px; }
+.item .iname { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.givestrip .givecard { display: flex; flex-direction: column; margin: 0; }
+.givestrip .giveacts { margin-top: auto; padding-top: 8px; }
+.review .revshow { display: inline-block; margin-top: 4px; color: var(--muted); }
+.review .revacts { margin-top: 8px; }
+/* ticket codes: QR on the left, code and actions beside it */
+.codes { display: grid; gap: 8px; }
+.codes li { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 12px; flex-wrap: nowrap; }
+.codes li > span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.codes li .tkacts { flex-basis: 100%; margin-top: 2px; }
+.pushnudge { padding: 14px 18px; }
+section.card.invites { padding: 18px 22px; }
+section.card.invites { gap: 4px; }
+section.card.invites ul { margin: 0; }
+section.card.invites li:last-child { padding-bottom: 0; }
+/* upcoming and past shows line up column for column (desktop; phones get stacked rows) */
+@media (min-width: 761px) {
+.tbl.showtbl { table-layout: fixed; width: 100%; min-width: 760px; }
+.showtbl :is(th, td):nth-child(1) { width: 130px; }
+.showtbl :is(th, td):nth-child(3) { width: 80px; }
+.showtbl :is(th, td):nth-child(4) { width: 100px; }
+.showtbl :is(th, td):nth-child(5) { width: 90px; }
+.showtbl :is(th, td):nth-child(6) { width: 380px; text-align: right; white-space: normal; }
+.showtbl td:nth-child(2) a { overflow-wrap: anywhere; }
+}
+.invites .plain li { border-bottom: 0; }
+.invites .plain li:first-child { border-top: 0; padding-top: 0; }
+@media (max-width: 560px) {
+  .codes li { grid-template-columns: 52px minmax(0, 1fr); gap: 10px; padding: 8px; }
+  .codes .qr { width: 52px; height: 52px; }
+  .codes code { font-size: 15px; white-space: nowrap; letter-spacing: 1px; }
+  .codes li .tkacts { font-size: 14px; }
+}
+html[data-theme] .buygives .givecard, .buygives .givecard { border: 0; box-shadow: none; background: transparent; padding: 0; border-radius: 0; }
+html[data-theme] .buygives .givecard::before { display: none; }

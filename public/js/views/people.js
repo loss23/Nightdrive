@@ -129,7 +129,7 @@ export async function coordinator(ctx, params, id) {
         <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
         <p class="ameta">${['Event coordinator', a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}</p>
         <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming event', 'upcoming events')}${past.length ? stat(past.length, 'past event', 'past events') : ''}</ul>
-        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${a.kind !== 'organizer' ? html`<a class="btn ghost" href="#/epk/${id}">Press kit</a>` : ''}${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
+        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
       </div>
     </header>
 
@@ -185,7 +185,7 @@ export async function artist(ctx, params, id) {
         <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
         <p class="ameta">${[kindLabel(a), a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}${isRmp(a.name) ? html`<a class="rmpbadge" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP</a>` : ''}</p>
         <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming show', 'upcoming shows')}${played ? stat(played, 'show played', 'shows played') : ''}</ul>
-        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
+        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button><a class="btn ghost" href="#/epk/${id}">Press kit</a>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
       </div>
     </header>
 
@@ -195,12 +195,12 @@ export async function artist(ctx, params, id) {
       ${sp ? html`<div class="listen">${spotifyPlayer(sp, `${a.name} on Spotify`)}</div>` : ''}
     </section>` : own ? html`<p class="note">Add a bio, links and your Spotify in <a href="#/dash?tab=profile">your profile</a>.</p>` : ''}
 
-    <div id="gives" class="givestrip"></div>
     <h2 class="h2">Shows</h2>
     ${guestShows.length ? html`<h3 class="h3 subhead">Also performing at</h3>${stubList(guestShows)}${upcoming.length ? html`<h3 class="h3 subhead">Hosting</h3>` : ''}` : ''}
     ${upcoming.length ? stubList(upcoming, { hideArtist: true })
       : guestShows.length ? '' : empty(own ? 'You have no upcoming shows.' : 'No shows on the calendar right now.', own ? html`<a class="btn" href="#/dash?tab=shows&new=1">Add a show</a>` : '')}
 
+    <section class="givesec" aria-label="Giveaways"><h2 class="h2">Giveaways</h2><div id="gives" class="givestrip"></div></section>
     ${merchSection({ items: forSale, shop, own, ownHint: html`<a class="btn" href="#/dash?tab=merch">Add merch</a>` })}
     <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
   </section>`);

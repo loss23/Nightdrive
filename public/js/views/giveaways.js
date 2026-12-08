@@ -20,13 +20,13 @@ export async function giveawayCards(ctx, box, { field: f, id, showIds = null }) 
     const mine = ctx.user && g.hostId === ctx.user.uid, won = g.status === 'drawn' && (g.winnerList || []).some(w => w.uid === ctx.user?.uid);
     return html`<div class="card givecard">
       ${g.photoURL ? html`<img src="${g.photoURL}" alt="" class="giveimg">` : ''}
-      <p class="lbl">${g.status === 'drawn' ? 'Giveaway: winners drawn' : 'Giveaway'}</p>
-      <h3 class="h3 flush"><a href="#/giveaway/${g.id}">Win ${prize(g).replace(/^A /, 'a ')}</a></h3>
-      ${g.details ? html`<p class="small">${g.details}</p>` : ''}
-      ${g.status === 'open' ? html`<p class="small muted">${winnersText(g)}. Closes ${shortWhen(g.endsAt)}.</p><div class="countdown sm" data-cd="${toMs(g.endsAt)}" role="timer"></div>
-        ${mine ? html`<a class="btn ghost sm" href="#/dash?tab=giveaways">Manage</a>` : entries[i] ? html`<p class="good small">You’re entered. Good luck.</p><button class="linkish small" data-leave="${g.id}">Take my name out</button>` : html`<button class="btn sm" data-enter="${i}">Enter the giveaway</button>`}`
+      <p class="lbl">${g.status === 'drawn' ? 'Giveaway, winners drawn' : 'Giveaway'}</p>
+      <h3 class="givetitle"><a href="#/giveaway/${g.id}">Win ${prize(g).replace(/^A /, 'a ')}</a></h3>
+      ${g.status === 'open' ? html`${g.details ? html`<p class="small">${g.details}</p>` : ''}<p class="small muted">${winnersText(g)}. Closes ${shortWhen(g.endsAt)}.</p>
+        ${entries[i] ? html`<p class="good small">You’re entered. Good luck.</p>` : ''}
+        <div class="giveacts">${mine ? html`<a class="btn ghost sm" href="#/dash?tab=giveaways">Manage</a>` : entries[i] ? html`<button class="btn ghost sm" data-leave="${g.id}">Take my name out</button>` : html`<button class="btn sm" data-enter="${i}">Enter</button>`}
+          <button class="btn ghost sm" data-sharegive="${i}">Share</button></div>`
         : html`<p class="small">${won ? html`<b class="good">You won!</b> ${g.kind === 'tickets' ? html`Your tickets are in <a href="#/me?tab=tickets">My stuff</a>.` : 'The host will be in touch to send your prize.'}` : `Winners: ${(g.winnerList || []).map(w => w.name || 'a fan').join(', ') || 'none'}`}</p>`}
-      ${g.status === 'open' ? html`<button class="linkish small" data-sharegive="${i}">Share</button>` : ''}
     </div>`; })}`);
   $$('[data-sharegive]', box).forEach(b => b.onclick = () => shareGiveaway(list[+b.dataset.sharegive]));
   $$('[data-cd]', box).forEach(el => liveCountdown(el, Number(el.dataset.cd)));

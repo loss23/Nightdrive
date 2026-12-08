@@ -31,16 +31,18 @@ function countdown(t) {
 function rmpBanner(shows) {
   const s = nextRmpShow(shows);
   if (!s) return '';
-  const left = s.capacity ? Math.max(0, s.capacity - (s.sold || 0)) : null;
+  const left = showLeft(s);
+  // the price a fan pays right now (early bird included), lowest across ticket types
+  const now = Math.min(...tiersOf(s).map(t => priceNow(s, t).price));
   return html`<a class="rmpban" href="#/show/${s.id}" aria-label="Next RMP show: ${s.title}, ${fmt.date(s.startsAt)}. Get tickets">
     <span class="rb-art ${s.photoURL ? 'has-img' : ''}">${s.photoURL ? html`<img src="${s.photoURL}" alt="" loading="eager" decoding="async">`
-      : html`<span class="rb-date"><span>${fmt.mon(s.startsAt)}</span><b>${fmt.dnum(s.startsAt)}</b><span>${fmt.day(s.startsAt)}</span></span>`}</span>
+      : html`<span class="rb-date"><span>${fmt.day(s.startsAt)}</span><b>${fmt.dnum(s.startsAt)}</b><span>${fmt.mon(s.startsAt)}</span></span>`}</span>
     <span class="rb-body">
       <span class="rb-kick"><img src="images/rmp-logo.jpg" alt="" width="22" height="22">Next RMP show<span class="rb-when">${countdown(s.startsAt)}</span></span>
       <span class="rb-title">${s.title}</span>
       <span class="rb-meta">${hostName(s)}, ${fmt.date(s.startsAt)} at ${fmt.time(s.startsAt)}</span>
       <span class="rb-meta">${s.venue}${s.city ? `, ${s.city}` : ''}${agesBadge(s.ages, 'sm')}</span>
-      <span class="rb-cta"><span class="btn">${left === 0 ? 'See the show' : s.price ? `Get tickets, ${money(s.price)}` : 'Get free tickets'}</span>${left != null && left > 0 && left <= 25 ? html`<span class="rb-left">Only ${left} left</span>` : ''}</span>
+      <span class="rb-cta"><span class="btn">${left === 0 ? 'See the show' : now > 0 ? `Get tickets${(s.tiers || []).length > 1 ? ' from' : ','} ${money(now)}` : 'Get free tickets'}</span>${left != null && left > 0 && left <= 25 ? html`<span class="rb-left">Only ${left} left</span>` : ''}</span>
     </span>
   </a>`;
 }
@@ -281,7 +283,6 @@ export async function show(ctx, params, id) {
           : sale.state === 'presale' ? html`<div class="salecd presale"><p class="lbl">Presale now. General sale in</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${sale.mode === 'code' ? 'Enter the presale code to buy now.' : `For people who follow ${hostName(s)}.`}</p></div>`
           : html`<div class="salecd quiet"><p class="lbl">Show starts in</p><div class="countdown" id="cd" role="timer"></div></div>`) : ''}
         ${hold && canBuy ? html`<p class="alert good">A spot opened up for you. ${hold.qty > 1 ? `${hold.qty} tickets are` : 'A ticket is'} held until ${fmt.time(hold.until)}.</p>` : ''}
-        <div id="gives"></div>
         ${s.ages && canBuy ? html`<p class="agenote">${agesBadge(s.ages)} This show is ${s.ages === '21+' ? '21 and over' : '18 and over'}. You’ll need a photo ID at the door.</p>` : ''}
         ${canBuy ? html`<form id="buy">
             ${custom ? html`<fieldset class="tierpick"><legend class="lbl">Ticket type</legend>${tiers.map(t => { const tl = tierLeft(s, t); return html`<label class="tieropt ${tl === 0 ? 'out' : ''}"><input type="radio" name="tier" value="${t.id}" ${t.id === firstOpen.id ? 'checked' : ''} ${tl === 0 ? 'disabled' : ''}>
@@ -301,6 +302,7 @@ export async function show(ctx, params, id) {
           </form>`
         : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : waitingOnGroup ? `Tickets go on sale soon. ${hostName(s)} is finishing its payout setup.` : sale.state === 'soon' ? 'Check back when the countdown ends.' : capLeft <= 0 ? `You have the most tickets allowed per person (${s.maxPerPerson}).` : 'Sold out.'}</p>
           ${!past && s.status !== 'cancelled' && !waitingOnGroup && sale.state !== 'soon' && capLeft > 0 && s.waitlist !== false ? html`<div id="wait" class="waitbox"></div>` : ''}`}
+        <div id="gives" class="buygives"></div>
       </aside>
     </div>
   </article>`);

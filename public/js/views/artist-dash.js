@@ -117,8 +117,8 @@ async function shows(ctx, params) {
       ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">${w.addShow}</a></div>`}
       <h2 class="h2">Upcoming${co ? ' events' : ''}</h2>
       ${co ? (up.length ? html`<ul class="evlist">${up.map(evCard)}</ul>` : empty('No upcoming events.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add an event</a>`))
-        : up.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>${w.Show}</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
-      ${past.length ? html`<h2 class="h2">Past${co ? ' events' : ''}</h2>${co ? html`<ul class="plain evpast">${past.map(s => html`<li><a href="#/show/${s.id}">${s.title}</a><span class="small muted">${fmt.date(s.startsAt)}, ${s.sold || 0} ticket${s.sold === 1 ? '' : 's'}${s.status === 'cancelled' ? ', cancelled' : ''}</span><button class="linkish small" data-share="${s.id}">Share</button></li>`)}</ul>` : html`<div class="tblwrap"><table class="tbl"><tbody>${past.map(row)}</tbody></table></div>`}` : ''}`,
+        : up.length ? html`<div class="tblwrap"><table class="tbl showtbl"><thead><tr><th>When</th><th>${w.Show}</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
+      ${past.length ? html`<h2 class="h2">Past${co ? ' events' : ''}</h2>${co ? html`<ul class="plain evpast">${past.map(s => html`<li><a href="#/show/${s.id}">${s.title}</a><span class="small muted">${fmt.date(s.startsAt)}, ${s.sold || 0} ticket${s.sold === 1 ? '' : 's'}${s.status === 'cancelled' ? ', cancelled' : ''}</span><button class="linkish small" data-share="${s.id}">Share</button></li>`)}</ul>` : html`<div class="tblwrap"><table class="tbl showtbl"><tbody>${past.map(row)}</tbody></table></div>`}` : ''}`,
     wire(root) {
       $$('[data-acc],[data-dec]', root).forEach(b => b.onclick = () => busy(b, async () => {
         const accept = !!b.dataset.acc;

@@ -10,10 +10,10 @@ export const ratingSummary = list => list.length ? html`<span class="ratesum">${
 function reviewItem(r, { canReply, canDelete, showTitle = false }) {
   return html`<li class="review" data-id="${r.id}">
     <div class="row between"><span>${stars(r.rating)} <b>${r.name || 'Fan'}</b></span><span class="small muted">${fmt.date(r.at || r.createdAt)}</span></div>
-    ${showTitle ? html`<a class="small" href="#/show/${r.showId}">${r.showTitle}</a>` : ''}
+    ${showTitle ? html`<a class="small revshow" href="#/show/${r.showId}">${r.showTitle}</a>` : ''}
     ${r.text ? html`<p class="prose">${r.text}</p>` : ''}
     ${r.reply ? html`<p class="reply"><span class="lbl">Reply from the host</span>${r.reply}</p>` : ''}
-    <div class="row">${canReply && !r.reply ? html`<button class="linkish small" data-reply="${r.id}">Reply</button>` : ''}${canDelete(r) ? html`<button class="linkish small" data-delrev="${r.id}">Delete</button>` : ''}</div>
+    ${(canReply && !r.reply) || canDelete(r) ? html`<div class="row revacts">${canReply && !r.reply ? html`<button class="linkish small" data-reply="${r.id}">Reply</button>` : ''}${canDelete(r) ? html`<button class="linkish small" data-delrev="${r.id}">Delete</button>` : ''}</div>` : ''}
   </li>`;
 }
 
