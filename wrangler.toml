@@ -13,6 +13,10 @@ enabled = true
 directory = "./public"
 binding = "ASSETS"
 
+# Every 5 minutes: show reminders, expired waitlist holds, queued push notifications
+[triggers]
+crons = ["*/5 * * * *"]
+
 [vars]
 FIREBASE_PROJECT_ID = "nightdrive-9cf12"
 # Where Stripe sends people back after checkout
@@ -27,3 +31,5 @@ ALLOWED_ORIGINS = "https://www.nightdrive.life,https://loss23.github.io,https://
 #   META_PIXEL_ID             Meta Pixel (dataset) ID, optional: turns on server-side ad events with META_CAPI_TOKEN
 #   META_CAPI_TOKEN           Conversions API access token from Meta Events Manager (optional)
 #   META_TEST_EVENT_CODE      optional, from Events Manager → Test events, while testing
+#   VAPID_PRIVATE_KEY         push notifications: the private half of the key pair (see README → Push notifications)
+# and in [vars] above, once you have the key pair:  VAPID_PUBLIC_KEY = "B…" 

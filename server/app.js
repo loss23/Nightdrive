@@ -8,6 +8,7 @@ import { makeHandlers } from './handlers.js';
 import { makeFirestore, FieldValue } from './lib/firestore-rest.js';
 import { makeServiceAccountAuth, makeIdTokenVerifier } from './lib/google-auth.js';
 import { makeStripe, verifyWebhook } from './lib/stripe-lite.js';
+import { makeWebPush } from './lib/webpush.js';
 
 const ACTIONS = {
   checkout: (h, u, d) => h.checkout(u, d),
@@ -40,13 +41,19 @@ const ACTIONS = {
   claimTransfer: (h, u, d) => h.claimTransfer(u, d),
   postReview: (h, u, d) => h.postReview(u, d),
   messageFans: (h, u, d) => h.messageFans(u, d),
+  testPush: (h, u) => h.testPush(u),
+  joinWaitlist: (h, u, d) => h.joinWaitlist(u, d),
+  leaveWaitlist: (h, u, d) => h.leaveWaitlist(u, d),
+  offerWaitlist: (h, u, d) => h.offerWaitlist(u, d),
 };
+// actions anyone can call without signing in
+const PUBLIC = { pushConfig: h => h.pushConfig() };
 const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found': 404, 'permission-denied': 403, unauthenticated: 401, 'resource-exhausted': 429 };
 
 // Built once per Worker instance and reused across requests.
 let cached = null;
 export function setup(env, deps = {}) {
-  const key = [env.FIREBASE_PROJECT_ID, env.APP_URL, env.STRIPE_SECRET_KEY?.slice(-6), env.ADMIN_EMAILS, env.META_PIXEL_ID, env.META_CAPI_TOKEN?.slice(-6)].join('|');
+  const key = [env.FIREBASE_PROJECT_ID, env.APP_URL, env.STRIPE_SECRET_KEY?.slice(-6), env.ADMIN_EMAILS, env.META_PIXEL_ID, env.META_CAPI_TOKEN?.slice(-6), env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY?.slice(-4)].join('|');
   if (cached?.key === key && !deps.fetch) return cached;
   const f = deps.fetch || fetch;
   const getToken = makeServiceAccountAuth(env.FIREBASE_SERVICE_ACCOUNT, { fetch: f });
@@ -82,7 +89,9 @@ export function setup(env, deps = {}) {
       if (!r.ok) throw new Error(`Meta returned ${r.status}: ${(await r.text()).slice(0, 200)}`);
     },
   } : null;
-  const handlers = makeHandlers({ db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '', listAuthUsers, deleteAuthUser, meta, fetch: f });
+  // Web push: VAPID_PUBLIC_KEY is a var, VAPID_PRIVATE_KEY a secret. Without both, notifications are just off.
+  const push = makeWebPush({ publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || 'mailto:admin@nightdrive.life', fetch: f, now: deps.now });
+  const handlers = makeHandlers({ push, db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '', listAuthUsers, deleteAuthUser, meta, fetch: f });
   const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
   cached = { key, handlers, verify, db, stripe };
   return cached;
@@ -111,7 +120,7 @@ export async function handleRequest(req, env, deps) {
       // Health check: says which settings are present (never their values).
       const has = k => !!String(env[k] || '').trim();
       const out = { ok: true, service: 'nightdrive-api', project: env.FIREBASE_PROJECT_ID || null,
-        configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET') },
+        configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET'), push: has('VAPID_PUBLIC_KEY') && has('VAPID_PRIVATE_KEY') },
         stripeMode: /^sk_live_/.test(env.STRIPE_SECRET_KEY || '') ? 'live' : /^sk_test_/.test(env.STRIPE_SECRET_KEY || '') ? 'test' : null };
       // ?deep=1 also tries one Firestore read and one Stripe call, reporting only whether they worked.
       if (url.searchParams.get('deep') === '1') {
@@ -142,6 +151,7 @@ export async function handleRequest(req, env, deps) {
     }
 
     const m = url.pathname.match(/^\/api\/([A-Za-z]+)$/);
+    if (m && PUBLIC[m[1]]) return json(await PUBLIC[m[1]](app.handlers), 200, cors);
     const action = m && ACTIONS[m[1]];
     if (!action) return json({ error: { message: 'Not found' } }, 404, cors);
     try {
@@ -165,4 +175,10 @@ export async function handleRequest(req, env, deps) {
       return json({ error: { code: 'internal', message: 'Something went wrong. Try again.' } }, 500, cors);
     }
   }
+}
+
+// Cron (wrangler.toml [triggers]): reminders, expired waitlist holds and queued pushes.
+export async function handleScheduled(env, deps) {
+  try { const out = await setup(env, deps).handlers.scheduled(); if (out.reminders || out.expired || out.pushed) console.log('scheduled', JSON.stringify(out)); }
+  catch (e) { console.error('Scheduled job failed:', e.message); }
 }

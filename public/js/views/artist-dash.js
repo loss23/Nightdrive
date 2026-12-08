@@ -5,8 +5,10 @@ import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFe
 import { scanPanel, doorTab } from './door.js';
 import { deskTab as giveDesk } from './giveaways.js';
 import { salesTab, messagesTab } from './sales.js';
+import { setTimesEditor, wireSetTimes, readSetTimes } from './settimes.js';
+import { deskTab as epkDesk } from './epk.js';
 
-const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile']];
+const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile'], ['epk', 'Press kit']];
 // event coordinators: the desk is about events; no studio sessions tab
 const CO_TABS = [['shows', 'Events'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['giveaways', 'Giveaways'], ['data', 'Tracking'], ['profile', 'Profile']];
 const W = ctx => isCoordinator(ctx.artist) ? { show: 'event', Show: 'Event', shows: 'events', Shows: 'Events', addShow: 'Add an event' } : { show: 'show', Show: 'Show', shows: 'shows', Shows: 'Shows', addShow: 'Add a show' };
@@ -15,8 +17,8 @@ export async function dash(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.artist) { ctx.go('#/welcome?add=artist'); return; }
   // coordinators' desk is events only: merch and studio sessions are artist tools
-  const tab = isCoordinator(ctx.artist) && ['merch', 'sessions'].includes(params.tab) ? 'shows' : params.tab || 'shows';
-  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData, giveaways: giveDesk, sales: salesTab, messages: messagesTab }[tab] || shows;
+  const tab = isCoordinator(ctx.artist) && ['merch', 'sessions', 'epk'].includes(params.tab) ? 'shows' : params.tab || 'shows';
+  const view = { stats, shows, guests, checkin, door: doorTab, merch, sessions, profile, data: salesData, giveaways: giveDesk, sales: salesTab, messages: messagesTab, epk: epkDesk }[tab] || shows;
   const body = await view(ctx, params);
   if (ctx.stale()) return;
   const a = ctx.artist;
@@ -196,8 +198,11 @@ function showForm(s, ctx) {
       </div>
       <label class="check"><input type="checkbox" name="transfers" ${s.noTransfers ? '' : 'checked'}> Let fans send their tickets to friends</label>
       <p class="hint">A sent ticket gets a new code, so the old one stops working at the door.</p>
+      <label class="check"><input type="checkbox" name="waitlist" ${s.waitlist === false ? '' : 'checked'}> Waitlist when it sells out</label>
+      <p class="hint">Fans can join a list once it’s sold out. When tickets free up, offer them from the Sales tab.</p>
       ${feeHint('ticket', ctx.feeBreak)}
     </fieldset>
+    <div class="card">${setTimesEditor(s)}</div>
     <fieldset class="card doorset"><legend class="lbl">Promo codes</legend>
       <div id="promoRows"></div>
       <button type="button" class="btn ghost sm" id="addPromo">Add a promo code</button>
@@ -298,6 +303,7 @@ function wireShowForm(ctx, s, root) {
   let hadPromos = false;
   const addPromo = (p, used) => { if ($$('.promorow', f).length >= MAX_PROMOS) return toast(`Up to ${MAX_PROMOS} promo codes.`); $('#promoRows', f).insertAdjacentHTML('beforeend', String(promoRow(p, used))); };
   $('#addPromo', f).onclick = () => addPromo();
+  wireSetTimes(f);
   $('#promoRows', f).addEventListener('click', e => { if (e.target.matches('[data-rmtier]')) e.target.closest('.promorow').remove(); });
   if (s.id) ctx.api.getSecrets(s.id).then(sec => {
     if (sec.presaleCode && !f.presaleCode.value) f.presaleCode.value = sec.presaleCode;
@@ -333,7 +339,7 @@ function wireShowForm(ctx, s, root) {
       if (earlyUntil && earlyUntil >= startsAt) throw new Error('Early-bird pricing has to end before the show starts.');
       const promos = readPromos(f);
       const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor, tiers, maxPerPerson, publishAt, onSaleAt, presaleAt, presaleMode,
-        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, noTransfers: v.transfers !== 'on' };
+        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, noTransfers: v.transfers !== 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt) };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });

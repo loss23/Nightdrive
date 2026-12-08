@@ -6,7 +6,7 @@ import * as L from './logic.js';
 
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
 
-export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', listAuthUsers = null, deleteAuthUser = null, meta = null, fetch: fx = globalThis.fetch }) {
+export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', listAuthUsers = null, deleteAuthUser = null, meta = null, fetch: fx = globalThis.fetch }) {
   const inc = n => FieldValue.increment(n);
   const ts = () => FieldValue.serverTimestamp();
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
@@ -286,12 +286,12 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     if (data.payAtDoor) {
       // reserve now, pay at the door: tickets hold a spot and carry what's owed
       if (!show.payAtDoor) fail('failed-precondition', 'This show doesn’t take reservations to pay at the door.');
-      const r = L.ticketQuote(show, qty, now(), true, tierId, promo);
+      const r = L.ticketQuote(show, qty, now(), true, tierId, promo, user.uid);
       if (r.error) fail('failed-precondition', r.error);
       if (!r.unit) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit }) };
       return { reserved: true, due: r.total, codes: await issueTickets({ showId, qty, unit: 0, due: r.unit, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit }) };
     }
-    const q = L.ticketQuote(show, qty, now(), false, tierId, promo);
+    const q = L.ticketQuote(show, qty, now(), false, tierId, promo, user.uid);
     if (q.error) fail('failed-precondition', q.error);
     if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: q.tier, early: q.early, promo: q.promo, listUnit: q.listUnit }) };
     // a group's event is paid only into the group's payout account
@@ -351,7 +351,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     qty = Number(qty);
     const p = await promoFor(showId, promoCode, qty);
     if (!p) fail('invalid-argument', 'Enter a promo code.');
-    const q = L.ticketQuote(show, qty, now(), !!payAtDoor, tier, p);
+    const q = L.ticketQuote(show, qty, now(), !!payAtDoor, tier, p, user.uid);
     if (q.error) fail('failed-precondition', q.error);
     return { code: p.code, label: L.promoLabel(p), type: p.type, amount: p.amount, unit: q.unit, total: q.total, listUnit: q.listUnit, early: q.early };
   }
@@ -369,7 +369,8 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       const show = s.data();
       const sec = promo ? await tx.get(secRef) : null;
       if (show.status === 'cancelled') return false;
-      if (show.capacity && (show.sold || 0) + qty > show.capacity) return false;
+      // waitlist holds for other people count, except when an order was already paid for
+      if (show.capacity && (show.sold || 0) + qty + (sessionId ? 0 : L.heldFor(show, now(), user?.uid)) > show.capacity) return false;
       // shows without ticket types of their own sell plain tickets (no type on the ticket)
       const custom = Array.isArray(show.tiers) && show.tiers.length > 0;
       const t = tier && custom ? L.findTier(show, tier.id) : null;
@@ -396,7 +397,9 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       const cash = door?.method === 'cash';
       tx.update(showRef, { sold: inc(qty), ...(cash ? { doorCash: inc(unit * qty) } : { gross: inc(unit * qty) }), ...(door ? { checkedIn: inc(qty), doorSold: inc(qty) } : {}),
         ...(t ? { tierSold: { ...(show.tierSold || {}), [t.id]: ((show.tierSold || {})[t.id] || 0) + qty } } : {}),
-        ...(early ? { earlySold: { ...(show.earlySold || {}), [t?.id || L.GA]: ((show.earlySold || {})[t?.id || L.GA] || 0) + qty } } : {}) });
+        ...(early ? { earlySold: { ...(show.earlySold || {}), [t?.id || L.GA]: ((show.earlySold || {})[t?.id || L.GA] || 0) + qty } } : {}),
+        // a waitlist hold is used up once its person buys
+        ...(user?.uid && (show.holds || {})[user.uid] ? { holds: Object.fromEntries(Object.entries(show.holds).filter(([u]) => u !== user.uid)) } : {}) });
       if (sec?.exists) { const used = sec.data().promoUsed || {}; tx.update(secRef, { promoUsed: { ...used, [promo]: (used[promo] || 0) + qty } }); }
       return true;
     });
@@ -686,6 +689,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       if (t.paymentIntent && !refunded.has(t.paymentIntent)) { await refund(t.paymentIntent, t.stripeAccount || fallbackAcct); refunded.add(t.paymentIntent); }
       await d.ref.update({ status: 'refunded' });
     }
+    await notify(tickets.docs.map(d => d.data().fanId), { title: `Cancelled: ${show.title}`, body: 'The host cancelled this show. Paid tickets are being refunded to your card.', url: '/#/me', kind: 'cancel' });
     if (show.hostKind === 'organizer') await deliver(show.artistId, 'event.cancelled', async () => ({ event: eventInfo({ ...show, id: showId }), refunded_payments: refunded.size, tickets_refunded: tickets.size }));
     return { refundedPayments: refunded.size, tickets: tickets.size };
   }
@@ -1092,6 +1096,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       winners.push({ uid: e.uid, name: e.name || '' });
     }
     await ref.update({ status: 'drawn', drawnAt: ts(), winnerList: winners, entryCount: entries.length });
+    await notify(winners.map(w => w.uid), { title: 'You won!', body: `You won ${g.kind === 'merch' ? g.itemName || 'the merch giveaway' : g.showTitle ? `tickets to ${g.showTitle}` : 'the giveaway'}${g.hostName ? ` from ${g.hostName}` : ''}.`, url: `/#/giveaway/${giveawayId}`, kind: 'giveaway', tag: `give-${giveawayId}` });
     return { winners, entries: entries.length };
   }
 
@@ -1160,6 +1165,7 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
       return true;
     });
     if (!ok) fail('failed-precondition', 'This ticket can’t be claimed anymore. It may have been used or refunded.');
+    await notify([tr.fromUid], { title: 'Your ticket was claimed', body: `${user.name || 'Your friend'} claimed the ticket you sent for ${tr.showTitle || 'the show'}.`, url: '/#/me', kind: 'transfer' });
     return { code: newCode, showId: tr.showId };
   }
 
@@ -1212,7 +1218,142 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     if (!to.length) fail('failed-precondition', audience === 'tickets' ? 'Nobody has a ticket to this show yet.' : group ? `Nobody follows ${group.name} yet.` : 'Nobody follows you yet.');
     const ref = db.collection('messages').doc();
     await ref.set({ fromId: user.uid, fromName: group ? group.name : me.name || '', ...(group ? { groupId } : {}), audience, showId: show ? showId : '', showTitle: show?.title || '', title, body, to, count: to.length, at: now(), createdAt: ts() });
+    await notify(to, { title: `${group ? group.name : me.name || 'Nightdrive'}: ${title}`, body, url: '/#/me?tab=updates', kind: 'message', tag: `msg-${ref.id}` });
     return { sent: to.length, id: ref.id };
+  }
+
+  // ── Push notifications ────────────────────────────────────────────────────────
+  // notify(): sends a web push to each person's devices. Up to PUSH_INLINE people are sent right away;
+  // bigger audiences go in a pushJobs doc that the scheduled job works through a batch at a time
+  // (the free Worker plan allows about 50 outgoing requests per run).
+  const PUSH_INLINE = 8, PUSH_BATCH = 30;
+  async function pushTo(uids, msg, budget = PUSH_BATCH) {
+    if (!push || !db.getAll || !uids.length) return 0;
+    const snaps = await db.getAll(uids.map(u => `pushSubs/${u}`));
+    let sent = 0;
+    for (const s of snaps) {
+      if (!s.exists) continue;
+      const d = s.data(), subs = d.subs || [];
+      if (msg.kind === 'reminder' && d.reminders === false) continue;
+      const keep = [];
+      for (const sub of subs) {
+        if (sent >= budget) { keep.push(sub); continue; }
+        sent++;
+        const status = await push.send(sub, msg).catch(() => 0);
+        // 404/410: the browser unsubscribed, so forget that device
+        if (status !== 404 && status !== 410) keep.push(sub);
+      }
+      if (keep.length !== subs.length) await s.ref.update({ subs: keep }).catch(() => {});
+    }
+    return sent;
+  }
+  async function notify(uids, msg) {
+    uids = [...new Set(uids.filter(Boolean))];
+    if (!push || !uids.length) return;
+    msg = { title: String(msg.title || 'Nightdrive').slice(0, 100), body: String(msg.body || '').slice(0, 240), url: msg.url || '/', kind: msg.kind || 'update', tag: msg.tag || '' };
+    try {
+      if (uids.length <= PUSH_INLINE) await pushTo(uids, msg);
+      else await db.collection('pushJobs').doc().set({ uids, msg, next: 0, at: now() });
+    } catch (e) { console.error('push', e?.message || e); }
+  }
+  // the browser needs the public key to subscribe
+  async function pushConfig() { return { publicKey: push?.publicKey || '' }; }
+  async function testPush(user) {
+    if (!push) fail('failed-precondition', 'Notifications aren’t set up on this server yet.');
+    const n = await pushTo([user.uid], { title: 'Notifications are on', body: 'You’ll hear about your shows here.', url: '/#/me', kind: 'test' });
+    if (!n) fail('failed-precondition', 'This device isn’t subscribed. Turn notifications on first.');
+    return { sent: n };
+  }
+
+  // Scheduled job (every few minutes): show reminders the day before, waitlist holds that ran out, and queued pushes.
+  async function scheduled() {
+    const t = now(), out = { reminders: 0, expired: 0, pushed: 0 };
+    // 1. reminders for shows starting in the next 20–26 hours
+    const soon = (await db.collection('shows').where('startsAt', '>=', new Date(t + 20 * 3600e3)).where('startsAt', '<=', new Date(t + 26 * 3600e3)).get()).docs;
+    for (const d of soon.slice(0, 5)) {
+      const s = d.data();
+      if (s.reminded || s.status === 'cancelled') continue;
+      await d.ref.update({ reminded: true });
+      const fans = (await db.collection('tickets').where('showId', '==', d.id).get()).docs.map(x => x.data()).filter(k => k.status === 'valid' && k.fanId).map(k => k.fanId);
+      if (fans.length) {
+        const at = new Date(L.toMs(s.startsAt)).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
+        await notify(fans, { title: `Tomorrow: ${s.title}`, body: `${s.venue} · doors ${at}. Your ticket is in Nightdrive.`, url: '/#/me', kind: 'reminder', tag: `remind-${d.id}` });
+        out.reminders++;
+      }
+    }
+    // 2. waitlist offers nobody took: free the held tickets and move on
+    const offered = (await db.collection('waitlist').where('status', '==', 'offered').get()).docs.filter(d => (d.data().until || 0) < t).slice(0, 10);
+    for (const d of offered) {
+      const w = d.data();
+      await d.ref.update({ status: 'expired' });
+      const sref = db.doc(`shows/${w.showId}`), s = await get(`shows/${w.showId}`);
+      if (s?.holds?.[w.uid]) await sref.update({ holds: Object.fromEntries(Object.entries(s.holds).filter(([u]) => u !== w.uid)) });
+      out.expired++;
+    }
+    // 3. queued pushes, a batch at a time
+    let budget = PUSH_BATCH;
+    for (const j of (await db.collection('pushJobs').get()).docs.slice(0, 3)) {
+      if (budget <= 0) break;
+      const job = j.data(), slice = job.uids.slice(job.next, job.next + 10);
+      const n = await pushTo(slice, job.msg, budget);
+      budget -= n; out.pushed += n;
+      if (job.next + slice.length >= job.uids.length) await j.ref.delete();
+      else await j.ref.update({ next: job.next + slice.length });
+    }
+    return out;
+  }
+
+  // ── Waitlist ─────────────────────────────────────────────────────────────────
+  // Fans join when a show is sold out. The host offers spots: each offer holds tickets for that fan
+  // for a few hours (others can't buy them), and they buy as usual before the hold runs out.
+  async function joinWaitlist(user, { showId, qty = 1 } = {}) {
+    qty = Math.max(1, Math.min(L.WAITLIST_MAX_QTY, Math.floor(Number(qty) || 1)));
+    const show = showId && await get(`shows/${showId}`);
+    if (!show || show.status === 'cancelled') fail('not-found', 'That show isn’t available.');
+    if (show.waitlist === false) fail('failed-precondition', 'This show doesn’t have a waitlist.');
+    if (L.toMs(show.startsAt) < now()) fail('failed-precondition', 'This show already happened.');
+    const ref = db.doc(`waitlist/${showId}_${user.uid}`), had = await ref.get();
+    if (had.exists && ['waiting', 'offered'].includes(had.data().status)) return { status: had.data().status };
+    await ref.set({ showId, uid: user.uid, name: user.name || '', artistId: show.artistId, showTitle: show.title || '', qty, status: 'waiting', at: now(), createdAt: ts() });
+    await db.doc(`shows/${showId}`).update({ waitCount: inc(1) });
+    return { status: 'waiting' };
+  }
+  async function leaveWaitlist(user, { showId } = {}) {
+    const ref = db.doc(`waitlist/${showId}_${user.uid}`), w = await ref.get();
+    if (!w.exists) return { ok: true };
+    const was = w.data().status;
+    await ref.delete();
+    const s = await get(`shows/${showId}`);
+    if (s) await db.doc(`shows/${showId}`).update({ ...(was === 'waiting' && (s.waitCount || 0) > 0 ? { waitCount: inc(-1) } : {}),
+      ...(s.holds?.[user.uid] ? { holds: Object.fromEntries(Object.entries(s.holds).filter(([u]) => u !== user.uid)) } : {}) });
+    return { ok: true };
+  }
+  // count: how many people to offer (first come, first served); hours: how long each hold lasts
+  async function offerWaitlist(user, { showId, count = 1, hours = 4 } = {}) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'That show doesn’t exist.');
+    if (show.artistId !== user.uid && !(await get(`admins/${user.uid}`))) fail('permission-denied', 'That isn’t your show.');
+    count = Math.max(1, Math.min(20, Math.floor(Number(count) || 1)));
+    hours = Math.max(1, Math.min(48, Math.floor(Number(hours) || 4)));
+    const waiting = (await db.collection('waitlist').where('showId', '==', showId).get()).docs.map(d => ({ ref: d.ref, ...d.data() }))
+      .filter(w => w.status === 'waiting').sort((a, b) => a.at - b.at).slice(0, count);
+    if (!waiting.length) fail('failed-precondition', 'Nobody is waiting.');
+    const until = now() + hours * 3600e3, sref = db.doc(`shows/${showId}`);
+    const offered = await db.runTransaction(async tx => {
+      const s = (await tx.get(sref)).data();
+      const holds = Object.fromEntries(Object.entries(s.holds || {}).filter(([, h]) => h.until > now()));
+      const room = s.capacity ? s.capacity - (s.sold || 0) - Object.values(holds).reduce((a, h) => a + h.qty, 0) : Infinity;
+      const picked = [];
+      let left = room;
+      for (const w of waiting) { if (w.qty > left) break; left -= w.qty; picked.push(w); holds[w.uid] = { qty: w.qty, until }; }
+      if (!picked.length) return [];
+      tx.update(sref, { holds, waitCount: Math.max(0, (s.waitCount || 0) - picked.length) });
+      for (const w of picked) tx.update(w.ref, { status: 'offered', until, offeredAt: now() });
+      return picked;
+    });
+    if (!offered.length) fail('failed-precondition', show.capacity ? 'There aren’t enough tickets left. Raise the capacity first, or wait for a refund.' : 'Nobody could be offered a spot.');
+    await notify(offered.map(w => w.uid), { title: `A spot opened up: ${show.title}`, body: `Your ${offered[0].qty > 1 ? 'tickets are' : 'ticket is'} held for ${hours} hour${hours > 1 ? 's' : ''}. Grab ${offered[0].qty > 1 ? 'them' : 'it'} before the hold runs out.`, url: `/#/show/${showId}`, kind: 'waitlist', tag: `wait-${showId}` });
+    return { offered: offered.length, until };
   }
 
   async function deleteAccount(user, { confirm } = {}) {
@@ -1278,5 +1419,5 @@ export function makeHandlers({ db, stripe, FieldValue, appUrl, now = () => Date.
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

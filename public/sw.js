@@ -5,7 +5,7 @@
 // - Never touches the payment server, Firebase's data, Stripe, Meta or any other site's data: those always
 //   go to the network.
 // VERSION is rewritten by stamp.sh whenever the site changes; old caches are cleared on update.
-const VERSION = 'c2047ea8b2';
+const VERSION = 'db139f2378';
 const CACHE = `nightdrive-${VERSION}`;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/nightdrive.svg', './icons/app.svg', './icons/app-192.png', './icons/app-512.png', './icons/favicon-32.png', './images/rmp-logo.jpg'];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
@@ -46,4 +46,23 @@ self.addEventListener('fetch', e => {
     if (res.ok || res.type === 'opaque') { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {}); }
     return res;
   })));
+});
+
+// Push notifications from the payment server (reminders, messages from artists, waitlist spots, giveaway wins).
+self.addEventListener('push', e => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {}; } catch { m = { body: e.data?.text() || '' }; }
+  e.waitUntil(self.registration.showNotification(m.title || 'Nightdrive', {
+    body: m.body || '', icon: './icons/app-192.png', badge: './icons/favicon-32.png',
+    tag: m.tag || undefined, data: { url: m.url || './' },
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || './', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const open = list.find(c => c.url.startsWith(self.registration.scope));
+    if (open) { open.navigate?.(url).catch(() => {}); return open.focus(); }
+    return self.clients.openWindow(url);
+  }));
 });

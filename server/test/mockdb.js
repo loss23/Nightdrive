@@ -40,7 +40,8 @@ export function makeDb() {
       get: async () => {
         const docs = [...store.entries()]
           .filter(([p]) => inCol(p))
-          .filter(([, d]) => filters.every(([f, op, v]) => op === '==' ? d[f] === v : op === 'array-contains' ? (d[f] || []).includes(v) : true))
+          .filter(([, d]) => filters.every(([f, op, v]) => { const n = x => x instanceof Date ? x.getTime() : x?.ms ?? x?.toMillis?.() ?? x; const a = n(d[f]), b = n(v);
+            return op === '==' ? d[f] === v : op === 'array-contains' ? (d[f] || []).includes(v) : a == null ? false : op === '<' ? a < b : op === '<=' ? a <= b : op === '>' ? a > b : op === '>=' ? a >= b : true; }))
           .map(([p, d]) => snap(p, d));
         return { docs, size: docs.length, empty: !docs.length };
       },
@@ -49,6 +50,7 @@ export function makeDb() {
   const db = {
     store,
     doc,
+    getAll: async paths => paths.map(p => snap(p, store.get(p))),
     collection: name => ({ ...query(name), doc: id => doc(`${name}/${id || rid()}`) }),
     collectionGroup: name => query(name, [], true),
     async runTransaction(fn) {

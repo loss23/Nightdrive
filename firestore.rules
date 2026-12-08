@@ -56,6 +56,10 @@ service cloud.firestore {
         && (!('dj' in incoming()) || incoming().dj is bool)
         // a profile whose account type was switched off is kept but marked retired
         && (!('retired' in incoming()) || incoming().retired is bool)
+        // press kit: { press, rider, contact, quotes: [..], photos: [..] }
+        && (!('epk' in incoming()) || (incoming().epk is map && incoming().epk.keys().hasOnly(['press', 'rider', 'contact', 'quotes', 'photos', 'stage'])
+            && incoming().epk.get('photos', []) is list && incoming().epk.get('photos', []).size() <= 4
+            && incoming().epk.get('quotes', []) is list && incoming().epk.get('quotes', []).size() <= 6))
         && (!('metaPixelId' in incoming()) || incoming().metaPixelId == '' || (incoming().metaPixelId is string && incoming().metaPixelId.matches('^[0-9]{6,20}$')));
     }
     function validStudio(uid) {
@@ -97,7 +101,10 @@ service cloud.firestore {
         && (!('earlyPrice' in incoming()) || (incoming().earlyPrice is int && incoming().earlyPrice >= 0 && incoming().earlyPrice <= 100000))
         && (!('earlyQty' in incoming()) || (incoming().earlyQty is int && incoming().earlyQty >= 0 && incoming().earlyQty <= 100000))
         && (!('earlyUntil' in incoming()) || incoming().earlyUntil is int)
-        && (!('noTransfers' in incoming()) || incoming().noTransfers is bool);
+        && (!('noTransfers' in incoming()) || incoming().noTransfers is bool)
+        // running order: [{ name, at (ms), end (ms) }]
+        && (!('setTimes' in incoming()) || (incoming().setTimes is list && incoming().setTimes.size() <= 20))
+        && (!('waitlist' in incoming()) || incoming().waitlist is bool);
     }
     function validGiveaway() {
       let g = incoming();
@@ -211,9 +218,9 @@ service cloud.firestore {
 
     match /shows/{showId} {
       allow read: if true;
-      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold']);
+      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded']);
       allow update: if (signedIn() && resource.data.artistId == request.auth.uid && validShow() && showGroupsOk() && hostOk()
-          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold'])
+          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded'])
           && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0)))
         // admins keep a show's group list in step when they change an artist's groups
         || (isAdmin() && onlyChanged(['groups', 'groupChange']) && incoming().groups is list && incoming().groups.size() <= 20)
@@ -407,9 +414,23 @@ service cloud.firestore {
       allow create, update: if signedIn() && get(/databases/$(database)/documents/shows/$(showId)).data.artistId == request.auth.uid
         && request.resource.data.artistId == request.auth.uid && optText('presaleCode', 30)
         && (!('promos' in incoming()) || (incoming().promos is list && incoming().promos.size() <= 20))
-        && request.resource.data.keys().hasOnly(['presaleCode', 'artistId', 'promos', 'promoUsed'])
+        // splits: what each act on the bill is owed and whether it's been paid (tracking only, no money moves)
+        && (!('splits' in incoming()) || (incoming().splits is list && incoming().splits.size() <= 20))
+        && request.resource.data.keys().hasOnly(['presaleCode', 'artistId', 'promos', 'promoUsed', 'splits'])
         && (resource == null ? lacks(['promoUsed']) : untouched(['promoUsed']));
       allow delete: if false;
+    }
+    // Waitlist for sold-out shows (written by the payment server). Fans see their own spot; hosts see their show's list.
+    match /waitlist/{id} {
+      allow get: if signedIn() && (resource.data.uid == request.auth.uid || resource.data.artistId == request.auth.uid);
+      allow list: if signedIn() && (resource.data.uid == request.auth.uid || resource.data.artistId == request.auth.uid);
+      allow write: if false;
+    }
+    // Web push subscriptions: one doc per user, only they can see or change it.
+    match /pushSubs/{uid} {
+      allow read, delete: if isMe(uid);
+      allow create, update: if isMe(uid) && incoming().subs is list && incoming().subs.size() <= 10
+        && request.resource.data.keys().hasOnly(['subs', 'reminders', 'updatedAt']);
     }
     // Ticket transfers (made by the payment server). The link's id is the secret; senders list their own.
     match /transfers/{id} {

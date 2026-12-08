@@ -1,6 +1,6 @@
 // Host desk: a sales page for each show, and messages to fans.
-import { html, $, fmt, money, toast, busy, confirmBox } from '../ui.js';
-import { toMs, tiersOf, GA, feePct, feeFor, stripeFeeEstimate } from '../logic.js';
+import { html, $, $$, fmt, money, toast, busy, confirmBox, modal, dollarsToCents, centsToDollars } from '../ui.js';
+import { toMs, tiersOf, GA, feePct, feeFor, stripeFeeEstimate, showLeft, heldFor } from '../logic.js';
 import { empty, field } from './parts.js';
 
 const DAY = 86400e3;
@@ -33,7 +33,7 @@ export async function salesTab(ctx, params) {
   const now = Date.now();
   const next = list.filter(s => toMs(s.startsAt) > now - 6 * 3600e3 && s.status !== 'cancelled').sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))[0];
   const cur = list.find(s => s.id === params.show) || next || list[0];
-  const [tickets, secrets, views] = await Promise.all([ctx.api.ticketsForShow(cur.id), ctx.api.getSecrets(cur.id), ctx.api.countViews(cur.id)]);
+  const [tickets, secrets, views, waiting] = await Promise.all([ctx.api.ticketsForShow(cur.id), ctx.api.getSecrets(cur.id), ctx.api.countViews(cur.id), ctx.api.waitlistFor(cur.id).catch(() => [])]);
   const live = tickets.filter(t => t.status !== 'refunded');
   const refunded = tickets.length - live.length;
   const card = live.filter(t => !isCash(t)).reduce((a, t) => a + paidAmt(t), 0);
@@ -78,6 +78,14 @@ export async function salesTab(ctx, params) {
   const last7 = days.slice(-7).reduce((a, d) => a + d.n, 0);
 
   const pctOf = (a, b) => b ? Math.round(100 * a / b) : 0;
+  // payout splits (tracking only): what each act is owed out of what the host keeps
+  const splits = secrets.splits || [];
+  const owedTo = x => x.type === 'flat' ? x.amount || 0 : Math.round(net * (x.amount || 0) / 100);
+  const splitTotal = splits.reduce((a, x) => a + owedTo(x), 0), splitPaid = splits.filter(x => x.paid).reduce((a, x) => a + owedTo(x), 0);
+  // waitlist
+  const wWaiting = waiting.filter(w => w.status === 'waiting'), wOffered = waiting.filter(w => w.status === 'offered' && w.until > now);
+  const free = showLeft(cur, now), held = heldFor(cur, now);
+  const pastShow = toMs(cur.startsAt) < now;
   return {
     html: html`<div class="salesdesk">
       <div class="row between wrap">
@@ -120,12 +128,78 @@ export async function salesTab(ctx, params) {
             ${tiersOf(cur).filter(t => t.earlyPrice).map(t => html`<p class="small muted">${t.name}: ${money(t.earlyPrice)} instead of ${money(t.price)}${t.earlyQty ? `, ${Math.max(0, t.earlyQty - ((cur.earlySold || {})[t.id] || 0))} of ${t.earlyQty} left` : ''}${toMs(cur.earlyUntil) ? `, until ${fmt.date(cur.earlyUntil)}` : ''}.</p>`)}`
             : html`<p class="muted">No early-bird price. <a href="#/dash?tab=shows&edit=${cur.id}">Set one</a> to reward fans who buy early.</p>`}</section>
       </div>
+
+      <div class="grid2 salesgrid">
+        <section><h2 class="h2">Waitlist</h2>
+          ${cur.waitlist === false ? html`<p class="muted">The waitlist is off for this show. <a href="#/dash?tab=shows&edit=${cur.id}">Turn it on</a> in the show’s settings.</p>`
+          : !waiting.length ? html`<p class="muted">Nobody is waiting. Fans can join once the show sells out.</p>`
+          : html`<p><b>${wWaiting.length}</b> waiting${wWaiting.length ? html` for ${wWaiting.reduce((a, w) => a + w.qty, 0)} tickets` : ''}${wOffered.length ? html`, <b>${wOffered.length}</b> offered a spot (${held} held)` : ''}.</p>
+            ${!pastShow && wWaiting.length ? html`<form class="row wrap" id="offerForm">
+              <label class="field sm"><span class="lbl">Offer to</span><select name="count">${[1, 2, 3, 5, 10, 20].filter(n => n <= Math.max(1, wWaiting.length)).map(n => html`<option value="${n}">next ${n === 1 ? 'person' : `${n} people`}</option>`)}</select></label>
+              <label class="field sm"><span class="lbl">Hold for</span><select name="hours">${[2, 4, 12, 24].map(h => html`<option value="${h}" ${h === 4 ? 'selected' : ''}>${h} hours</option>`)}</select></label>
+              <button class="btn">Offer spots</button></form>
+              <p class="hint">${free == null ? 'This show has no ticket limit.' : free ? `${free} ticket${free === 1 ? '' : 's'} free right now.` : 'No tickets are free right now. Raise the total in the show’s settings, or wait for a refund, before offering spots.'} Offered tickets are held only for those fans until the time runs out.</p>` : ''}
+            <div class="tblwrap"><table class="tbl"><thead><tr><th>#</th><th>Name</th><th class="num">Tickets</th><th>Status</th></tr></thead><tbody>
+              ${waiting.map((w, i) => html`<tr><td>${i + 1}</td><td>${w.name || 'Fan'}</td><td class="num">${w.qty}</td><td>${w.status === 'offered' ? (w.until > now ? `Offered, until ${fmt.time(w.until)}` : 'Offer ran out') : w.status === 'expired' ? 'Offer ran out' : 'Waiting'}</td></tr>`)}</tbody></table></div>`}</section>
+        <section><h2 class="h2">Payout splits</h2>
+          ${splits.length ? html`<div class="tblwrap"><table class="tbl splits"><thead><tr><th>Act</th><th class="num">Share</th><th class="num">Owed</th><th>Paid</th></tr></thead><tbody>
+              ${splits.map((x, i) => html`<tr><td>${x.name}</td><td class="num">${x.type === 'flat' ? 'Flat' : `${x.amount}%`}</td><td class="num">${money(owedTo(x))}</td>
+                <td><label class="check sm"><input type="checkbox" data-paid="${i}" ${x.paid ? 'checked' : ''}> ${x.paid && x.paidAt ? fmt.date(x.paidAt) : x.paid ? 'Paid' : 'Not yet'}</label></td></tr>`)}</tbody>
+              <tfoot><tr><td>Total</td><td></td><td class="num">${money(splitTotal)}</td><td>${money(splitPaid)} paid</td></tr></tfoot></table></div>
+            <p class="hint">Percentages are of what you keep (${money(net)}). ${splitTotal > net ? html`<b>That’s more than you keep.</b> ` : `You keep ${money(Math.max(0, net - splitTotal))} after splits. `}Nightdrive doesn’t send this money: pay each act yourself, then tick it off.</p>`
+            : html`<p class="muted">Track what each act on the bill is owed: a percent of what you keep, or a flat fee. Nightdrive doesn’t move the money; it keeps the tally.</p>`}
+          <button class="btn ghost sm" id="editSplits">${splits.length ? 'Edit splits' : 'Set up splits'}</button></section>
+      </div>
     </div>`,
     wire(root) {
       $('#spick', root).onchange = e => ctx.go(`#/dash?tab=sales&show=${e.target.value}`);
       $('#csv', root).onclick = () => csv(cur, tickets);
+      const reload = () => ctx.go(`#/dash?tab=sales&show=${cur.id}&r=${Date.now()}`);
+      const of = $('#offerForm', root);
+      if (of) of.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {
+        const r = await ctx.api.offerWaitlist(cur.id, Number(of.count.value), Number(of.hours.value));
+        toast(`Offered to ${r.offered} ${r.offered === 1 ? 'person' : 'people'}. They’ll get a notification.`, 'good'); reload(); }); };
+      $$('[data-paid]', root).forEach(cb => cb.onchange = async () => {
+        const next = splits.map((x, i) => i === Number(cb.dataset.paid) ? { ...x, paid: cb.checked, paidAt: cb.checked ? Date.now() : 0 } : x);
+        try { await ctx.api.setSplits(cur.id, next); reload(); } catch (e) { cb.checked = !cb.checked; toast(e.message, 'bad'); }
+      });
+      $('#editSplits', root).onclick = () => splitEditor(ctx, cur, splits, reload);
     },
   };
+}
+
+// Edit who's owed what. Suggests the acts from the set times and lineup.
+function splitEditor(ctx, show, splits, done) {
+  const names = [...new Set([...(show.setTimes || []).map(x => x.name), ...(show.otherArtists || []).map(x => x.name || x)].filter(Boolean))]
+    .filter(n => n !== show.artistName && !splits.some(x => x.name === n));
+  const row = (x = {}) => html`<div class="splitrow row">
+    <input name="sName" placeholder="Act" maxlength="80" value="${x.name || ''}" aria-label="Act">
+    <select name="sType" aria-label="Kind of share"><option value="pct" ${x.type !== 'flat' ? 'selected' : ''}>% of what you keep</option><option value="flat" ${x.type === 'flat' ? 'selected' : ''}>Flat fee ($)</option></select>
+    <input name="sAmt" inputmode="decimal" value="${x.amount ? (x.type === 'flat' ? centsToDollars(x.amount) : x.amount) : ''}" aria-label="Amount" placeholder="0">
+    <button type="button" class="btn ghost sm" data-rm aria-label="Remove">Remove</button></div>`;
+  const m = modal(html`<form class="form" id="splitForm"><h2 class="h2 flush">Payout splits</h2>
+    <p class="small muted">${show.title}. For your records: Nightdrive doesn’t send these payments.</p>
+    <div id="sRows">${(splits.length ? splits : names.slice(0, 4).map(name => ({ name }))).map(row)}</div>
+    <button type="button" class="btn ghost sm" id="sAdd">Add an act</button>
+    <template id="sTpl">${row()}</template>
+    <div class="row end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">Save splits</button></div></form>`);
+  const f = $('#splitForm', m), rows = $('#sRows', f);
+  $('#sAdd', f).onclick = () => { if (rows.children.length < 20) rows.insertAdjacentHTML('beforeend', $('#sTpl', f).innerHTML); };
+  rows.addEventListener('click', e => { if (e.target.closest('[data-rm]')) e.target.closest('.splitrow').remove(); });
+  f.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {
+    const next = [...rows.querySelectorAll('.splitrow')].map(r => {
+      const name = r.querySelector('[name=sName]').value.trim().slice(0, 80), type = r.querySelector('[name=sType]').value, raw = r.querySelector('[name=sAmt]').value;
+      if (!name) return null;
+      const amount = type === 'flat' ? dollarsToCents(raw) : Math.round(Number(raw) * 10) / 10;
+      if (!(amount > 0) || (type === 'pct' && amount > 100)) throw new Error(`${name}: enter ${type === 'flat' ? 'a dollar amount' : 'a percent from 1 to 100'}.`);
+      const had = splits.find(x => x.name === name);
+      return { name, type, amount, paid: !!had?.paid, paidAt: had?.paidAt || 0 };
+    }).filter(Boolean);
+    if (next.filter(x => x.type === 'pct').reduce((a, x) => a + x.amount, 0) > 100) throw new Error('The percentages add up to more than 100%.');
+    await ctx.api.setSplits(show.id, next);
+    m.close();
+    toast('Splits saved.', 'good'); done();
+  }); };
 }
 
 // group: send as the group (its admins), to its followers or ticket holders of its events

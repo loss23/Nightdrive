@@ -1,6 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, icsFile, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
-import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo } from '../logic.js';
+import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY } from '../logic.js';
+import { setTimesBlock } from './settimes.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
 import { showReviews } from './reviews.js';
 import { giveawayCards } from './giveaways.js';
@@ -205,7 +206,8 @@ export async function show(ctx, params, id) {
   // an event coordinator's own Meta Pixel sees their event pages (and the sale, carried to the thank-you page)
   if (s.hostKind === 'organizer') { const host = await ctx.api.getArtist(s.artistId).catch(() => null); if (ctx.stale()) return; if (host?.metaPixelId) addPixel(host.metaPixelId); }
   viewContent({ id, name: s.title, value: s.price || 0, type: 'product' });
-  const left = s.capacity ? Math.max(0, s.capacity - (s.sold || 0)) : null;
+  // waitlist holds count against what's left, except a hold for this person
+  const left = showLeft(s, Date.now(), ctx.user?.uid || ''), hold = myHold(s, ctx.user?.uid);
   const past = toMs(s.startsAt) < Date.now() - 3 * 3600e3;
   const myT = mine.filter(t => t.showId === id && t.status !== 'refunded');
   const own = ctx.user?.uid === s.artistId, canPics = own || ctx.isAdmin;
@@ -259,6 +261,7 @@ export async function show(ctx, params, id) {
       <div>
         ${s.photoURL ? html`<button class="showflyer" id="flyerBtn" aria-label="View the flyer full size"><img src="${s.photoURL}" alt="Flyer for ${s.title}" loading="lazy"></button>` : ''}
         ${s.desc ? html`<p class="prose">${s.desc}</p>` : ''}
+        ${setTimesBlock(s)}
         <section class="lineup" id="lineup" aria-label="Artists performing"></section>
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
@@ -277,6 +280,7 @@ export async function show(ctx, params, id) {
         ${!past && s.status !== 'cancelled' ? (sale.state === 'soon' ? html`<div class="salecd"><p class="lbl">${sale.presaleAt ? 'Presale starts in' : 'Tickets on sale in'}</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${shortWhen(sale.at)}${sale.presaleAt ? html`<br>${s.presaleMode === 'code' ? 'For people with the presale code.' : `For people who follow ${hostName(s)}.`} General sale ${shortWhen(sale.onSaleAt)}.` : ''}</p></div>`
           : sale.state === 'presale' ? html`<div class="salecd presale"><p class="lbl">Presale now. General sale in</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${sale.mode === 'code' ? 'Enter the presale code to buy now.' : `For people who follow ${hostName(s)}.`}</p></div>`
           : html`<div class="salecd quiet"><p class="lbl">Show starts in</p><div class="countdown" id="cd" role="timer"></div></div>`) : ''}
+        ${hold && canBuy ? html`<p class="alert good">A spot opened up for you. ${hold.qty > 1 ? `${hold.qty} tickets are` : 'A ticket is'} held until ${fmt.time(hold.until)}.</p>` : ''}
         <div id="gives"></div>
         ${s.ages && canBuy ? html`<p class="agenote">${agesBadge(s.ages)} This show is ${s.ages === '21+' ? '21 and over' : '18 and over'}. You’ll need a photo ID at the door.</p>` : ''}
         ${canBuy ? html`<form id="buy">
@@ -295,7 +299,8 @@ export async function show(ctx, params, id) {
               <p class="small muted center">Your spot is held. Pay the door team in cash or by card when you arrive.</p>` : ''}
             <p class="small muted center agree">By ${advance ? 'buying' : 'getting tickets'}, you agree to the <a href="#/terms">Terms of Use</a>.</p>
           </form>`
-        : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : waitingOnGroup ? `Tickets go on sale soon. ${hostName(s)} is finishing its payout setup.` : sale.state === 'soon' ? 'Check back when the countdown ends.' : capLeft <= 0 ? `You have the most tickets allowed per person (${s.maxPerPerson}).` : 'Sold out.'}</p>`}
+        : html`<p class="muted">${past ? 'This show already happened.' : s.status === 'cancelled' ? 'Tickets aren’t available.' : waitingOnGroup ? `Tickets go on sale soon. ${hostName(s)} is finishing its payout setup.` : sale.state === 'soon' ? 'Check back when the countdown ends.' : capLeft <= 0 ? `You have the most tickets allowed per person (${s.maxPerPerson}).` : 'Sold out.'}</p>
+          ${!past && s.status !== 'cancelled' && !waitingOnGroup && sale.state !== 'soon' && capLeft > 0 && s.waitlist !== false ? html`<div id="wait" class="waitbox"></div>` : ''}`}
       </aside>
     </div>
   </article>`);
@@ -311,6 +316,7 @@ export async function show(ctx, params, id) {
   if (artist && $('#follow')) followButton(ctx, artist, $('#follow'));
   if ($('#cd')) liveCountdown($('#cd'), sale.state === 'soon' ? sale.at : sale.state === 'presale' ? sale.until : s.startsAt, () => sale.state !== 'open' && ctx.go(`#/show/${id}?r=${Date.now()}`));
   giveawayCards(ctx, $('#gives'), { field: 'showId', id });
+  if ($('#wait')) waitBox(ctx, $('#wait'), { ...s, id });
   showReviews(ctx, $('#reviews'), { ...s, id }, myT).then(() => { if (params.review) $('#reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   const form = $('#buy');
   if (form) {
@@ -363,6 +369,28 @@ export async function photoDataUrl(file) {
     if (url.length <= 340000) return url;
   }
   throw new Error(`${file.name} is too detailed to store. Try a smaller picture.`);
+}
+
+// Sold out: join the waitlist, or see where you stand.
+async function waitBox(ctx, box, s) {
+  const spot = ctx.user ? await ctx.api.myWaitSpot(s.id).catch(() => null) : null;
+  const n = s.waitCount || 0;
+  if (spot && spot.status === 'waiting') {
+    box.innerHTML = String(html`<p><b>You’re on the waitlist</b> for ${spot.qty} ticket${spot.qty > 1 ? 's' : ''}.</p>
+      <p class="small muted">If tickets free up, the host can offer you a spot. You’ll get a notification and see it here.</p>
+      <button class="btn ghost sm" id="leaveWait">Leave the waitlist</button>`);
+    $('#leaveWait', box).onclick = e => busy(e.target, async () => { await ctx.api.leaveWaitlist(s.id); toast('You left the waitlist.'); waitBox(ctx, box, { ...s, waitCount: Math.max(0, n - 1) }); });
+    return;
+  }
+  box.innerHTML = String(html`<p><b>Join the waitlist</b>${n ? html` <span class="muted">${n} waiting</span>` : ''}</p>
+    <form class="row" id="waitForm"><label class="field sm"><span class="lbl">Tickets</span><select name="qty">${Array.from({ length: WAITLIST_MAX_QTY }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>
+    <button class="btn">Join</button></form>
+    <p class="small muted">${spot?.status === 'expired' ? 'The spot held for you ran out. You can join again.' : 'If a spot opens, it’s held for you for a few hours.'}</p>`);
+  $('#waitForm', box).onsubmit = e => {
+    e.preventDefault();
+    if (!ctx.requireUser()) return;
+    busy(e.submitter, async () => { await ctx.api.joinWaitlist(s.id, Number(e.target.qty.value)); toast('You’re on the waitlist.', 'good'); waitBox(ctx, box, { ...s, waitCount: n + 1 }); });
+  };
 }
 
 async function gallery(ctx, show, own) {

@@ -97,7 +97,13 @@ export function tiersOf(show) {
 export const findTier = (show, id) => { const all = tiersOf(show); return id ? all.find(t => t.id === id) : all[0]; };
 // tickets left of a type (null: no limit of its own), and of the whole show
 export const tierLeft = (show, tier) => tier.qty ? Math.max(0, tier.qty - ((show.tierSold || {})[tier.id] || 0)) : null;
-export const showLeft = show => show.capacity ? Math.max(0, Number(show.capacity) - (Number(show.sold) || 0)) : null;
+// Tickets held for people offered a spot from the waitlist: { [uid]: { qty, until } }. A hold counts against
+// what's left until it runs out, except for the person it's held for.
+export const heldFor = (show, now = Date.now(), exceptUid = '') => Object.entries(show?.holds || {}).reduce((a, [u, h]) => a + (u !== exceptUid && Number(h?.until) > now ? Number(h.qty) || 0 : 0), 0);
+export const myHold = (show, uid, now = Date.now()) => { const h = uid && (show?.holds || {})[uid]; return h && Number(h.until) > now ? h : null; };
+export const showLeft = (show, now = Date.now(), uid = '') => show.capacity ? Math.max(0, Number(show.capacity) - (Number(show.sold) || 0) - heldFor(show, now, uid)) : null;
+export const MAX_SET_TIMES = 20;
+export const WAITLIST_MAX_QTY = 4;
 export const priceRange = (show, now = Date.now()) => { const p = tiersOf(show).map(t => priceNow(show, t, now).price); return [Math.min(...p), Math.max(...p)]; };
 
 // ---------- early-bird pricing ----------
@@ -147,13 +153,14 @@ export const isAnnounced = (show, now = Date.now()) => !toMs(show?.publishAt) ||
 
 // door: price at the door (pay-at-door reservations and walk-up sales). tierId: which ticket type (default: the first).
 // promo: a promo code the server already looked up (checked with promoProblem first).
-export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = '', promo = null) {
+// uid: the buyer, so a waitlist hold for them doesn't count against them
+export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = '', promo = null, uid = '') {
   if (!show || show.status === 'cancelled') return { error: 'This show is not selling tickets.' };
   if (!Number.isInteger(qty) || qty < 1 || qty > MAX_TICKETS_PER_ORDER) return { error: `Choose 1–${MAX_TICKETS_PER_ORDER} tickets.` };
   if (toMs(show.startsAt) < now - 3 * 3600e3) return { error: 'This show already happened.' };
   const tier = findTier(show, tierId);
   if (!tier) return { error: 'Pick a ticket type.' };
-  const left = showLeft(show), tl = tierLeft(show, tier);
+  const left = showLeft(show, now, uid), tl = tierLeft(show, tier);
   if (left !== null && qty > left) return { error: left ? `Only ${left} ticket${left === 1 ? '' : 's'} left.` : 'Sold out.' };
   if (tl !== null && qty > tl) return { error: tl ? `Only ${tl} ${tier.name} ticket${tl === 1 ? '' : 's'} left.` : `${tier.name} is sold out.` };
   const pn = door ? { price: tier.doorPrice, early: false } : priceNow(show, tier, now, qty);

@@ -36,6 +36,8 @@ const strip = o => { const { id, ...rest } = o; return rest; };
 const s = fn => async (...a) => { try { return await fn(...a); } finally { save(); } };
 
 if (!load()) { seed(); save(); }
+// what the server's scheduled job does (expired waitlist holds etc.), once per page load
+server.scheduled().then(save).catch(() => {});
 
 export const api = {
   demo: true,
@@ -84,6 +86,18 @@ export const api = {
   reviewsFor: async (field, id) => all('reviews', r => r[field] === id).sort((a, b) => (b.at || 0) - (a.at || 0)),
   replyReview: s(async (id, reply) => { const r = db.read(`reviews/${id}`); if (r?.artistId !== need()) throw new Error('Not your show.'); db.put(`reviews/${id}`, { ...r, reply, repliedAt: Date.now() }); }),
   deleteReview: s(async id => { db.store.delete(`reviews/${id}`); }),
+  setSplits: s(async (showId, splits) => { db.put(`showSecrets/${showId}`, { ...(db.read(`showSecrets/${showId}`) || {}), splits, artistId: need() }); }),
+  joinWaitlist: s(async (showId, qty) => server.joinWaitlist(user(), { showId, qty })),
+  leaveWaitlist: s(async showId => server.leaveWaitlist(user(), { showId })),
+  offerWaitlist: s(async (showId, count, hours) => server.offerWaitlist(user(), { showId, count, hours })),
+  myWaitlist: async () => uid ? all('waitlist', w => w.uid === uid && ['waiting', 'offered'].includes(w.status)) : [],
+  myWaitSpot: async showId => uid ? one(`waitlist/${showId}_${uid}`) : null,
+  waitlistFor: async showId => all('waitlist', w => w.showId === showId && w.artistId === need()).sort((a, b) => a.at - b.at),
+  pushConfig: async () => ({ publicKey: 'demo' }),
+  savePushSub: async () => {}, removePushSub: async () => {},
+  pushPrefs: async () => structuredClone(db.read(`pushSubs/${need()}`) || {}),
+  setPushReminders: s(async on => { db.put(`pushSubs/${need()}`, { subs: [], ...(db.read(`pushSubs/${need()}`) || {}), reminders: !!on }); }),
+  testPush: async () => ({ sent: 1, demo: true }),
   messageFans: s(async data => server.messageFans(user(), data)),
   myMessages: async () => uid ? all('messages', m => (m.to || []).includes(uid)).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
   sentMessages: async () => all('messages', m => m.fromId === uid).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),

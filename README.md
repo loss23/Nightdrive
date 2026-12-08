@@ -136,6 +136,18 @@ Switch Stripe to live mode, create the two webhooks again in live mode, set the 
 
 That's plenty for a local scene. If you outgrow it, the code doesn't change. You'd move to the paid tiers of the same services.
 
+## Push notifications (optional)
+
+Fans can turn on notifications under My stuff → Account (on iPhone and iPad, after adding Nightdrive to the home screen). They get a reminder the day before a show, messages from artists and groups they follow, waitlist spots, giveaway wins, ticket claims and cancellations.
+
+1. On your own computer, from the repo root: `node server/scripts/vapid-keys.mjs`. It prints a public and a private key.
+2. Put the public key in `wrangler.toml` under `[vars]` as `VAPID_PUBLIC_KEY = "B…"`.
+3. `npx wrangler secret put VAPID_PRIVATE_KEY` and paste the private key when asked. Keep it out of git and chat.
+4. Optional: `VAPID_SUBJECT = "mailto:you@yourdomain"` under `[vars]` (push services contact this address if something goes wrong).
+5. `npx wrangler deploy`. The cron in `wrangler.toml` (every 5 minutes) sends reminders, frees waitlist holds that ran out, and works through big sends (the free plan allows about 30 notifications per run, so a message to thousands of fans goes out over a few minutes).
+
+`/api/health` shows `"push": true` once both keys are set. Without them, everything else works and the notification switch says it isn’t set up yet.
+
 ## Fees
 
 Fees are set in `server/logic.js` (`FEES`). After editing that file, run `./sync-shared.sh` so the web app shows the same numbers, then redeploy the Worker.

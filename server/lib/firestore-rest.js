@@ -104,7 +104,8 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
   }
 
   async function runQuery(q, transaction) {
-    const filters = q.filters.map(([f, op, v]) => ({ fieldFilter: { field: { fieldPath: fieldPath(f) }, op: op === 'array-contains' ? 'ARRAY_CONTAINS' : 'EQUAL', value: encode(v) } }));
+    const OPS = { '==': 'EQUAL', 'array-contains': 'ARRAY_CONTAINS', '<': 'LESS_THAN', '<=': 'LESS_THAN_OR_EQUAL', '>': 'GREATER_THAN', '>=': 'GREATER_THAN_OR_EQUAL' };
+    const filters = q.filters.map(([f, op, v]) => ({ fieldFilter: { field: { fieldPath: fieldPath(f) }, op: OPS[op], value: encode(v) } }));
     // a subcollection (giveaways/{id}/entries) is queried under its parent document
     const parts = q.col.split('/'), collectionId = parts.pop(), parent = parts.length ? `/${parts.join('/')}` : '';
     const structuredQuery = { from: [{ collectionId, ...(q.group ? { allDescendants: true } : {}) }] };
@@ -133,7 +134,7 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
     return {
       col, filters,
       where: (f, op, v) => {
-        if (op !== '==' && op !== 'array-contains') throw new Error('Only == and array-contains queries are supported.');
+        if (!['==', 'array-contains', '<', '<=', '>', '>='].includes(op)) throw new Error(`Unsupported query operator ${op}.`);
         return query(col, [...filters, [f, op, v]], group);
       },
       get: () => runQuery({ col, filters, group }),
@@ -169,7 +170,16 @@ export function makeFirestore({ projectId, getToken, fetch: f = fetch, database 
     }
   }
 
+  // many documents in one request (missing ones come back with exists: false), in the order asked
+  async function getAll(paths) {
+    if (!paths.length) return [];
+    const rows = await req('POST', `${base}:batchGet`, { documents: paths.map(name) });
+    const by = new Map(rows.map(r => [(r.found?.name || r.missing).slice(root.length + 1), r.found || null]));
+    return paths.map(p => snapFrom(p, by.get(p) || null));
+  }
+
   return {
+    getAll,
     doc: docRef,
     collection: col => ({ ...query(col), doc: id => docRef(`${col}/${id || autoId()}`) }),
     collectionGroup: col => query(col, [], true),

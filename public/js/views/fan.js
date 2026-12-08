@@ -1,6 +1,7 @@
 // "My stuff": your tickets, who you follow, merch orders, and links to your desks. Plus the after-payment page.
 import { html, $, $$, fmt, money, avatar, toast, modal, raw, busy, confirmBox, mapsLink } from '../ui.js';
 import { themePicker, wireThemePicker } from '../theme.js';
+import { pushState, enablePush, disablePush } from '../push.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
 import { stubList, tabs, empty, statusChip, kindLabel } from './parts.js';
@@ -11,7 +12,7 @@ import { installButton } from '../install.js';
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
   const tab = ['tickets', 'updates', 'following', 'merch', 'account'].includes(params.tab) ? params.tab : 'tickets';
-  const [follows, tickets, orders, upcoming, messages] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), ctx.api.myMessages().catch(() => [])]);
+  const [follows, tickets, orders, upcoming, messages, waits] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), ctx.api.myMessages().catch(() => []), ctx.api.myWaitlist().catch(() => [])]);
   const seenKey = `nd_msgs_seen_${ctx.user.uid}`, seen = Number(localStorage.getItem(seenKey)) || 0;
   const unread = messages.filter(m => m.at > seen).length;
   if (ctx.stale()) return;
@@ -32,9 +33,13 @@ export async function me(ctx, params) {
         <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.transferId ? html`<span class="chip due">Sent, waiting for your friend</span>` : ''}${t.transferredFrom ? html`<span class="chip">From ${t.transferredFrom}</span>` : ''}${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : ''}${t.tierName ? html`<span class="chip">${t.tierName}</span>` : ''}${t.type === 'giveaway' ? html`<span class="chip">Won in a giveaway</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html`<span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}
           ${t.status === 'valid' && !t.door && toMs(t.startsAt) > Date.now() - 3 * 3600e3 ? html`<span class="tkacts">${t.transferId ? html`<button class="linkish small" data-link="${t.transferId}">Copy link</button><button class="linkish small" data-untransfer="${t.transferId}">Cancel sending</button>` : html`<button class="linkish small" data-send="${t.code}">Send to a friend</button>`}</span>` : ''}</span></li>`)}</ul>
         ${toMs(g[0].startsAt) < Date.now() && toMs(g[0].startsAt) > Date.now() - 60 * 86400e3 && g.some(t => t.status !== 'refunded') ? html`<a class="btn ghost sm" href="#/show/${g[0].showId}?review=1">Rate this show</a>` : html`<span class="hint">Tap a code at the door.</span>`}</div></article>`;
-    body = tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
+    const offers = waits.filter(w => w.status === 'offered' && w.until > Date.now()), waiting = waits.filter(w => w.status === 'waiting');
+    const waitBand = waits.length ? html`<section class="card waitband" aria-label="Waitlists">${offers.map(w => html`<p><b>A spot opened up:</b> <a href="#/show/${w.showId}">${w.showTitle}</a>. Held for you until ${fmt.time(w.until)}. <a class="btn sm" href="#/show/${w.showId}">Get ${w.qty > 1 ? 'tickets' : 'the ticket'}</a></p>`)}
+      ${waiting.length ? html`<p class="small muted">On the waitlist for ${waiting.map((w, k) => html`${k ? ', ' : ''}<a href="#/show/${w.showId}">${w.showTitle}</a>`)}.</p>` : ''}</section>` : '';
+    const nudge = up.length ? html`<div id="pushNudge"></div>` : '';
+    body = html`${waitBand}${nudge}${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
-      : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`);
+      : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`)}`;
   }
   if (tab === 'updates') {
     body = messages.length ? html`<ul class="plain msglist">${messages.map(m => html`<li class="card msg ${m.at > seen ? 'new' : ''}">
@@ -57,6 +62,9 @@ export async function me(ctx, params) {
     body = html`<section class="card" aria-labelledby="lookH"><h2 class="h2 flush" id="lookH">Theme</h2>
         <p class="muted">How Nightdrive looks on this device. You can also change it at the bottom of any page.</p>
         <div class="themes" role="radiogroup" aria-labelledby="lookH">${raw(themePicker('look'))}</div></section>
+      <section class="card" aria-labelledby="pushH" id="pushCard"><h2 class="h2 flush" id="pushH">Notifications</h2>
+        <p class="muted">Show reminders the day before, messages from artists you follow, waitlist spots and giveaway wins, on this device.</p>
+        <div id="pushBody"><p class="small muted">Checking…</p></div></section>
       <form class="card form" id="roles">
         <h2 class="h2 flush">Registered as</h2>
         <p class="muted">Pick any. Turning one off takes that profile off the site; it’s kept, so turning it back on brings it back.</p>
@@ -88,7 +96,15 @@ export async function me(ctx, params) {
     ${body}
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
-  if (tab === 'account') { wireThemePicker(ctx.main, 'look'); $('#adsOn')?.addEventListener('change', e => { setAdsOff(!e.target.checked); toast(e.target.checked ? 'Ad measurement is on.' : 'Ad measurement is off.', 'good'); setTimeout(() => location.reload(), 600); }); wireRoles(ctx, $('#roles'), true); $('#delAcct').onclick = () => deleteFlow(ctx); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
+  const nb = $('#pushNudge');
+  if (nb && !localStorage.getItem('nd_push_nudged')) pushState().then(st => {
+    if (st !== 'off') return;
+    nb.innerHTML = String(html`<div class="card row between wrap pushnudge"><span>Get a reminder the day before your show, and hear about set time changes.</span>
+      <span class="row"><button class="btn sm" id="nudgeOn">Turn on notifications</button><button class="btn ghost sm" id="nudgeNo">Not now</button></span></div>`);
+    $('#nudgeOn').onclick = e => busy(e.target, async () => { await enablePush(); toast('Notifications are on.', 'good'); nb.remove(); });
+    $('#nudgeNo').onclick = () => { localStorage.setItem('nd_push_nudged', '1'); nb.remove(); };
+  }).catch(() => {});
+  if (tab === 'account') { pushCard(ctx, $('#pushBody')); wireThemePicker(ctx.main, 'look'); $('#adsOn')?.addEventListener('change', e => { setAdsOff(!e.target.checked); toast(e.target.checked ? 'Ad measurement is on.' : 'Ad measurement is off.', 'good'); setTimeout(() => location.reload(), 600); }); wireRoles(ctx, $('#roles'), true); $('#delAcct').onclick = () => deleteFlow(ctx); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
   const claimLink = id => `${location.origin}${location.pathname}#/claim/${id}`;
   $$('[data-send]').forEach(b => b.onclick = () => sendFlow(ctx, tickets.find(t => t.code === b.dataset.send), claimLink));
   $$('[data-link]').forEach(b => b.onclick = () => copyLink(claimLink(b.dataset.link)));
@@ -210,4 +226,27 @@ export async function claim(ctx, params, id) {
     try { await ctx.api.claimTransfer(id); toast('The ticket is yours. It’s in My stuff.', 'good'); ctx.go('#/me?tab=tickets'); }
     catch (err) { $('#foot').insertAdjacentHTML('afterbegin', String(html`<p class="alert">${err.message}</p>`)); }
   }));
+}
+
+// Notifications on this device: on/off, the day-before reminders, and a test.
+async function pushCard(ctx, box) {
+  if (!box) return;
+  const [state, prefs] = await Promise.all([pushState().catch(() => 'unsupported'), ctx.api.pushPrefs().catch(() => ({}))]);
+  const say = {
+    unsupported: 'This browser can’t show notifications.',
+    'ios-install': 'On iPhone and iPad, add Nightdrive to your home screen first (Share, then Add to Home Screen). Then open it from there and turn notifications on.',
+    blocked: 'Notifications are blocked for this site. Allow them in your browser’s site settings, then come back.',
+  }[state];
+  box.innerHTML = String(say ? html`<p class="small">${say}</p>` : html`
+    <label class="check"><input type="checkbox" id="pushOn" ${state === 'on' ? 'checked' : ''}> Notifications on this device</label>
+    ${state === 'on' ? html`<label class="check"><input type="checkbox" id="pushRemind" ${prefs.reminders === false ? '' : 'checked'}> Remind me the day before a show</label>
+      <button class="btn ghost sm" id="pushTest">Send a test</button>` : ''}`);
+  $('#pushOn', box)?.addEventListener('change', async e => {
+    e.target.disabled = true;
+    try { await (e.target.checked ? enablePush() : disablePush()); toast(e.target.checked ? 'Notifications are on.' : 'Notifications are off on this device.', 'good'); }
+    catch (err) { toast(err.message, 'bad'); }
+    pushCard(ctx, box);
+  });
+  $('#pushRemind', box)?.addEventListener('change', e => ctx.api.setPushReminders(e.target.checked).then(() => toast(e.target.checked ? 'Reminders are on.' : 'Reminders are off.', 'good')).catch(err => toast(err.message, 'bad')));
+  $('#pushTest', box)?.addEventListener('click', e => busy(e.target, async () => { const r = await ctx.api.testPush(); toast(r.demo ? 'In the live app, a notification would pop up now.' : 'Sent. It should pop up in a moment.', 'good'); }));
 }

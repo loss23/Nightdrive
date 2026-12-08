@@ -121,6 +121,30 @@ export const api = {
   replyReview: guard((id, reply) => updateDoc(doc(db, 'reviews', id), { reply, repliedAt: serverTimestamp() })),
   deleteReview: guard(id => deleteDoc(doc(db, 'reviews', id))),
 
+  // set times, waitlist and payout splits
+  setSplits: guard((showId, splits) => setDoc(doc(db, 'showSecrets', showId), { splits, artistId: need() }, { merge: true })),
+  joinWaitlist: (showId, qty) => call('joinWaitlist')({ showId, qty }),
+  leaveWaitlist: showId => call('leaveWaitlist')({ showId }),
+  offerWaitlist: (showId, count, hours) => call('offerWaitlist')({ showId, count, hours }),
+  myWaitlist: async () => current ? (await many(query(collection(db, 'waitlist'), where('uid', '==', current.uid)))).filter(w => ['waiting', 'offered'].includes(w.status)) : [],
+  myWaitSpot: async showId => { if (!current) return null; try { return await one(`waitlist/${showId}_${current.uid}`); } catch { return null; } },
+  waitlistFor: async showId => (await many(query(collection(db, 'waitlist'), where('artistId', '==', need()), where('showId', '==', showId)))).sort((a, b) => a.at - b.at),
+
+  // push notifications
+  pushConfig: async () => { if (!apiUrl) return { publicKey: '' }; try { return await (await fetch(`${apiUrl.replace(/\/$/, '')}/api/pushConfig`, { method: 'POST' })).json(); } catch { return { publicKey: '' }; } },
+  savePushSub: guard(async sub => {
+    const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data() || {};
+    const subs = [{ endpoint: sub.endpoint, keys: sub.keys }, ...(had.subs || []).filter(s => s.endpoint !== sub.endpoint)].slice(0, 10);
+    await setDoc(ref, { subs, updatedAt: serverTimestamp() }, { merge: true });
+  }),
+  removePushSub: guard(async endpoint => {
+    const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data();
+    if (had) await setDoc(ref, { subs: (had.subs || []).filter(s => s.endpoint !== endpoint), updatedAt: serverTimestamp() }, { merge: true });
+  }),
+  pushPrefs: async () => { try { return (await one(`pushSubs/${need()}`)) || {}; } catch { return {}; } },
+  setPushReminders: guard(async on => { const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data() || {}; await setDoc(ref, { subs: had.subs || [], reminders: !!on, updatedAt: serverTimestamp() }, { merge: true }); }),
+  testPush: () => call('testPush')({}),
+
   // messages to fans
   messageFans: data => call('messageFans')(data),
   myMessages: async () => current ? (await many(query(collection(db, 'messages'), where('to', 'array-contains', current.uid), limit(100)))).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],

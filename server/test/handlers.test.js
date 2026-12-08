@@ -832,3 +832,68 @@ test('messages to fans as a group: admins only, group followers or group event t
   assert.equal((await h.messageFans(artist, { groupId: 'crew', audience: 'tickets', showId: 'g1', title: 'Doors', body: '7 PM' })).sent, 1);
   await assert.rejects(h.messageFans(artist, { audience: 'tickets', showId: 'g1', title: 'x', body: 'x' }), /isn’t your show/);
 });
+
+test('waitlist: join when sold out, host offers a held spot, hold blocks others and expires', async () => {
+  const { db, h, clock } = setup();
+  const fan2 = { uid: 'fan2', name: 'Kim' }, fan3 = { uid: 'fan3', name: 'Lee' };
+  db.put('shows/s1', { ...db.store.get('shows/s1'), sold: 3 });
+  assert.deepEqual(await h.joinWaitlist(fan2, { showId: 's1', qty: 1 }), { status: 'waiting' });
+  assert.deepEqual(await h.joinWaitlist(fan2, { showId: 's1' }), { status: 'waiting' }); // joining twice is fine
+  assert.equal(db.store.get('shows/s1').waitCount, 1);
+  await assert.rejects(h.offerWaitlist(fan, { showId: 's1' }), /isn’t your show/);
+  await assert.rejects(h.offerWaitlist(artist, { showId: 's1' }), /aren’t enough tickets/);
+  db.put('shows/s1', { ...db.store.get('shows/s1'), capacity: 4 });
+  const r = await h.offerWaitlist(artist, { showId: 's1', count: 3, hours: 2 });
+  assert.equal(r.offered, 1);
+  assert.equal(db.store.get('waitlist/s1_fan2').status, 'offered');
+  assert.equal(db.store.get('shows/s1').holds.fan2.qty, 1);
+  // the held ticket isn't for sale to anyone else, but is to the person it's held for
+  await assert.rejects(h.checkout(fan3, { kind: 'ticket', showId: 's1', qty: 1 }), /Sold out/);
+  await h.checkout(fan2, { kind: 'ticket', showId: 's1', qty: 1 });
+  // after the hold runs out, the scheduled job frees it
+  clock.t += 3 * 3600e3;
+  const out = await h.scheduled();
+  assert.equal(out.expired, 1);
+  assert.equal(db.store.get('waitlist/s1_fan2').status, 'expired');
+  assert.deepEqual(db.store.get('shows/s1').holds, {});
+  await h.checkout(fan3, { kind: 'ticket', showId: 's1', qty: 1 });
+  await h.leaveWaitlist(fan2, { showId: 's1' });
+  assert.equal(db.store.get('waitlist/s1_fan2'), undefined);
+});
+
+test('push: notify sends to subscribed devices, drops dead ones, queues big audiences; reminders the day before', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [];
+  const clock = { t: NOW };
+  const push = { publicKey: 'BPK', send: async (sub, msg) => { sent.push([sub.endpoint, msg]); return sub.endpoint.includes('gone') ? 410 : 201; } };
+  const h = makeHandlers({ push, db, stripe, FieldValue, appUrl: '', now: () => clock.t });
+  db.put('pushSubs/fan1', { subs: [{ endpoint: 'https://push.test/a', keys: {} }, { endpoint: 'https://push.test/gone', keys: {} }] });
+  assert.deepEqual(await h.pushConfig(), { publicKey: 'BPK' });
+  await h.testPush(fan);
+  assert.equal(sent.length, 2);
+  assert.equal(db.store.get('pushSubs/fan1').subs.length, 1); // the unsubscribed device is forgotten
+  await assert.rejects(h.testPush({ uid: 'nobody' }), /isn’t subscribed/);
+  // more than a handful of people: queued for the scheduled job
+  sent.length = 0;
+  const many = Array.from({ length: 12 }, (_, i) => `u${i}`);
+  many.forEach(u => db.put(`pushSubs/${u}`, { subs: [{ endpoint: `https://push.test/${u}`, keys: {} }] }));
+  await h.notify(many, { title: 'Hi', body: 'There' });
+  assert.equal(sent.length, 0);
+  assert.equal([...db.store.keys()].filter(k => k.startsWith('pushJobs/')).length, 1);
+  await h.scheduled(); await h.scheduled();
+  assert.equal(sent.length, 12);
+  assert.equal([...db.store.keys()].filter(k => k.startsWith('pushJobs/')).length, 0);
+  // reminders: a show tomorrow, with a ticket holder who has reminders on and one who turned them off
+  sent.length = 0;
+  db.put('shows/t1', { artistId: 'art1', title: 'Tomorrow', venue: 'Hall', startsAt: NOW + 22 * 3600e3, price: 0, capacity: 0 });
+  db.put('tickets/k1', { showId: 't1', fanId: 'fan1', status: 'valid' });
+  db.put('tickets/k2', { showId: 't1', fanId: 'u1', status: 'valid' });
+  db.put('pushSubs/u1', { subs: [{ endpoint: 'https://push.test/u1', keys: {} }], reminders: false });
+  assert.equal((await h.scheduled()).reminders, 1);
+  assert.deepEqual(sent.map(s => s[0]), ['https://push.test/a']);
+  assert.match(sent[0][1].title, /Tomorrow/);
+  assert.equal((await h.scheduled()).reminders, 0); // only once
+  // no push configured: notify is a no-op and config says so
+  const plain = makeHandlers({ db, stripe, FieldValue, appUrl: '' });
+  assert.deepEqual(await plain.pushConfig(), { publicKey: '' });
+  await plain.notify(['fan1'], { title: 'x' });
+});

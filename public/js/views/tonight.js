@@ -3,6 +3,7 @@ import { html, $, $$, fmt, raw, mapsLink, money } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
 import { agesBadge } from './parts.js';
+import { setTimesBlock } from './settimes.js';
 
 const KEY = uid => `nd_tix_${uid}`;
 const soonWindow = t => { const ms = toMs(t.startsAt), now = Date.now(); return ms - now < 18 * 3600e3 && now - ms < 6 * 3600e3; };
@@ -64,6 +65,7 @@ export async function page(ctx, params) {
     <div class="tn-card" id="tnCard"></div>
     ${mine.length > 1 ? html`<div class="tn-nav"><button class="btn ghost" id="prev" aria-label="Previous ticket">Previous</button><span id="tnCount" aria-live="polite"></span><button class="btn ghost" id="next" aria-label="Next ticket">Next</button></div>` : ''}
     <p class="hint center">Turn your brightness up and show this at the door.${offline ? ' You’re offline; this is the copy saved on your phone.' : ''}</p>
+    <div id="tnSets"></div>
     <div class="row center"><a class="btn ghost" href="${mapsLink({ venue: t0.venue })}" target="_blank" rel="noopener">Directions</a><a class="btn ghost" href="#/show/${t0.showId}">Show details</a></div>
     ${otherShows.length ? html`<p class="center small muted">Also coming up: ${otherShows.map((t, k) => html`${k ? ', ' : ''}<a href="#/tonight?show=${t.showId}">${t.showTitle}</a>`)}</p>` : ''}
   </section>`);
@@ -74,6 +76,10 @@ export async function page(ctx, params) {
     if ($('#tnCount')) $('#tnCount').textContent = `Ticket ${i + 1} of ${mine.length}`;
   };
   draw();
+  // set times, saved on the phone too so they show with bad signal
+  const SK = `nd_sets_${showId}`, paintSets = setTimes => { const b = $('#tnSets'); if (b && setTimes?.length) b.innerHTML = String(setTimesBlock({ setTimes }, { compact: true })); };
+  try { paintSets(JSON.parse(localStorage.getItem(SK) || 'null')); } catch {}
+  if (!offline) ctx.api.getShow(showId).then(s => { if (!s) return; try { localStorage.setItem(SK, JSON.stringify(s.setTimes || [])); } catch {} paintSets(s.setTimes); }).catch(() => {});
   $('#prev')?.addEventListener('click', () => { i = (i - 1 + mine.length) % mine.length; draw(); });
   $('#next')?.addEventListener('click', () => { i = (i + 1) % mine.length; draw(); });
   // swipe between tickets

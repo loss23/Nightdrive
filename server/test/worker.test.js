@@ -80,13 +80,13 @@ test('Stripe form encoding matches Stripe’s nested format', () => {
 });
 
 test('worker entry point: site files go to assets, API paths to the API', async () => {
-  assert.deepEqual(Object.keys(worker), ['fetch']);
+  assert.deepEqual(Object.keys(worker), ['fetch', 'scheduled']);
   const ASSETS = { fetch: async () => new Response('site') };
   const env = { ASSETS, FIREBASE_PROJECT_ID: 'p', STRIPE_SECRET_KEY: 'sk_test_x' };
   assert.equal(await (await worker.fetch(new Request('https://w.dev/'), env)).text(), 'site');
   assert.equal(await (await worker.fetch(new Request('https://w.dev/js/app.js'), env)).text(), 'site');
   const h = await (await worker.fetch(new Request('https://w.dev/api/health'), env)).json();
-  assert.deepEqual(h.configured, { firebaseServiceAccount: false, stripeSecretKey: true, stripeWebhookSecret: false });
+  assert.deepEqual(h.configured, { firebaseServiceAccount: false, stripeSecretKey: true, stripeWebhookSecret: false, push: false });
   assert.equal((await worker.fetch(new Request('https://w.dev/stripe-webhook', { method: 'POST', body: '{}' }), env)).status, 500); // no service account yet
 });
 
