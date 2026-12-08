@@ -1201,11 +1201,12 @@ test('crew reminders go out about 3 hours before a shift, once', async () => {
 
 test('booking an artist: only when they take requests, one waiting request each, and they answer', async () => {
   const { db, h } = setup();
-  const req = { artistId: 'art1', kind: 'wedding', date: NOW + 30 * 86400e3, city: 'Huntsville', budget: 60000, length: 60, details: 'First dance and a dinner set.' };
+  const req = { artistId: 'art1', kind: 'Wedding reception', date: NOW + 30 * 86400e3, city: 'Huntsville', budget: 60000, length: 60, details: 'First dance and a dinner set.' };
   await assert.rejects(h.requestArtistBooking(fan, req), /isn’t taking booking requests/);
-  db.put('artistBooking/art1', { open: true, rateFrom: 40000, note: '', kinds: [] });
+  db.put('artistBooking/art1', { open: true, rateFrom: 40000, note: '', takes: '' });
   await assert.rejects(h.requestArtistBooking(fan, { ...req, date: NOW - 1 }), /future/);
   await assert.rejects(h.requestArtistBooking(fan, { ...req, details: 'hi' }), /a little about it/);
+  await assert.rejects(h.requestArtistBooking(fan, { ...req, kind: '  ' }), /what the booking is for/);
   await assert.rejects(h.requestArtistBooking({ uid: 'art1', name: 'Nova' }, req), /That’s you/);
   const { id } = await h.requestArtistBooking(fan, req);
   const r = db.read(`artistBookings/${id}`);

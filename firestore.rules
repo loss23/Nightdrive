@@ -456,8 +456,8 @@ service cloud.firestore {
     match /artistBooking/{uid} {
       allow read: if true;
       allow write: if isMe(uid) && isArtist() && incoming().open is bool && incoming().rateFrom is int && incoming().rateFrom >= 0 && incoming().rateFrom <= 10000000
-        && optText('note', 300) && incoming().kinds is list && incoming().kinds.size() <= 8
-        && request.resource.data.keys().hasOnly(['open', 'rateFrom', 'note', 'kinds']);
+        && optText('note', 300) && optText('takes', 200)
+        && request.resource.data.keys().hasOnly(['open', 'rateFrom', 'note', 'takes']);
     }
     match /artistBookings/{id} {
       allow read: if signedIn() && (resource.data.artistId == request.auth.uid || resource.data.fromUid == request.auth.uid);

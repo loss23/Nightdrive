@@ -138,7 +138,7 @@ export const api = {
   // push notifications
   // booking an artist
   getArtistBooking: async id => { try { return await one(`artistBooking/${id}`); } catch { return null; } },
-  saveArtistBooking: guard(p => setDoc(doc(db, 'artistBooking', need()), { open: !!p.open, rateFrom: p.rateFrom || 0, note: p.note || '', kinds: p.kinds || [] })),
+  saveArtistBooking: guard(p => setDoc(doc(db, 'artistBooking', need()), { open: !!p.open, rateFrom: p.rateFrom || 0, note: p.note || '', takes: p.takes || '' })),
   bookingsForMe: async () => (await many(query(collection(db, 'artistBookings'), where('artistId', '==', need())))).sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.at - a.at),
   bookingsISent: async () => (await many(query(collection(db, 'artistBookings'), where('fromUid', '==', need())))).sort((a, b) => b.at - a.at),
   requestArtistBooking: call('requestArtistBooking'),

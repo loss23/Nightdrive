@@ -19,7 +19,7 @@ function form(ctx, a, id, prefs) {
   const d = modal(html`<form class="form" id="bkF"><h2 class="h2 flush">Book ${a.name}</h2>
     ${prefs.rateFrom ? html`<p class="muted">Bookings usually start at ${money(prefs.rateFrom)}.</p>` : ''}
     ${prefs.note ? html`<p class="note small">${prefs.note}</p>` : ''}
-    ${field('What for', html`<select name="kind" required>${Object.entries(KINDS).filter(([k]) => !prefs.kinds?.length || prefs.kinds.includes(k)).map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select>`)}
+    ${field('What’s it for', html`<input name="kind" required maxlength="60" list="bkKinds" placeholder="Wedding, birthday party, club night, a feature on my track"><datalist id="bkKinds">${Object.values(KINDS).slice(0, 5).map(l => html`<option value="${l}">`)}</datalist>`, prefs.takes ? `${a.name} takes: ${prefs.takes}` : '')}
     <div class="grid2">${field('Date', html`<input name="date" type="date" required min="${new Date(Date.now() + 86400e3).toISOString().slice(0, 10)}">`)}${field('Start time', html`<input name="time" type="time" value="20:00">`)}</div>
     <div class="grid2">${field('City', html`<input name="city" maxlength="60" value="${ctx.profile?.city || ''}">`)}${field('Venue or place', html`<input name="venue" maxlength="80" placeholder="If you know it">`)}</div>
     <div class="grid2">${field('Your budget ($)', html`<input name="budget" inputmode="decimal" placeholder="${prefs.rateFrom ? centsToDollars(prefs.rateFrom) : '300'}">`)}${field('Set length (minutes)', html`<input name="length" type="number" min="0" max="720" placeholder="45">`)}</div>
@@ -37,7 +37,7 @@ function form(ctx, a, id, prefs) {
 const when = r => `${fmt.date(r.date)}, ${fmt.time(r.date)}`;
 function card(r, side) {
   return html`<li class="bkreq ${r.status}">
-    <div class="row between wrap"><span><b>${KINDS[r.kind] || 'Booking'}</b>, ${when(r)}${r.city || r.venue ? html` <span class="muted">${[r.venue, r.city].filter(Boolean).join(', ')}</span>` : ''}</span>
+    <div class="row between wrap"><span><b>${KINDS[r.kind] || r.kind || 'Booking'}</b>, ${when(r)}${r.city || r.venue ? html` <span class="muted">${[r.venue, r.city].filter(Boolean).join(', ')}</span>` : ''}</span>
       <span class="chip ${r.status === 'accepted' ? 'valid' : ''}">${STATUS[r.status]}</span></div>
     <p class="small">${side === 'in' ? html`From <b>${r.fromName || 'someone'}</b>: <a href="mailto:${r.fromEmail}">${r.fromEmail}</a>${r.phone ? html`, <a href="tel:${r.phone}">${r.phone}</a>` : ''}` : html`To <a href="#/artist/${r.artistId}"><b>${r.artistName}</b></a>`}
 ${r.budget || r.length ? html`<br>${[r.budget ? `Budget ${money(r.budget)}` : '', r.length ? `${r.length}-minute set` : ''].filter(Boolean).join(', ')}.` : ''}</p>
@@ -53,7 +53,7 @@ function prefsForm(prefs) {
     <label class="check"><input type="checkbox" name="open" ${prefs.open ? 'checked' : ''}> Show a Book button on my profile</label>
     <div class="grid2">${field('Bookings start at ($, optional)', html`<input name="rateFrom" inputmode="decimal" value="${prefs.rateFrom ? centsToDollars(prefs.rateFrom) : ''}">`)}
       ${field('Note for people booking you', html`<input name="note" maxlength="300" value="${prefs.note || ''}" placeholder="Travel outside Huntsville is extra.">`)}</div>
-    <fieldset class="checks"><legend class="lbl">What you take</legend>${Object.entries(KINDS).map(([k, l]) => html`<label class="check sm"><input type="checkbox" name="k_${k}" ${!prefs.kinds?.length || prefs.kinds.includes(k) ? 'checked' : ''}> ${l}</label>`)}</fieldset>
+    ${field('What you take (optional)', html`<input name="takes" maxlength="200" value="${prefs.takes || ''}" placeholder="Club nights, weddings, private parties, features">`, 'Shown on the booking form. People write in what their booking is for.')}
     <div class="row end"><button class="btn">Save</button></div></form>`;
 }
 
@@ -81,7 +81,7 @@ async function view(ctx, full) {
   wire(root) {
   $('#bkPrefs', root)?.addEventListener('submit', e => { e.preventDefault(); busy(e.submitter, async () => {
     const f = e.target;
-    await ctx.api.saveArtistBooking({ open: f.open.checked, rateFrom: f.rateFrom.value.trim() ? dollarsToCents(f.rateFrom.value) : 0, note: f.note.value.trim(), kinds: Object.keys(KINDS).filter(k => f[`k_${k}`].checked) });
+    await ctx.api.saveArtistBooking({ open: f.open.checked, rateFrom: f.rateFrom.value.trim() ? dollarsToCents(f.rateFrom.value) : 0, note: f.note.value.trim(), takes: f.takes.value.trim() });
     toast(f.open.checked ? 'Saved. Your profile has a Book button.' : 'Saved. The Book button is off.', 'good');
   }); });
   $$('[data-bk]', root).forEach(b => b.onclick = () => {

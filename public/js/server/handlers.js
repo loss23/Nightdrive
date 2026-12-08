@@ -1587,7 +1587,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (d.artistId === user.uid) fail('failed-precondition', 'That’s you.');
     const date = Number(d.date);
     if (!(date > now())) fail('invalid-argument', 'Pick a date in the future.');
-    if (!BOOK_KINDS[d.kind]) fail('invalid-argument', 'Pick what kind of booking this is.');
+    // what it's for is written in by whoever asks ("Wedding", "Birthday party"); older requests used a short code
+    const kind = String(d.kind || '').trim().slice(0, 60);
+    if (!kind) fail('invalid-argument', 'Say what the booking is for.');
     const details = String(d.details || '').trim().slice(0, 1500);
     if (details.length < 10) fail('invalid-argument', 'Tell them a little about it.');
     const recent = (await db.collection('artistBookings').where('fromUid', '==', user.uid).get()).docs.map(x => x.data()).filter(r => r.at > now() - 86400e3);
@@ -1596,9 +1598,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const budget = Math.max(0, Math.min(10000000, Math.round(Number(d.budget) || 0)));
     const ref = db.collection('artistBookings').doc();
     await ref.set({ artistId: d.artistId, artistName: a.name || '', fromUid: user.uid, fromName: String(user.name || '').slice(0, 80), fromEmail: user.email || '', phone: String(d.phone || '').slice(0, 30),
-      kind: d.kind, date, city: String(d.city || '').slice(0, 60), venue: String(d.venue || '').slice(0, 80), budget, length: Math.max(0, Math.min(720, parseInt(d.length) || 0)), details, status: 'pending', at: now() });
+      kind, date, city: String(d.city || '').slice(0, 60), venue: String(d.venue || '').slice(0, 80), budget, length: Math.max(0, Math.min(720, parseInt(d.length) || 0)), details, status: 'pending', at: now() });
     const day = new Date(date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/Chicago' });
-    await notify([d.artistId], { title: `Booking request from ${user.name || 'someone'}`, body: `${BOOK_KINDS[d.kind]}, ${day}${budget ? `, $${Math.round(budget / 100)}` : ''}${d.city ? ` in ${d.city}` : ''}.`, url: '/#/bookings', kind: 'booking' });
+    await notify([d.artistId], { title: `Booking request from ${user.name || 'someone'}`, body: `${BOOK_KINDS[kind] || kind}, ${day}${budget ? `, $${Math.round(budget / 100)}` : ''}${d.city ? ` in ${d.city}` : ''}.`, url: '/#/bookings', kind: 'booking' });
     return { id: ref.id };
   }
   async function answerArtistBooking(user, { id, accept, reply = '' } = {}) {

@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v24', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v25', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -95,7 +95,7 @@ export const api = {
   waitlistFor: async showId => all('waitlist', w => w.showId === showId && w.artistId === need()).sort((a, b) => a.at - b.at),
   pushConfig: async () => ({ publicKey: 'demo' }),
   getArtistBooking: async id => one(`artistBooking/${id}`),
-  saveArtistBooking: s(async p => { db.put(`artistBooking/${uid}`, { open: !!p.open, rateFrom: p.rateFrom || 0, note: p.note || '', kinds: p.kinds || [] }); }),
+  saveArtistBooking: s(async p => { db.put(`artistBooking/${uid}`, { open: !!p.open, rateFrom: p.rateFrom || 0, note: p.note || '', takes: p.takes || '' }); }),
   bookingsForMe: async () => all('artistBookings', r => r.artistId === uid).sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.at - a.at),
   bookingsISent: async () => all('artistBookings', r => r.fromUid === uid).sort((a, b) => b.at - a.at),
   requestArtistBooking: s(async d => server.requestArtistBooking(user(), d)),
@@ -496,9 +496,9 @@ function seed() {
     const rv = [['f2', 'Lena M.', 5, 'Best show I’ve seen this year. The keys solo during Static Bloom gave me chills.'], ['f3', 'Theo', 4, 'Great set, sound was a little loud near the front.'], ['f5', 'Marcus D.', 5, ''], ['f7', 'Ken W.', 4, 'Fun crowd, started a bit late.']];
     rv.forEach(([u, n, rating, text], i) => put(`reviews/sh-past_${u}`, { showId: 'sh-past', showTitle: 'Winter warm-up', artistId: 'demo-artist', hostGroup: '', uid: u, name: n, rating, text, at: Date.now() - (i + 2) * 86400e3, createdAt: Date.now() - (i + 2) * 86400e3, ...(i === 1 ? { reply: 'Thanks Theo, we’ll turn it down a notch next time.' } : {}) }));
     // Nova takes bookings; a wedding planner asked for a date
-    put('artistBooking/demo-artist', { open: true, rateFrom: 40000, note: 'Travel outside Chicago is extra. Full band or solo acoustic.', kinds: ['show', 'private', 'wedding', 'corporate', 'feature'] });
-    put('artistBooking/a-kilo', { open: true, rateFrom: 25000, note: '', kinds: [] });
-    put('artistBookings/bk-demo', { artistId: 'demo-artist', artistName: 'Nova Reyes', fromUid: 'demo-fan', fromName: 'Jay Park', fromEmail: 'jay@demo.nightdrive', phone: '', kind: 'wedding', date: new Date(new Date(Date.now() + 60 * 86400e3).setHours(18, 0, 0, 0)).getTime(), city: 'Chicago', venue: 'Garfield Park Conservatory', budget: 80000, length: 60, details: 'Our first dance is Static Bloom. A 60-minute acoustic set during dinner, around 120 guests.', status: 'pending', at: Date.now() - 5 * 3600e3 });
+    put('artistBooking/demo-artist', { open: true, rateFrom: 40000, note: 'Travel outside Chicago is extra. Full band or solo acoustic.', takes: 'Shows, weddings, private parties, features' });
+    put('artistBooking/a-kilo', { open: true, rateFrom: 25000, note: '', takes: '' });
+    put('artistBookings/bk-demo', { artistId: 'demo-artist', artistName: 'Nova Reyes', fromUid: 'demo-fan', fromName: 'Jay Park', fromEmail: 'jay@demo.nightdrive', phone: '', kind: 'Wedding', date: new Date(new Date(Date.now() + 60 * 86400e3).setHours(18, 0, 0, 0)).getTime(), city: 'Chicago', venue: 'Garfield Park Conservatory', budget: 80000, length: 60, details: 'Our first dance is Static Bloom. A 60-minute acoustic set during dinner, around 120 guests.', status: 'pending', at: Date.now() - 5 * 3600e3 });
     // crew shifts on Nova's release night; Rae is on the door
     { const sh1 = db.read('shows/sh1');
       if (sh1) { const st = toMs(sh1.startsAt);
