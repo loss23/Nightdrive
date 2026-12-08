@@ -171,7 +171,7 @@ async function render(canvas, s, st, photo) {
     g.fillStyle = ink.dark ? 'rgba(18,8,38,.92)' : 'rgba(12,6,22,.72)'; g.fill();
     if (!ink.dark) { g.strokeStyle = 'rgba(255,255,255,.18)'; g.lineWidth = 2; g.stroke(); }
     if (on.qr) {
-      const code = await svgImg(qrSvg(linkOf(s), { logo: true, label: 'Tickets' }));
+      const code = await svgImg(qrSvg(`${linkOf(s)}?ref=flyer`, { logo: true, label: 'Tickets' }));
       if (code) { rr(g, pad + 24, barY + 24, qr, qr, 18); g.save(); g.clip(); g.drawImage(code, pad + 24, barY + 24, qr, qr); g.restore(); }
     }
     const tx = on.qr ? pad + 24 + qr + 36 : pad + 36, tw = maxW - (on.qr ? qr + 84 : 72);

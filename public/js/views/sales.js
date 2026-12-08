@@ -21,6 +21,25 @@ const isCash = t => t.paidMethod === 'cash';
 // what was actually collected for a ticket (an unpaid reservation has collected nothing yet)
 const paidAmt = t => t.payAtDoor && !t.paidAt ? 0 : (t.price || 0);
 
+// the money for one show: what came in, fees, costs, and what's left to split. Shared with the night-of sheet.
+export function tally(ctx, show, tickets, secrets = {}) {
+  const live = tickets.filter(t => t.status !== 'refunded');
+  const card = live.filter(t => !isCash(t)).reduce((a, t) => a + paidAmt(t), 0);
+  const cash = live.filter(isCash).reduce((a, t) => a + paidAmt(t), 0);
+  const owed = live.filter(t => t.payAtDoor && !t.paidAt).reduce((a, t) => a + (t.due || 0), 0);
+  const pct = feePct('ticket', ctx.feeBreak);
+  const payments = {};
+  for (const t of live) if (!isCash(t) && paidAmt(t) > 0) { const k = t.paymentIntent || t.sessionId || t.code; payments[k] = (payments[k] || 0) + paidAmt(t); }
+  const ndFee = feeFor(card, pct), stripeFee = Object.values(payments).reduce((a, v) => a + stripeFeeEstimate(v), 0);
+  const net = Math.max(0, card - ndFee - stripeFee) + cash;
+  const costs = secrets.costs || [], costTotal = costs.reduce((a, x) => a + (x.amount || 0), 0);
+  const toSplit = Math.max(0, net - costTotal);
+  const splits = secrets.splits || [];
+  const owedTo = x => x.type === 'flat' ? x.amount || 0 : Math.round(toSplit * (x.amount || 0) / 100);
+  const splitTotal = splits.reduce((a, x) => a + owedTo(x), 0);
+  return { live, card, cash, owed, pct, ndFee, stripeFee, net, costs, costTotal, toSplit, splits, owedTo, splitTotal, hostKeeps: Math.max(0, toSplit - splitTotal), paidAmt, isCash };
+}
+
 function csv(show, tickets) {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = [['Code', 'Ticket type', 'How sold', 'Paid', 'Regular price', 'Promo code', 'Early bird', 'Status', 'Name', 'Bought', 'Checked in']];
@@ -37,17 +56,8 @@ export async function salesTab(ctx, params) {
   const next = list.filter(s => toMs(s.startsAt) > now - 6 * 3600e3 && s.status !== 'cancelled').sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))[0];
   const cur = list.find(s => s.id === params.show) || next || list[0];
   const [tickets, secrets, views, waiting] = await Promise.all([ctx.api.ticketsForShow(cur.id), ctx.api.getSecrets(cur.id), ctx.api.countViews(cur.id), ctx.api.waitlistFor(cur.id).catch(() => [])]);
-  const live = tickets.filter(t => t.status !== 'refunded');
+  const T = tally(ctx, cur, tickets, secrets), { live, card, cash, owed, pct, ndFee, stripeFee, net } = T;
   const refunded = tickets.length - live.length;
-  const card = live.filter(t => !isCash(t)).reduce((a, t) => a + paidAmt(t), 0);
-  const cash = live.filter(isCash).reduce((a, t) => a + paidAmt(t), 0);
-  const owed = live.filter(t => t.payAtDoor && !t.paidAt).reduce((a, t) => a + (t.due || 0), 0);
-  // estimated fees: Nightdrive's share of card sales, and Stripe's card fee per payment
-  const pct = feePct('ticket', ctx.feeBreak);
-  const payments = {};
-  for (const t of live) if (!isCash(t) && paidAmt(t) > 0) { const k = t.paymentIntent || t.sessionId || t.code; payments[k] = (payments[k] || 0) + paidAmt(t); }
-  const ndFee = feeFor(card, pct), stripeFee = Object.values(payments).reduce((a, v) => a + stripeFeeEstimate(v), 0);
-  const net = Math.max(0, card - ndFee - stripeFee) + cash;
   const checked = live.filter(t => t.status === 'used').length;
 
   // by ticket type
@@ -82,9 +92,8 @@ export async function salesTab(ctx, params) {
 
   const pctOf = (a, b) => b ? Math.round(100 * a / b) : 0;
   // payout splits (tracking only): what each act is owed out of what the host keeps
-  const splits = secrets.splits || [];
-  const owedTo = x => x.type === 'flat' ? x.amount || 0 : Math.round(net * (x.amount || 0) / 100);
-  const splitTotal = splits.reduce((a, x) => a + owedTo(x), 0), splitPaid = splits.filter(x => x.paid).reduce((a, x) => a + owedTo(x), 0);
+  const { splits, owedTo, splitTotal, toSplit, costTotal } = T;
+  const splitPaid = splits.filter(x => x.paid).reduce((a, x) => a + owedTo(x), 0);
   // waitlist
   const wWaiting = waiting.filter(w => w.status === 'waiting'), wOffered = waiting.filter(w => w.status === 'offered' && w.until > now);
   const free = showLeft(cur, now), held = heldFor(cur, now);
@@ -96,7 +105,7 @@ export async function salesTab(ctx, params) {
     html: html`<div class="salesdesk">
       <div class="row between wrap">
         <label class="field grow"><span class="lbl">Show</span><select id="spick">${list.map(s => html`<option value="${s.id}" ${s.id === cur.id ? 'selected' : ''}>${fmt.date(s.startsAt)}: ${s.title}${s.status === 'cancelled' ? ' (cancelled)' : ''}</option>`)}</select></label>
-        <button class="btn ghost" id="csv" ${tickets.length ? '' : 'disabled'}>Download CSV</button>
+        <span class="row"><a class="btn" href="#/sheet/${cur.id}">Night-of sheet</a><button class="btn ghost" id="csv" ${tickets.length ? '' : 'disabled'}>Download CSV</button></span>
       </div>
       <dl class="kpis">
         <div><dt>Tickets</dt><dd>${live.length}${cur.capacity ? html`<small> / ${cur.capacity}</small>` : ''}</dd>${cur.capacity ? html`<span class="hint">${pctOf(live.length, cur.capacity)}% sold</span>` : ''}</div>
@@ -152,7 +161,7 @@ export async function salesTab(ctx, params) {
               ${splits.map((x, i) => html`<tr><td>${x.name}</td><td class="num">${x.type === 'flat' ? 'Flat' : `${x.amount}%`}</td><td class="num">${money(owedTo(x))}</td>
                 <td><label class="check sm"><input type="checkbox" data-paid="${i}" ${x.paid ? 'checked' : ''}> ${x.paid && x.paidAt ? fmt.date(x.paidAt) : x.paid ? 'Paid' : 'Not yet'}</label></td></tr>`)}</tbody>
               <tfoot><tr><td>Total</td><td></td><td class="num">${money(splitTotal)}</td><td>${money(splitPaid)} paid</td></tr></tfoot></table></div>
-            <p class="hint">Percentages are of what you keep (${money(net)}). ${splitTotal > net ? html`<b>That’s more than you keep.</b> ` : `You keep ${money(Math.max(0, net - splitTotal))} after splits. `}Nightdrive doesn’t send this money: pay each act yourself, then tick it off.</p>`
+            <p class="hint">Percentages are of what you keep${costTotal ? ' after costs' : ''} (${money(toSplit)}). ${splitTotal > toSplit ? html`<b>That’s more than you keep.</b> ` : `You keep ${money(Math.max(0, toSplit - splitTotal))} after splits. `}Nightdrive doesn’t send this money: pay each act yourself, then tick it off.</p>`
             : html`<p class="muted">Track what each act on the bill is owed: a percent of what you keep, or a flat fee. Nightdrive doesn’t move the money; it keeps the tally.</p>`}
           <button class="btn ghost sm" id="editSplits">${splits.length ? 'Edit splits' : 'Set up splits'}</button></section>
       </div>

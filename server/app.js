@@ -61,6 +61,7 @@ const ACTIONS = {
   claimTransfer: (h, u, d) => h.claimTransfer(u, d),
   postReview: (h, u, d) => h.postReview(u, d),
   messageFans: (h, u, d) => h.messageFans(u, d),
+  sendSheet: (h, u, d) => h.sendSheet(u, d),
   testPush: (h, u) => h.testPush(u),
   joinWaitlist: (h, u, d) => h.joinWaitlist(u, d),
   leaveWaitlist: (h, u, d) => h.leaveWaitlist(u, d),

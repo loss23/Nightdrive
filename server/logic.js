@@ -145,7 +145,7 @@ export function applyPromo(unit, promo) {
 export function saleState(show, now = Date.now()) {
   const on = toMs(show?.onSaleAt), pre = toMs(show?.presaleAt);
   if (on && now < on) {
-    if (pre && pre < on && now >= pre) return { state: 'presale', until: on, mode: show.presaleMode === 'code' ? 'code' : 'followers' };
+    if (pre && pre < on && now >= pre) return { state: 'presale', until: on, mode: ['code', 'passport'].includes(show.presaleMode) ? show.presaleMode : 'followers' };
     return { state: 'soon', at: pre && pre < on ? pre : on, presaleAt: pre && pre < on ? pre : 0, onSaleAt: on };
   }
   return { state: 'open' };
@@ -288,3 +288,61 @@ export function sharePctAt(split, ms) {
   return pct;
 }
 export const feeShare = (fee, pct) => Math.max(0, Math.round((cents(fee.amount) - cents(fee.amount_refunded)) * pct / 100));
+
+// ---------- show passport ----------
+// One stamp for every show a fan was checked in to (a ticket marked used). Milestones are fixed; reaching
+// PASSPORT_PRESALE stamps opens passport presales, which hosts can pick for a show.
+export const PASSPORT_PRESALE = 5;
+export const PASSPORT_LEVELS = [[1, 'First stamp', 'Your first night out on Nightdrive.'], [3, 'Regular', 'Three shows in.'],
+  [PASSPORT_PRESALE, 'Insider', 'Passport presales open up: early tickets for shows that offer them.'], [10, 'Night owl', 'Ten nights of live music.'], [25, 'Legend', 'Twenty-five shows. The scene knows you.']];
+export function passport(tickets = []) {
+  const by = new Map();
+  for (const t of tickets) {
+    if (t.status !== 'used' || !t.showId) continue;
+    const at = toMs(t.usedAt) || toMs(t.startsAt);
+    const cur = by.get(t.showId);
+    if (!cur || at < cur.at) by.set(t.showId, { showId: t.showId, title: t.showTitle || 'Show', artist: t.artistName || '', artistId: t.artistId || '', venue: t.venue || '', startsAt: toMs(t.startsAt), at });
+  }
+  const stamps = [...by.values()].sort((a, b) => b.startsAt - a.startsAt), n = stamps.length;
+  const level = [...PASSPORT_LEVELS].reverse().find(([k]) => n >= k) || null, next = PASSPORT_LEVELS.find(([k]) => n < k) || null;
+  const count = key => { const m = new Map(); for (const s of stamps) if (s[key]) m.set(s[key], (m.get(s[key]) || 0) + 1); return [...m].sort((a, b) => b[1] - a[1]); };
+  return { stamps, count: n, level, next, venues: count('venue'), artists: count('artist'), presale: n >= PASSPORT_PRESALE };
+}
+
+// ---------- artist stats: where ticket buyers came from, repeat fans, where you draw ----------
+export function ticketSource(t) {
+  if (t.type === 'vip') return 'Guest list';
+  if (t.type === 'giveaway') return 'Giveaways';
+  if (t.door) return 'Walk-ups at the door';
+  if (t.ref === 'qr') return 'Show QR code';
+  if (t.ref === 'flyer') return 'Flyer QR code';
+  if (t.ref === 'embed') return 'Ticket widget on other sites';
+  if (t.ref) return `Street team: ${t.refName || t.ref}`;
+  if (t.transferredFrom) return 'Sent by a friend';
+  return 'Nightdrive: your page, shares and search';
+}
+export function fanStats(tickets = [], shows = [], now = Date.now()) {
+  const live = tickets.filter(t => t.status !== 'refunded');
+  const paid = t => t.payAtDoor && !t.paidAt ? 0 : (t.price || 0);
+  const src = new Map();
+  for (const t of live) { const k = ticketSource(t), x = src.get(k) || { name: k, n: 0, rev: 0 }; x.n++; x.rev += paid(t); src.set(k, x); }
+  const fans = new Map();
+  for (const t of live) {
+    if (!t.fanId || t.type === 'vip') continue;
+    const f = fans.get(t.fanId) || { name: t.fanName || 'Fan', shows: new Set(), came: new Set() };
+    f.shows.add(t.showId); if (t.status === 'used') f.came.add(t.showId);
+    fans.set(t.fanId, f);
+  }
+  const all = [...fans.values()].map(f => ({ name: f.name, shows: f.shows.size, came: f.came.size }));
+  const repeat = all.filter(f => f.shows >= 2).sort((a, b) => b.shows - a.shows || b.came - a.came);
+  const byShow = new Map();
+  for (const t of live) { const x = byShow.get(t.showId) || { sold: 0, came: 0 }; x.sold++; if (t.status === 'used') x.came++; byShow.set(t.showId, x); }
+  const cities = new Map();
+  for (const s of shows) {
+    if (s.status === 'cancelled' || toMs(s.startsAt) > now) continue;
+    const k = String(s.city || '').trim() || 'Unknown', c = cities.get(k) || { city: k, shows: 0, sold: 0, came: 0 }, x = byShow.get(s.id) || { sold: 0, came: 0 };
+    c.shows++; c.sold += x.sold; c.came += x.came; cities.set(k, c);
+  }
+  const cityRows = [...cities.values()].map(c => ({ ...c, avg: c.shows ? (c.came || c.sold) / c.shows : 0 })).sort((a, b) => b.avg - a.avg);
+  return { total: live.length, sources: [...src.values()].sort((a, b) => b.n - a.n), fans: all.length, repeat, cities: cityRows };
+}

@@ -191,9 +191,9 @@ const PRETTY = /^(show|artist|coordinator|media|group|tour|giveaway|epk|friend|v
 const prettyHost = () => /(^|\.)nightdrive\.life$|\.workers\.dev$/.test(location.hostname);
 export const appLink = path => prettyHost() && PRETTY.test(path) ? `${location.origin}/${path}` : `${location.origin}${location.pathname}#/${path}`;
 export const showLink = id => appLink(`show/${id}`);
-async function shareQr({ url, heading, title, sub = '', hint, text, file, embed = null, embeds = embed ? [embed] : [], more = [] }) {
+async function shareQr({ url, qrUrl = url, heading, title, sub = '', hint, text, file, embed = null, embeds = embed ? [embed] : [], more = [] }) {
   const { qrSvg } = await import('../qr.js');
-  const svg = qrSvg(url, { logo: true, label: `QR code for ${title}` });
+  const svg = qrSvg(qrUrl, { logo: true, label: `QR code for ${title}` });
   const d = modal(html`<div class="sharebox">
     <h2 class="h2 flush">${heading}</h2>
     <p class="muted">${title}${sub ? html`<br>${sub}` : ''}</p>
@@ -273,7 +273,7 @@ export function embedBox({ kind, id, title }) {
 }
 export function shareShow(s) {
   const when = new Date(toMs(s.startsAt)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  return shareQr({ url: showLink(s.id), heading: 'Share this show', title: s.title, sub: `${when}${s.venue ? `, ${s.venue}` : ''}`, text: `${s.title}, ${when}`, file: 'show', embed: { kind: 'show', id: s.id }, more: [{ label: 'Make a flyer', run: () => import('./promo.js').then(m => m.open(s)) }],
+  return shareQr({ url: showLink(s.id), qrUrl: `${showLink(s.id)}?ref=qr`, heading: 'Share this show', title: s.title, sub: `${when}${s.venue ? `, ${s.venue}` : ''}`, text: `${s.title}, ${when}`, file: 'show', embed: { kind: 'show', id: s.id }, more: [{ label: 'Make a flyer', run: () => import('./promo.js').then(m => m.open(s)) }],
     hint: 'Point a phone camera at the code to open the show. Put it on flyers, posters or a screen at the venue.' });
 }
 export function shareTour(t, dates = 0) {

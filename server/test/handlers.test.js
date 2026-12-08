@@ -707,6 +707,13 @@ test('ticket types, per-person limits and presales', async () => {
   db.put('showSecrets/p1', { presaleCode: 'NOVA24' });
   await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1, presaleCode: 'nope' }), /isn’t right/);
   assert.ok((await h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1, presaleCode: 'nova24' })).url);
+  // passport presale: five shows checked in to
+  db.put('shows/p1', { ...db.read('shows/p1'), presaleMode: 'passport' });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1 }), /passport stamps\. You have 0/);
+  for (let i = 0; i < 5; i++) db.put(`tickets/PP${i}`, { fanId: fan.uid, showId: `old${i % 4}`, status: 'used', startsAt: NOW - (i + 1) * 86400e3 });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1 }), /You have 4/);
+  db.put('tickets/PP9', { fanId: fan.uid, showId: 'old9', status: 'used', startsAt: NOW - 90 * 86400e3 });
+  assert.ok((await h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1 })).url);
   db.put('shows/p2', { artistId: 'art1', artistName: 'Nova', title: 'Later', venue: 'Hall', startsAt: NOW + 9 * 86400e3, price: 1000, publishAt: NOW + 3600e3, sold: 0 });
   await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p2', qty: 1 }), /hasn’t been announced/);
 });
@@ -897,6 +904,16 @@ test('push: notify sends to subscribed devices, drops dead ones, queues big audi
   assert.deepEqual(sent.map(s => s[0]), ['https://push.test/a']);
   assert.match(sent[0][1].title, /Tomorrow/);
   assert.equal((await h.scheduled()).reminders, 0); // only once
+  // the day after: only people who were checked in get the recap, once
+  sent.length = 0;
+  db.put('shows/r1', { artistId: 'art1', title: 'Last night', venue: 'Hall', startsAt: NOW - 20 * 3600e3, price: 0, capacity: 0 });
+  db.put('tickets/r1a', { showId: 'r1', fanId: 'fan1', status: 'used' });
+  db.put('tickets/r1b', { showId: 'r1', fanId: 'u1', status: 'valid' });
+  assert.equal((await h.scheduled()).recaps, 1);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0][1].title, /Last night/);
+  assert.match(sent[0][1].url, /recap\/r1/);
+  assert.equal((await h.scheduled()).recaps, 0);
   // no push configured: notify is a no-op and config says so
   const plain = makeHandlers({ db, stripe, FieldValue, appUrl: '' });
   assert.deepEqual(await plain.pushConfig(), { publicKey: '' });
@@ -1318,4 +1335,35 @@ test('earnings estimate: card sales times the site fee, by kind and seller; cash
   db.put('fees/a2', { merchPct: 2 });
   const e = (await h.getSplit(owner)).earnings;
   assert.deepEqual(e.map(x => [x.k, x.who, x.a, x.f]).sort(), [['booking', 'Gold Room', 5000, 400], ['door', 'Nova', 1500, 90], ['merch', 'Kilo', 4000, 80], ['ticket', 'Nova', 2000, 120]]);
+});
+
+test('night-of sheet: each act on the lineup gets its own line', async () => {
+  const { db, h } = setup();
+  const host = { uid: 'art1', name: 'Nova' };
+  db.put('shows/n1', { artistId: 'art1', artistName: 'Nova', title: 'Night', venue: 'Hall', startsAt: NOW - 86400e3, checkedIn: 80 });
+  db.put('lineup/n1_k1', { showId: 'n1', artistId: 'k1', artistName: 'Kilo Varsity', status: 'accepted' });
+  db.put('lineup/n1_k2', { showId: 'n1', artistId: 'k2', artistName: 'Wren', status: 'invited' });
+  await assert.rejects(h.sendSheet({ uid: 'k1' }, { showId: 'n1', lines: [{ name: 'Kilo Varsity', amount: 100 }] }), /host/);
+  const r = await h.sendSheet(host, { showId: 'n1', note: 'Thanks!', lines: [{ name: 'kilo varsity', amount: 12550, paid: true }, { name: 'Wren', amount: 5000 }, { name: 'Nobody', amount: 1 }] });
+  assert.equal(r.sent, 1);
+  assert.deepEqual(r.missing, ['Wren', 'Nobody']);
+  const m = [...db.store.entries()].find(([p, d]) => p.startsWith('messages/') && d.audience === 'sheet')[1];
+  assert.deepEqual(m.to, ['k1']);
+  assert.match(m.body, /\$125\.50, marked paid\. 80 people/);
+  assert.match(m.body, /Thanks!/);
+  await assert.rejects(h.sendSheet(host, { showId: 'n1', lines: [{ name: 'Kilo Varsity', amount: 1 }] }), /just sent/);
+});
+
+test('artist stats: sources, repeat fans, cities', async () => {
+  const L = await import('../logic.js');
+  const shows = [{ id: 'a', city: 'Huntsville', startsAt: NOW - 9e8 }, { id: 'b', city: 'Huntsville', startsAt: NOW - 5e8 }, { id: 'c', city: 'Decatur', startsAt: NOW - 2e8 }, { id: 'd', city: 'Nashville', startsAt: NOW + 9e8 }];
+  const t = (showId, fanId, extra = {}) => ({ showId, fanId, fanName: fanId, price: 1000, status: 'used', ...extra });
+  const tix = [t('a', 'x'), t('b', 'x', { ref: 'qr' }), t('c', 'x', { ref: 'flyer' }), t('a', 'y', { door: true }), t('b', 'z', { status: 'valid', ref: 'm1', refName: 'Marcus' }), t('c', 'y', { status: 'refunded' }), t('a', 'v', { type: 'vip', price: 0 })];
+  const F = L.fanStats(tix, shows, NOW);
+  assert.equal(F.total, 6);
+  assert.deepEqual(F.sources.map(s => s.name).sort(), ['Flyer QR code', 'Guest list', 'Nightdrive: your page, shares and search', 'Show QR code', 'Street team: Marcus', 'Walk-ups at the door']);
+  assert.equal(F.fans, 3);
+  assert.deepEqual(F.repeat.map(f => [f.name, f.shows, f.came]), [['x', 3, 3]]);
+  assert.deepEqual(F.cities.map(c => [c.city, c.shows]), [['Huntsville', 2], ['Decatur', 1]]);
+  assert.equal(F.cities[0].avg, 2); // 4 came over 2 shows (the guest list counts as coming in)
 });

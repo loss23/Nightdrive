@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v25', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v26', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -104,6 +104,7 @@ export const api = {
   replyReview: s(async (id, reply) => { const r = db.read(`reviews/${id}`); if (r?.artistId !== need()) throw new Error('Not your show.'); db.put(`reviews/${id}`, { ...r, reply, repliedAt: Date.now() }); }),
   deleteReview: s(async id => { db.store.delete(`reviews/${id}`); }),
   setSplits: s(async (showId, splits) => { db.put(`showSecrets/${showId}`, { ...(db.read(`showSecrets/${showId}`) || {}), splits, artistId: need() }); }),
+  setSheet: s(async (showId, sheet) => { db.put(`showSecrets/${showId}`, { ...(db.read(`showSecrets/${showId}`) || {}), ...sheet, artistId: need() }); }),
   joinWaitlist: s(async (showId, qty) => server.joinWaitlist(user(), { showId, qty })),
   leaveWaitlist: s(async showId => server.leaveWaitlist(user(), { showId })),
   offerWaitlist: s(async (showId, count, hours) => server.offerWaitlist(user(), { showId, count, hours })),
@@ -183,6 +184,7 @@ export const api = {
   applyOpener: s(async (slotId, message) => server.applyOpener(user(), { slotId, message })),
   answerOpener: s(async (slotId, u, accept) => server.answerOpener(user(), { slotId, uid: u, accept })),
   messageFans: s(async data => server.messageFans(user(), data)),
+  sendSheet: s(async data => server.sendSheet(user(), data)),
   myMessages: async () => uid ? all('messages', m => (m.to || []).includes(uid)).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
   sentMessages: async () => all('messages', m => m.fromId === uid).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
   getGiveaway: async id => one(`giveaways/${id}`),
@@ -246,6 +248,7 @@ export const api = {
   followerCount: async artistId => all('follows', f => f.artistId === artistId).length,
 
   myTickets: async () => uid ? all('tickets', t => t.fanId === uid) : [],
+  ticketsForArtist: async () => uid ? all('tickets', t => t.artistId === uid) : [],
   ticketsForShow: async showId => all('tickets', t => t.showId === showId && t.artistId === uid),
   myOrders: async () => uid ? all('orders', o => o.fanId === uid && o.status !== 'pending' && o.status !== 'expired') : [],
   ordersForArtist: async () => all('orders', o => o.artistId === uid && ['paid', 'shipped'].includes(o.status)),
@@ -483,6 +486,9 @@ function seed() {
     for (let i = 0; i < Math.round(sold * 2.3); i++) put(`views/${id}_v${i}`, { showId: id, at: Date.now() });
   }
   const tix = (showId, fanId, n) => { const sh = db.read(`shows/${showId}`); for (let i = 0; i < n; i++) { const code = ticketCode(); put(`tickets/${code}`, { code, showId, artistId: sh.artistId, fanId, fanName: 'Jay Park', showTitle: sh.title, artistName: sh.artistName, venue: sh.venue, startsAt: sh.startsAt, ages: sh.ages || '', price: sh.price, status: showId === 'sh-past' ? 'used' : 'valid', createdAt: Date.now() }); } };
+  // past nights out for the demo fan's passport
+  [['old-1', 'Basement Tapes vol. 3', 'Kilo Varsity', 'a-kilo', 'Sidecar Lounge', 45], ['old-2', 'Lakeside Showcase: October', 'Lakeside Nights', 'demo-coord', 'The Hideaway', 70], ['old-3', 'Summer’s End', 'Nova Reyes', 'demo-artist', 'The Hideaway', 110]]
+    .forEach(([sid, title, artist, aid, venue, ago]) => { const code = ticketCode(); put(`tickets/${code}`, { code, showId: sid, artistId: aid, fanId: 'demo-fan', fanName: 'Jay Park', showTitle: title, artistName: artist, venue, startsAt: Date.now() - ago * 86400e3, price: 1500, status: 'used', usedAt: Date.now() - ago * 86400e3, createdAt: Date.now() - (ago + 9) * 86400e3 }); });
   put('shows/sh1', { ...db.read('shows/sh1'), comps: 1, gross: 142 * 2000 });
   for (const [id, ages] of [['sh0', '21+'], ['sh3', '18+'], ['sh6', '21+']]) put(`shows/${id}`, { ...db.read(`shows/${id}`), ages });
   put('lineup/sh1_a-kilo', { showId: 'sh1', artistId: 'a-kilo', artistName: 'Kilo Varsity', hostId: 'demo-artist', hostName: 'Nova Reyes', showTitle: 'Static Bloom release night', startsAt: db.read('shows/sh1').startsAt, status: 'accepted', invitedAt: Date.now() });
@@ -514,6 +520,10 @@ function seed() {
     }
     put('shows/sh1', { ...db.read('shows/sh1'), earlyPrice: 1500, earlyQty: 75, earlyUntil: Date.now() + 2 * 86400e3, earlySold: { ga: 60 } });
     put('showSecrets/sh1', { artistId: 'demo-artist', promos: [{ code: 'NOVA20', type: 'pct', amount: 20, max: 50, until: 0 }, { code: 'CREW', type: 'pct', amount: 100, max: 6, until: 0 }], promoUsed: { NOVA20: 9 } });
+    // the past show's night-of sheet: costs, the drawer, splits, and Kilo on the lineup
+    put('showSecrets/sh-past', { artistId: 'demo-artist', costs: [{ name: 'Sound engineer', amount: 15000, cash: true }, { name: 'Door person', amount: 6000, cash: true }, { name: 'Flyers', amount: 4200, cash: false }],
+      drawer: { float: 10000, counted: 16500 }, splits: [{ name: 'Kilo Varsity', type: 'pct', amount: 30, paid: false, paidAt: 0 }, { name: 'DJ Lumen', type: 'flat', amount: 15000, paid: true, paidAt: Date.now() - 20 * 86400e3 }] });
+    put('lineup/sh-past_a-kilo', { showId: 'sh-past', artistId: 'a-kilo', artistName: 'Kilo Varsity', hostId: 'demo-artist', hostName: 'Nova Reyes', showTitle: 'Winter warm-up', startsAt: db.read('shows/sh-past').startsAt, status: 'accepted', invitedAt: Date.now() - 40 * 86400e3 });
     // reviews of the past show, and a message to ticket holders
     const rv = [['f2', 'Lena M.', 5, 'Best show I’ve seen this year. The keys solo during Static Bloom gave me chills.'], ['f3', 'Theo', 4, 'Great set, sound was a little loud near the front.'], ['f5', 'Marcus D.', 5, ''], ['f7', 'Ken W.', 4, 'Fun crowd, started a bit late.']];
     rv.forEach(([u, n, rating, text], i) => put(`reviews/sh-past_${u}`, { showId: 'sh-past', showTitle: 'Winter warm-up', artistId: 'demo-artist', hostGroup: '', uid: u, name: n, rating, text, at: Date.now() - (i + 2) * 86400e3, createdAt: Date.now() - (i + 2) * 86400e3, ...(i === 1 ? { reply: 'Thanks Theo, we’ll turn it down a notch next time.' } : {}) }));
@@ -530,7 +540,7 @@ function seed() {
     // venue pages: The Hideaway is Dana's room, and Kilo asked for a date there
     { const sh1 = db.read('shows/sh1'), sh2 = db.read('shows/sh2');
       const vk = (n, c) => [n, c].map(x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).join('-');
-      if (sh1) put(`venues/${vk(sh1.venue, sh1.city)}`, { ownerId: 'demo-coord', name: sh1.venue, city: sh1.city || 'Chicago', citySlug: String(sh1.city || 'Chicago').toLowerCase().replace(/[^a-z0-9]+/g, '-'), address: sh1.address || '', lat: sh1.lat, lng: sh1.lng, capacity: 180, ages: '21+', about: 'A listening room with a big heart. Two bars, a real stage, and a crowd that shows up for new music.', backline: 'Full PA with 4 monitors, Shure mics, house drum kit (bring your own cymbals), DJ booth with two CDJ-3000s.', rules: 'Load-in at 6. Curfew 1 AM. Merch: you keep 100%.', contact: '@thehideaway', bookable: true, photoURL: '', createdAt: Date.now() - 40 * 86400e3 });
+      if (sh1) put(`venues/${vk(sh1.venue, sh1.city)}`, { ownerId: 'demo-coord', name: sh1.venue, city: sh1.city || 'Chicago', citySlug: String(sh1.city || 'Chicago').toLowerCase().replace(/[^a-z0-9]+/g, '-'), address: sh1.address || '', lat: sh1.lat, lng: sh1.lng, capacity: 180, ages: '21+', about: 'A listening room with a big heart. Two bars, a real stage, and a crowd that shows up for new music.', backline: 'Full PA with 4 monitors, Shure mics, house drum kit (bring your own cymbals), DJ booth with two CDJ-3000s.', rules: 'Load-in at 6. Curfew 1 AM. Merch: you keep 100%.', contact: '@thehideaway', parking: 'Free lot behind the building after 6. Street parking on Elm is free after 7.', entrance: 'Side door on Elm St. The line forms under the red light.', access: 'Step-free entrance and an accessible restroom. Ask the door for a seat near the stage.', bags: 'Small bags only. Cards and cash at both bars.', bookable: true, photoURL: '', createdAt: Date.now() - 40 * 86400e3 });
       if (sh2) put(`venues/${vk(sh2.venue, sh2.city)}`, { ownerId: 'nobody', name: sh2.venue, city: sh2.city || 'Chicago', citySlug: String(sh2.city || 'Chicago').toLowerCase().replace(/[^a-z0-9]+/g, '-'), address: sh2.address || '', lat: sh2.lat, lng: sh2.lng, capacity: 400, ages: '21+', about: 'Neighborhood bar and venue with shows most nights.', backline: 'PA, mics and monitors. Bring your own instruments.', rules: '', contact: '', bookable: true, photoURL: '', createdAt: Date.now() - 80 * 86400e3 });
       if (sh1) put('venueRequests/vr-demo', { venueId: vk(sh1.venue, sh1.city), venueName: sh1.venue, ownerId: 'demo-coord', fromUid: 'a-kilo', fromName: 'Kilo Varsity', fromKind: 'artist', date: Date.now() + 30 * 86400e3, note: 'Crate Tape anniversary show with two openers. Usually draw 120 to 150.', status: 'pending', at: Date.now() - 7200e3 }); }
     // Rae is driving to Crate Tape live and can take two friends
@@ -538,7 +548,7 @@ function seed() {
     // street team links on Nova's release night, and the tickets they sold
     put('refLinks/marcus7k', { artistId: 'demo-artist', name: 'Marcus (street team)', showId: 'sh1', cutPct: 10, off: false, createdAt: Date.now() - 9 * 86400e3 });
     put('refLinks/igbio22', { artistId: 'demo-artist', name: 'Instagram bio', showId: '', cutPct: 0, off: false, createdAt: Date.now() - 20 * 86400e3 });
-    { let k = 0; for (const [p, t] of db.store.entries()) { if (!p.startsWith('tickets/') || t.showId !== 'sh1' || t.fanId === 'demo-fan') continue; const ref = k % 9 === 0 ? 'marcus7k' : k % 9 === 1 ? 'marcus7k' : k % 9 === 2 ? 'igbio22' : k % 13 === 5 ? 'embed' : ''; if (ref) db.store.set(p, { ...t, ref, refName: ref === 'embed' ? 'Ticket widget' : ref === 'marcus7k' ? 'Marcus (street team)' : 'Instagram bio' }); k++; } }
+    { let k = 0; for (const [p, t] of db.store.entries()) { if (!p.startsWith('tickets/') || t.showId !== 'sh1' || t.fanId === 'demo-fan') continue; const ref = k % 9 === 0 ? 'marcus7k' : k % 9 === 1 ? 'marcus7k' : k % 9 === 2 ? 'igbio22' : k % 13 === 5 ? 'embed' : k % 7 === 4 ? 'qr' : k % 11 === 3 ? 'flyer' : ''; if (ref) db.store.set(p, { ...t, ref, refName: ref === 'embed' ? 'Ticket widget' : ref === 'qr' ? 'QR code' : ref === 'flyer' ? 'Flyer QR code' : ref === 'marcus7k' ? 'Marcus (street team)' : 'Instagram bio' }); k++; } }
     // pictures from the past shows, for the Spotlight
     const pic = (h1, h2, seed) => { let x = seed; const r2 = () => (x = (x * 9301 + 49297) % 233280) / 233280;
       const heads = Array.from({ length: 14 }, (_, i) => `<circle cx="${i * 62 + r2() * 30}" cy="${470 + r2() * 30}" r="${26 + r2() * 12}"/><rect x="${i * 62 + r2() * 30 - 34}" y="${490 + r2() * 20}" width="70" height="120" rx="30"/>`).join('');

@@ -6,7 +6,7 @@ import { themePicker, wireThemePicker } from '../theme.js';
 import { pushState, enablePush, disablePush } from '../push.js';
 import { friendsTab, syncGoing } from './friends.js';
 import { qrSvg, ticketPayload } from '../qr.js';
-import { toMs } from '../logic.js';
+import { toMs, passport, PASSPORT_LEVELS, PASSPORT_PRESALE } from '../logic.js';
 import { stubList, tabs, empty, statusChip, kindLabel } from './parts.js';
 import { purchase, gpc, optedOut, setAdsOff } from '../meta.js';
 import { rolePicker, wireRoles } from './account.js';
@@ -14,7 +14,7 @@ import { installButton } from '../install.js';
 
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
-  const tab = ['tickets', 'updates', 'friends', 'following', 'merch', 'account'].includes(params.tab) ? params.tab : 'tickets';
+  const tab = ['tickets', 'passport', 'updates', 'friends', 'following', 'merch', 'account'].includes(params.tab) ? params.tab : 'tickets';
   const [follows, tickets, orders, upcoming, messages, waits, friendList, invs, myGoing] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), ctx.api.myMessages().catch(() => []), ctx.api.myWaitlist().catch(() => []), ctx.api.friendships().catch(() => []), ctx.api.myInvites().catch(() => []), ctx.api.myGoing().catch(() => [])]);
   const seenKey = `nd_msgs_seen_${ctx.user.uid}`, seen = Number(localStorage.getItem(seenKey)) || 0;
   const unread = messages.filter(m => m.at > seen).length;
@@ -35,7 +35,7 @@ export async function me(ctx, params) {
         <span class="smeta">${fmt.time(g[0].startsAt)} at ${g[0].venue}</span>
         <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.transferId ? html`<span class="chip due">Sent, waiting for your friend</span>` : ''}${t.transferredFrom ? html`<span class="chip">From ${t.transferredFrom}</span>` : ''}${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : ''}${t.tierName ? html`<span class="chip">${t.tierName}</span>` : ''}${t.type === 'giveaway' ? html`<span class="chip">Won in a giveaway</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html`<span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}
           ${t.status === 'valid' && !t.door && toMs(t.startsAt) > Date.now() - 3 * 3600e3 ? html`<span class="tkacts">${t.transferId ? html`<button class="linkish small" data-link="${t.transferId}">Copy link</button><button class="linkish small" data-untransfer="${t.transferId}">Cancel sending</button>` : html`<button class="linkish small" data-send="${t.code}">Send to a friend</button>`}</span>` : ''}</span></li>`)}</ul>
-        ${toMs(g[0].startsAt) < Date.now() && toMs(g[0].startsAt) > Date.now() - 60 * 86400e3 && g.some(t => t.status !== 'refunded') ? html`<a class="btn ghost sm" href="#/show/${g[0].showId}?review=1">Rate this show</a>` : html`<span class="hint">Tap a code at the door.</span>`}</div></article>`;
+        ${toMs(g[0].startsAt) < Date.now() && toMs(g[0].startsAt) > Date.now() - 60 * 86400e3 && g.some(t => t.status !== 'refunded') ? html`<span class="row"><a class="btn ghost sm" href="#/recap/${g[0].showId}">The recap</a><a class="btn ghost sm" href="#/show/${g[0].showId}?review=1">Rate this show</a></span>` : html`<span class="hint">Tap a code at the door.</span>`}</div></article>`;
     const offers = waits.filter(w => w.status === 'offered' && w.until > Date.now()), waiting = waits.filter(w => w.status === 'waiting');
     const waitBand = waits.length ? html`<section class="card waitband" aria-label="Waitlists">${offers.map(w => html`<p><b>A spot opened up:</b> <a href="#/show/${w.showId}">${w.showTitle}</a>. Held for you until ${fmt.time(w.until)}. <a class="btn sm" href="#/show/${w.showId}">Get ${w.qty > 1 ? 'tickets' : 'the ticket'}</a></p>`)}
       ${waiting.length ? html`<p class="small muted">On the waitlist for ${waiting.map((w, k) => html`${k ? ', ' : ''}<a href="#/show/${w.showId}">${w.showTitle}</a>`)}.</p>` : ''}</section>` : '';
@@ -47,6 +47,7 @@ export async function me(ctx, params) {
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
       : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`)}${savedBand}`;
   }
+  if (tab === 'passport') body = passportTab(tickets);
   if (tab === 'updates') {
     body = messages.length ? html`<ul class="plain msglist">${messages.map(m => html`<li class="card msg ${m.at > seen ? 'new' : ''}">
         <div class="row between"><b>${m.title}</b><span class="small muted">${fmt.date(m.at)}, ${fmt.time(m.at)}</span></div>
@@ -102,7 +103,7 @@ export async function me(ctx, params) {
       <div class="row">${ctx.soonTickets.length ? html`<a class="btn sm" href="#/tonight">Show my ticket</a>` : ''}${ctx.doorTeams.length ? html`<a class="btn ghost sm" href="#/scan">Scan tickets</a>` : ''}${ctx.showTeams.length ? html`<a class="btn ghost sm" href="#/helping">Team shows</a>` : ''}${ctx.studio && ctx.artist ? html`<a class="btn ghost sm" href="#/studio-dash">Studio desk</a>` : ''}${ctx.creator && (ctx.artist || ctx.studio) ? html`<a class="btn ghost sm" href="#/media-desk">Media desk</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost sm" href="#/admin">Admin</a>` : ''}<span id="splitLink"></span><button class="btn ghost sm" id="signout">Sign out</button></div></div>
     ${(() => { const mine = ctx.groups.filter(g => (ctx.artist?.groups || []).includes(g.id) || (g.admins || []).includes(ctx.user.uid));
       return ctx.artist && (ctx.artist.kind !== 'organizer' || mine.length) ? html`<p class="mygroups"><span class="muted">Your groups:</span> ${mine.map(g => html`<a class="pill" href="#/group/${g.id}${(g.admins || []).includes(ctx.user.uid) ? '/manage' : ''}">${g.name}${(g.admins || []).includes(ctx.user.uid) ? ' (manage)' : ''}</a>`)}${ctx.artist.kind === 'organizer' ? '' : html`<a class="pill" href="#/groups/new">+ Start a group</a>`}</p>` : ''; })()}
-    ${tabs([['tickets', `Tickets (${liveT.length})`], ['updates', unread ? `Updates (${unread} new)` : 'Updates'], ['friends', friendAsks ? `Friends (${friendAsks} new)` : 'Friends'], ['following', `Following (${follows.length})`], ...(ctx.artist?.kind === 'organizer' && !ctx.studio && !orders.length && tab !== 'merch' ? [] : [['merch', `Orders (${orders.length})`]]), ['account', 'Account']], tab, '#/me')}
+    ${tabs([['tickets', `Tickets (${liveT.length})`], ['passport', `Passport (${passport(tickets).count})`], ['updates', unread ? `Updates (${unread} new)` : 'Updates'], ['friends', friendAsks ? `Friends (${friendAsks} new)` : 'Friends'], ['following', `Following (${follows.length})`], ...(ctx.artist?.kind === 'organizer' && !ctx.studio && !orders.length && tab !== 'merch' ? [] : [['merch', `Orders (${orders.length})`]]), ['account', 'Account']], tab, '#/me')}
     ${body}
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
@@ -137,6 +138,28 @@ export async function me(ctx, params) {
       <p class="hint">Turn your brightness up for the scanner.</p>
       <button class="btn ghost" data-close>Done</button></div>`);
   });
+}
+
+// Show passport: a stamp for every show you were checked in to
+const INKS = ['var(--magenta)', 'var(--gold)', '#7fe7ff', '#a875ff', '#c6ff5e'];
+function passportTab(tickets) {
+  const p = passport(tickets), n = p.count;
+  const pct = p.next ? Math.round(((n - (p.level?.[0] || 0)) / (p.next[0] - (p.level?.[0] || 0))) * 100) : 100;
+  const tilt = i => ((i * 37) % 13) - 6;
+  return html`<section class="passport">
+    <div class="ppcover"><div><p class="lbl">Show passport</p><p class="ppcount"><b>${n}</b> ${n === 1 ? 'stamp' : 'stamps'}</p>
+      <p class="muted">${p.level ? html`<b class="pplevel">${p.level[1]}.</b> ${p.level[2]}` : 'Get checked in at any Nightdrive show to collect your first stamp.'}</p></div>
+      ${p.next ? html`<div class="ppnext"><p class="small">${p.next[0] - n} more to <b>${p.next[1]}</b></p><div class="ppbar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.next[0]}" aria-valuenow="${n}"><span style="width:${pct}%"></span></div></div>` : html`<p class="small">Every milestone reached.</p>`}</div>
+    ${p.presale ? html`<p class="note">You’re in for passport presales: shows that offer one let you buy before general sale.</p>`
+      : html`<p class="small muted">At ${PASSPORT_PRESALE} stamps you get into passport presales, early tickets for shows that offer them.</p>`}
+    ${n ? html`<ol class="stamps">${p.stamps.map((s, i) => html`<li><a class="stamp" href="#/show/${s.showId}" style="--ink:${INKS[i % INKS.length]};--tilt:${tilt(i)}deg">
+      <span class="svenue">${s.venue || 'Live'}</span><span class="sdate">${fmt.mon(s.startsAt)} ${fmt.dnum(s.startsAt)}</span><span class="syear">${new Date(s.startsAt).getFullYear()}</span><span class="sart">${s.artist}</span></a></li>`)}</ol>`
+      : empty('No stamps yet. Your ticket gets stamped when it’s scanned at the door.', html`<a class="btn" href="#/">Find a show</a>`)}
+    <div class="ppgrid">
+      <section><h2 class="h2">Milestones</h2><ul class="plain milestones">${PASSPORT_LEVELS.map(([k, name, what]) => html`<li class="${n >= k ? 'got' : ''}"><span class="mk">${k}</span><span><b>${name}</b><br><span class="small muted">${what}</span></span></li>`)}</ul></section>
+      ${n ? html`<section><h2 class="h2">Most seen</h2><ul class="plain tally">${p.artists.slice(0, 5).map(([a, k]) => html`<li><span>${a}</span><span class="muted">${k}×</span></li>`)}</ul>
+        <h2 class="h2">Rooms</h2><ul class="plain tally">${p.venues.slice(0, 5).map(([v, k]) => html`<li><span>${v}</span><span class="muted">${k}×</span></li>`)}</ul></section>` : ''}
+    </div></section>`;
 }
 
 // Stripe sends people back here after paying.

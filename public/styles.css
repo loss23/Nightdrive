@@ -1831,3 +1831,77 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .pmpick input { width: 38px; height: 38px; padding: 0; border: 0; background: none; cursor: pointer; }
 .promoprev { position: sticky; top: 0; z-index: 1; }
 @media (max-width: 720px) { .promoprev { position: static; } }
+/* venue: getting there */
+.getthere { margin: 18px 0; }
+.getthere dl { display: grid; gap: 10px; margin: 10px 0 4px; }
+.getthere dt { font-weight: 700; font-size: .85rem; color: var(--gold); }
+.getthere dd { margin: 2px 0 0; }
+.getthere.compact dl { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+/* show passport */
+.ppcover { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 18px; padding: 22px; border-radius: var(--r); border: 1px solid var(--edge);
+  background: radial-gradient(120% 140% at 100% 0, color-mix(in srgb, var(--magenta) 22%, transparent), transparent 60%), var(--surface); }
+.ppcount { font-family: var(--display); font-size: 1.4rem; margin: 2px 0 6px; }
+.ppcount b { font-size: 3.2rem; line-height: 1; margin-right: 6px; }
+.pplevel { color: var(--gold); }
+.ppnext { min-width: 220px; flex: 0 1 300px; }
+.ppbar { height: 10px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.ppbar span { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--magenta)); border-radius: inherit; }
+.stamps { list-style: none; padding: 18px 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 22px 18px; }
+.stamp { display: grid; place-items: center; text-align: center; aspect-ratio: 1; border-radius: 50%; padding: 14px; color: var(--ink); text-decoration: none;
+  border: 3px double var(--ink); outline: 2px dashed color-mix(in srgb, var(--ink) 45%, transparent); outline-offset: -12px; transform: rotate(var(--tilt));
+  transition: transform .15s; line-height: 1.1; }
+.stamp:hover, .stamp:focus-visible { transform: rotate(0) scale(1.04); }
+.stamp .svenue { font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; max-width: 9em; }
+.stamp .sdate { font-family: var(--display); font-size: 1.7rem; }
+.stamp .syear { font-size: .75rem; opacity: .8; }
+.stamp .sart { font-size: .78rem; color: var(--text, #fff); opacity: .85; max-width: 9em; }
+.ppgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 36px; }
+.milestones li { display: flex; gap: 12px; align-items: center; padding: 8px 0; opacity: .55; }
+.milestones li.got { opacity: 1; }
+.milestones .mk { flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-family: var(--display); border: 2px dashed var(--line); }
+.milestones li.got .mk { border: 2px solid var(--gold); color: var(--gold); }
+.tally li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }
+@media (prefers-reduced-motion: reduce) { .stamp { transition: none; } }
+/* night-of sheet */
+.sheethead { align-items: flex-end; }
+.sheetkpis { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.sheetgrid { gap: 10px 36px; align-items: start; }
+.sheet .tbl tfoot td { font-weight: 700; }
+.sheet tr.ok td { color: #2fe0b1; }
+.sheet tr.off td { color: var(--gold); }
+.sheet .pmgroup { margin-top: 12px; }
+.costrow { gap: 8px; margin-bottom: 8px; flex-wrap: wrap; align-items: center; }
+.costrow input[name=cName] { flex: 2 1 180px; }
+.costrow input[name=cAmt] { flex: 0 1 100px; }
+.drawerf { gap: 12px; align-items: flex-end; margin-top: 12px; }
+.drawerf .field { margin: 0; flex: 1 1 130px; }
+.sheetfoot { margin-top: 28px; }
+@media print {
+  .sheet .noprint, .sheet details { display: none !important; }
+  .sheet { color: #111; font-size: 10pt; }
+  .sheet * { color: #111 !important; background: none !important; box-shadow: none !important; text-shadow: none !important; -webkit-text-fill-color: #111 !important; }
+  .sheet .poster { font-size: 26pt; }
+  .sheet .h2 { font-size: 13pt; margin: 14pt 0 6pt; }
+  .sheet .kpis div { border: 0.75pt solid #bbb !important; }
+  .sheet .tbl td, .sheet .tbl th { border-color: #ccc !important; padding: 3pt 5pt; }
+  .sheetgrid { display: grid; grid-template-columns: 1fr 1fr; break-inside: avoid; }
+}
+/* after-show recap */
+.recaphead { position: relative; padding-right: 180px; }
+.recaphead .lede b { color: var(--gold); }
+.recapstamp { position: absolute; right: 0; top: 10px; width: 150px; aspect-ratio: 1; border-radius: 50%; display: grid; place-content: center; text-align: center; gap: 2px;
+  color: var(--magenta); border: 3px double var(--magenta); outline: 2px dashed color-mix(in srgb, var(--magenta) 45%, transparent); outline-offset: -12px; transform: rotate(-8deg); text-decoration: none; line-height: 1.1; }
+.recapstamp b { font-family: var(--display); font-size: 1.6rem; }
+.recapstamp span:first-child { font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.recapgal { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: 150px; gap: 8px; }
+.recapgal li.big { grid-column: span 2; grid-row: span 2; }
+.recapgal button { all: unset; cursor: pointer; display: block; width: 100%; height: 100%; border-radius: var(--r); overflow: hidden; }
+.recapgal button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.recapgal img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.recapgrid { gap: 10px 36px; align-items: start; }
+.recapsets li { display: flex; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); font-weight: 600; }
+.recapsets time { color: var(--gold); min-width: 70px; font-weight: 400; }
+@media (max-width: 640px) { .recaphead { padding-right: 0; } .recapstamp { position: static; width: 120px; margin: 8px 0 14px; } }
+/* stats: where buyers came from */
+.srctbl .srcbar { width: 38%; white-space: nowrap; }
+.srcbar span:first-child { display: inline-block; vertical-align: middle; height: 8px; border-radius: 99px; background: linear-gradient(90deg, var(--gold), var(--magenta)); margin-right: 8px; max-width: calc(100% - 48px); }

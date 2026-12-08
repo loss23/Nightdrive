@@ -272,11 +272,13 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   }
 
   // Street team links: /show/<id>?ref=<code>. refLinks/{code} belongs to the show's artist (one show, or all
-  // their shows). 'embed' marks sales from the ticket box on other websites. Unknown codes are ignored.
+  // their shows). 'embed' marks sales from the ticket box on other websites, 'qr' the show's QR code and 'flyer' the QR on a made flyer. Unknown codes are ignored.
   async function refFor(show, showId, code) {
     code = String(code || '').slice(0, 40);
     if (!code) return null;
     if (code === 'embed') return { ref: 'embed', refName: 'Ticket widget' };
+    if (code === 'qr') return { ref: 'qr', refName: 'QR code' };
+    if (code === 'flyer') return { ref: 'flyer', refName: 'Flyer QR code' };
     if (!/^[A-Za-z0-9_-]+$/.test(code)) return null;
     const r = await get(`refLinks/${code}`);
     if (!r || r.off || r.artistId !== show.artistId || (r.showId && r.showId !== showId)) return null;
@@ -345,6 +347,10 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const sec = await get(`showSecrets/${showId}`);
       const norm = c => String(c || '').trim().toUpperCase();
       if (!sec?.presaleCode || norm(data.presaleCode) !== norm(sec.presaleCode)) fail('permission-denied', data.presaleCode ? 'That presale code isn’t right.' : `Enter the presale code. General sale starts ${when(sale.until)}.`);
+    } else if (sale.mode === 'passport') {
+      const used = await db.collection('tickets').where('fanId', '==', user.uid).where('status', '==', 'used').get();
+      const n = L.passport(used.docs.map(d => d.data())).count;
+      if (n < L.PASSPORT_PRESALE) fail('permission-denied', `This presale is for fans with ${L.PASSPORT_PRESALE} or more passport stamps. You have ${n}. General sale starts ${when(sale.until)}.`);
     } else {
       const f = await get(`follows/${user.uid}_${show.artistId}`) || (show.hostGroup ? await get(`follows/${user.uid}_g_${show.hostGroup}`) : null);
       if (!f) fail('permission-denied', `The presale is for people who follow ${show.hostName || show.artistName}. Follow, then try again, or wait for general sale ${when(sale.until)}.`);
@@ -1479,6 +1485,36 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { sent: to.length, id: ref.id };
   }
 
+  // Night-of sheet: the host sends each act on the bill its line (what it's owed, and whether it's paid).
+  // Only acts on the show's lineup with a Nightdrive account get it, in My stuff under Updates.
+  async function sendSheet(user, { showId, lines = [], note = '' } = {}) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show || show.artistId !== user.uid) fail('permission-denied', 'Only the show’s host can send its sheet.');
+    note = String(note || '').trim().slice(0, 600);
+    lines = (Array.isArray(lines) ? lines : []).slice(0, 20).map(l => ({ name: String(l.name || '').trim().slice(0, 80), amount: Math.max(0, Math.min(10_000_000, Math.round(Number(l.amount) || 0))), paid: !!l.paid }))
+      .filter(l => l.name);
+    if (!lines.length) fail('invalid-argument', 'Set up the splits first, so each act has a line.');
+    const recent = (await db.collection('messages').where('fromId', '==', user.uid).get()).docs.map(d => d.data())
+      .filter(m => m.audience === 'sheet' && m.showId === showId && (m.at || 0) > now() - 10 * 60e3);
+    if (recent.length) fail('resource-exhausted', 'You just sent this sheet. Try again in a few minutes.');
+    const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const acts = (await db.collection('lineup').where('showId', '==', showId).get()).docs.map(d => d.data()).filter(l => l.status === 'accepted' && l.artistId !== user.uid);
+    const host = show.hostName || show.artistName || 'The host';
+    const when = new Date(L.toMs(show.startsAt)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Chicago' });
+    const sent = [], missing = [];
+    for (const l of lines) {
+      const a = acts.find(x => norm(x.artistName) === norm(l.name));
+      if (!a) { missing.push(l.name); continue; }
+      const amt = `$${(l.amount / 100).toFixed(2)}`;
+      const body = `Your share for ${show.title} (${when}): ${amt}, ${l.paid ? 'marked paid' : 'not paid yet'}.${(show.checkedIn || 0) ? ` ${show.checkedIn} people came through the door.` : ''}${note ? `\n\n${note}` : ''}`;
+      const ref = db.collection('messages').doc();
+      await ref.set({ fromId: user.uid, fromName: host, audience: 'sheet', showId, showTitle: show.title || '', title: `Night-of sheet: ${amt}`, body, to: [a.artistId], count: 1, at: now(), createdAt: ts() });
+      sent.push(a.artistId);
+    }
+    if (sent.length) await notify(sent, { title: `${host}: night-of sheet`, body: `Your share for ${show.title} is in Updates.`, url: '/#/me?tab=updates', kind: 'message', tag: `sheet-${showId}` });
+    return { sent: sent.length, missing };
+  }
+
   // ── Push notifications ────────────────────────────────────────────────────────
   // notify(): sends a web push to each person's devices. Up to PUSH_INLINE people are sent right away;
   // bigger audiences go in a pushJobs doc that the scheduled job works through a batch at a time
@@ -1539,6 +1575,18 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         await notify(fans, { title: `Tomorrow: ${s.title}`, body: `${s.venue} · doors ${at}. Your ticket is in Nightdrive.`, url: '/#/me', kind: 'reminder', tag: `remind-${d.id}` });
         out.reminders++;
       }
+    }
+    // 1b. the day after: people who were checked in get the recap (pictures, who played, a rating)
+    out.recaps = 0;
+    const lastNight = (await db.collection('shows').where('startsAt', '>=', new Date(t - 40 * 3600e3)).where('startsAt', '<=', new Date(t - 14 * 3600e3)).get()).docs;
+    for (const d of lastNight.filter(x => !x.data().recapped).slice(0, 5)) {
+      const s = d.data();
+      await d.ref.update({ recapped: true });
+      if (s.status === 'cancelled' || s.hidden) continue;
+      const fans = [...new Set((await db.collection('tickets').where('showId', '==', d.id).get()).docs.map(x => x.data()).filter(k => k.status === 'used' && k.fanId && k.fanId !== s.artistId).map(k => k.fanId))];
+      if (!fans.length) continue;
+      await notify(fans, { title: `Last night: ${s.title}`, body: 'Pictures, who played, and a quick rating. Your passport got a stamp.', url: `/#/recap/${d.id}`, kind: 'recap', tag: `recap-${d.id}` });
+      out.recaps++;
     }
     // 2. waitlist offers nobody took: free the held tickets and move on
     const offered = (await db.collection('waitlist').where('status', '==', 'offered').get()).docs.filter(d => (d.data().until || 0) < t).slice(0, 10);
@@ -2074,5 +2122,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

@@ -16,6 +16,8 @@ import * as admin from './views/admin.js';
 import * as groups from './views/groups.js';
 import * as door from './views/door.js';
 import * as tonight from './views/tonight.js';
+import * as sheet from './views/sheet.js';
+import * as recap from './views/recap.js';
 import * as legal from './views/legal.js';
 import { registerApp, installButton, canInstall, install } from './install.js';
 import { about } from './views/about.js';
@@ -106,6 +108,8 @@ const routes = [
   [/^\/helping$/, team.page],
   [/^\/community$/, community.page],
   [/^\/payout-split$/, split.page],
+  [/^\/sheet\/([A-Za-z0-9_-]+)$/, sheet.page],
+  [/^\/recap\/([A-Za-z0-9_-]+)$/, recap.page],
   [/^\/spotlight$/, spotlight.page],
   [/^\/cities$/, places.cities],
   [/^\/city\/([a-z0-9-]+)$/, places.city],

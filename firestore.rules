@@ -96,7 +96,7 @@ service cloud.firestore {
         && (!('publishAt' in incoming()) || incoming().publishAt is int)
         && (!('onSaleAt' in incoming()) || incoming().onSaleAt is int)
         && (!('presaleAt' in incoming()) || incoming().presaleAt is int)
-        && (!('presaleMode' in incoming()) || incoming().presaleMode in ['followers', 'code'])
+        && (!('presaleMode' in incoming()) || incoming().presaleMode in ['followers', 'code', 'passport'])
         // early-bird price for a show without ticket types (types carry their own), how many, and until when (ms)
         && (!('earlyPrice' in incoming()) || (incoming().earlyPrice is int && incoming().earlyPrice >= 0 && incoming().earlyPrice <= 100000))
         && (!('earlyQty' in incoming()) || (incoming().earlyQty is int && incoming().earlyQty >= 0 && incoming().earlyQty <= 100000))
@@ -233,9 +233,9 @@ service cloud.firestore {
 
     match /shows/{showId} {
       allow read: if true;
-      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded']);
+      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded', 'recapped']);
       allow update: if (signedIn() && resource.data.artistId == request.auth.uid && validShow() && showGroupsOk() && hostOk()
-          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded'])
+          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded', 'recapped'])
           && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0)))
         // admins keep a show's group list in step when they change an artist's groups
         || (isAdmin() && onlyChanged(['groups', 'groupChange']) && incoming().groups is list && incoming().groups.size() <= 20)
@@ -533,9 +533,10 @@ service cloud.firestore {
         return nonEmpty(incoming().name) && incoming().name.size() <= 80 && nonEmpty(incoming().city) && incoming().city.size() <= 60
           && incoming().citySlug is string && incoming().citySlug.size() <= 60
           && optText('address', 160) && optText('about', 1500) && optText('backline', 600) && optText('rules', 600) && optText('contact', 120) && optText('photoURL', 300000)
+          && optText('parking', 400) && optText('entrance', 400) && optText('access', 400) && optText('bags', 400)
           && incoming().capacity is int && incoming().capacity >= 0 && incoming().capacity <= 100000 && incoming().bookable is bool
           && (!('ages' in incoming()) || incoming().ages in ['', 'all', '18+', '21+'])
-          && request.resource.data.keys().hasOnly(['ownerId', 'name', 'city', 'citySlug', 'address', 'lat', 'lng', 'capacity', 'ages', 'about', 'backline', 'rules', 'contact', 'photoURL', 'bookable', 'createdAt', 'hidden']);
+          && request.resource.data.keys().hasOnly(['ownerId', 'name', 'city', 'citySlug', 'address', 'lat', 'lng', 'capacity', 'ages', 'about', 'backline', 'rules', 'contact', 'parking', 'entrance', 'access', 'bags', 'photoURL', 'bookable', 'createdAt', 'hidden']);
       }
       allow read: if true;
       allow create: if signedIn() && incoming().ownerId == request.auth.uid && validVenue() && !('hidden' in incoming());
@@ -608,7 +609,10 @@ service cloud.firestore {
         && (!('promos' in incoming()) || (incoming().promos is list && incoming().promos.size() <= 20))
         // splits: what each act on the bill is owed and whether it's been paid (tracking only, no money moves)
         && (!('splits' in incoming()) || (incoming().splits is list && incoming().splits.size() <= 20))
-        && request.resource.data.keys().hasOnly(['presaleCode', 'artistId', 'promos', 'promoUsed', 'splits'])
+        // night-of sheet: costs paid out of the night, and the cash drawer count (tracking only)
+        && (!('costs' in incoming()) || (incoming().costs is list && incoming().costs.size() <= 20))
+        && (!('drawer' in incoming()) || (incoming().drawer is map && incoming().drawer.keys().hasOnly(['float', 'counted', 'note'])))
+        && request.resource.data.keys().hasOnly(['presaleCode', 'artistId', 'promos', 'promoUsed', 'splits', 'costs', 'drawer'])
         && (resource == null ? lacks(['promoUsed']) : untouched(['promoUsed']));
       allow delete: if false;
     }

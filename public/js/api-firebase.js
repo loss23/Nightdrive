@@ -128,6 +128,7 @@ export const api = {
 
   // set times, waitlist and payout splits
   setSplits: guard((showId, splits) => setDoc(doc(db, 'showSecrets', showId), { splits, artistId: need() }, { merge: true })),
+  setSheet: guard((showId, sheet) => setDoc(doc(db, 'showSecrets', showId), { ...sheet, artistId: need() }, { merge: true })),
   joinWaitlist: (showId, qty) => call('joinWaitlist')({ showId, qty }),
   leaveWaitlist: showId => call('leaveWaitlist')({ showId }),
   offerWaitlist: (showId, count, hours) => call('offerWaitlist')({ showId, count, hours }),
@@ -267,6 +268,7 @@ export const api = {
 
   // messages to fans
   messageFans: data => call('messageFans')(data),
+  sendSheet: data => call('sendSheet')(data),
   myMessages: async () => current ? (await many(query(collection(db, 'messages'), where('to', 'array-contains', current.uid), limit(100)))).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
   sentMessages: async () => (await many(query(collection(db, 'messages'), where('fromId', '==', need()), limit(100)))).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
 
@@ -300,6 +302,7 @@ export const api = {
   followerCount: async id => (await getCountFromServer(query(collection(db, 'follows'), where('artistId', '==', id)))).data().count,
 
   myTickets: async () => current ? many(query(collection(db, 'tickets'), where('fanId', '==', current.uid))) : [],
+  ticketsForArtist: async () => many(query(collection(db, 'tickets'), where('artistId', '==', need()), limit(5000))),
   ticketsForShow: showId => many(query(collection(db, 'tickets'), where('artistId', '==', need()), where('showId', '==', showId))),
   myOrders: async () => current ? (await many(query(collection(db, 'orders'), where('fanId', '==', current.uid)))).filter(o => !['pending', 'expired', 'failed'].includes(o.status)) : [],
   ordersForArtist: async () => (await many(query(collection(db, 'orders'), where('artistId', '==', need())))).filter(o => ['paid', 'shipped'].includes(o.status)),

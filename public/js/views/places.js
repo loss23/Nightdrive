@@ -9,6 +9,15 @@ import { stubList, empty, field, photoInput, wirePhotos, agesBadge } from './par
 
 const cityName = (slug, shows = [], venues = []) => shows.find(s => placeSlug(s.city) === slug)?.city || venues.find(v => v.citySlug === slug)?.city
   || slug.split('-').map(w => w ? w[0].toUpperCase() + w.slice(1) : '').join(' ');
+const FAN = [['parking', 'Parking', 'Free lot behind the building; street parking after 6'], ['entrance', 'How to get in', 'Side door on Holmes Ave; line forms on the left'], ['access', 'Accessibility', 'Step-free entrance, accessible restroom, seating on request'], ['bags', 'Bags and what to bring', 'Small bags only, no outside drinks, cards and cash at the bar']];
+// the "getting there" box, on a venue page and on each show there
+export const gettingThere = (v, { title = 'Getting there', compact = false } = {}) => {
+  const have = FAN.filter(([k]) => v[k]);
+  if (!have.length) return '';
+  return html`<section class="card getthere${compact ? ' compact' : ''}"><h2 class="h2 flush">${title}</h2><dl>
+    ${have.map(([k, l]) => html`<div><dt>${l}</dt><dd class="prose">${v[k]}</dd></div>`)}</dl>
+    ${v.address ? html`<p class="small"><a href="${mapsLink({ venue: v.name, address: v.address, city: v.city })}" target="_blank" rel="noopener">Directions to ${v.name}</a></p>` : ''}</section>`;
+};
 const atVenue = (v, s) => s.venueId === v.id || (placeSlug(s.venue) === placeSlug(v.name) && (!v.citySlug || placeSlug(s.city) === v.citySlug));
 
 // #/cities
@@ -83,6 +92,7 @@ export async function venue(ctx, params, id) {
     <div class="venuegrid">
       <div>
         ${v.about ? html`<p class="prose">${v.about}</p>` : ''}
+        ${gettingThere(v)}
         <h2 class="h2">Upcoming shows</h2>
         ${upcoming.length ? stubList(upcoming, { mine: s => s.artistId === ctx.user?.uid }) : html`<p class="muted">Nothing on the calendar here yet.</p>`}
       </div>
@@ -138,6 +148,9 @@ export async function form(ctx, params) {
       ${field('About', html`<textarea name="about" rows="4" maxlength="1500">${x.about || ''}</textarea>`)}
       ${field('Backline and sound', html`<textarea name="backline" rows="3" maxlength="600" placeholder="PA, mics, drum kit, DJ booth, stage size">${x.backline || ''}</textarea>`)}
       ${field('House rules', html`<textarea name="rules" rows="2" maxlength="600" placeholder="Load-in, curfew, guest list, merch split">${x.rules || ''}</textarea>`)}
+      <fieldset class="checks"><legend class="lbl">For people coming to shows</legend>
+        <p class="hint">Shown on this page and on every show here.</p>
+        ${FAN.map(([k, l, ph]) => field(l, html`<textarea name="${k}" rows="2" maxlength="400" placeholder="${ph}">${x[k] || ''}</textarea>`))}</fieldset>
       ${field('Booking contact', html`<input name="contact" maxlength="120" value="${x.contact || ''}" placeholder="booking@yourvenue.com or @yourvenue">`, 'Shown on the page.')}
       <label class="check"><input type="checkbox" name="bookable" ${x.bookable !== false ? 'checked' : ''}> Let artists and event coordinators ask for dates</label>
       <p class="hint">Add a page only for a venue you run or book for. Pages can be removed if they’re not.</p>
@@ -152,15 +165,16 @@ export async function form(ctx, params) {
     let geo = v && v.address === f.address.trim() && v.lat != null ? { lat: v.lat, lng: v.lng } : null;
     if (!geo) { const g = await geocode([f.address, f.city].filter(Boolean).join(', ')).catch(() => null) || await geocode(f.city).catch(() => null); if (g) geo = { lat: g.lat, lng: g.lng }; }
     await ctx.api.saveVenue({ id, isNew: !v, name: f.name.trim(), city: f.city.trim(), citySlug: placeSlug(f.city), address: f.address.trim(), photoURL: f.photoURL || '',
-      capacity: parseInt(f.capacity) || 0, ages: f.ages, about: f.about.trim(), backline: f.backline.trim(), rules: f.rules.trim(), contact: f.contact.trim(), bookable: !!f.bookable, ...(geo || {}) });
+      capacity: parseInt(f.capacity) || 0, ages: f.ages, about: f.about.trim(), backline: f.backline.trim(), rules: f.rules.trim(), contact: f.contact.trim(), ...Object.fromEntries(FAN.map(([k]) => [k, f[k].trim()])), bookable: !!f.bookable, ...(geo || {}) });
     toast(v ? 'Saved.' : 'Your venue page is up.', 'good'); ctx.go(`#/venue/${id}`);
   }); };
   $('#vDel')?.addEventListener('click', async e => { if (!await confirmBox(`Delete the page for ${v.name}? Date requests go with it.`, 'Delete', true)) return; busy(e.target, async () => { await ctx.api.deleteVenue(v.id); ctx.go(`#/city/${v.citySlug}`); }); });
 }
 
 // show page: link the venue name to its page, if it has one
-export async function linkVenue(ctx, el, s) {
+export async function linkVenue(ctx, el, s, box) {
   if (!el) return;
-  const id = venueKey(s.venue, s.city), v = id && await ctx.api.getVenue(id).catch(() => null);
+  const id = s.venueId || venueKey(s.venue, s.city), v = id && await ctx.api.getVenue(id).catch(() => null);
   if (v && el.isConnected) { el.href = `#/venue/${v.id}`; el.hidden = false; }
+  if (v && box?.isConnected) box.innerHTML = String(gettingThere(v, { compact: true }));
 }

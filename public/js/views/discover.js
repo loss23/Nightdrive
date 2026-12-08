@@ -1,7 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import * as cal from './calendar.js';
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
-import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY } from '../logic.js';
+import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY, PASSPORT_PRESALE } from '../logic.js';
 import { setTimesBlock } from './settimes.js';
 import { goingBox, inviteFriendsFlow, inviteBanner, interestedButton } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
@@ -271,6 +271,7 @@ export async function show(ctx, params, id) {
         ${s.desc ? html`<p class="prose">${s.desc}</p>` : ''}
         ${setTimesBlock(s)}
         <section class="lineup" id="lineup" aria-label="Artists performing"></section>
+        ${past ? '' : html`<div id="venueInfo"></div>`}
         <div id="rides"></div>
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
@@ -279,6 +280,7 @@ export async function show(ctx, params, id) {
           ${!past && s.status !== 'cancelled' && !myT.length && !own ? html`<span id="keen"></span>` : ''}
           ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="inviteBtn">Invite friends</button>` : ''}
           ${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" id="calBtn">Add to calendar</button>` : ''}
+          ${past && s.status !== 'cancelled' ? html`<a class="btn" href="#/recap/${id}">See the recap</a>` : ''}
           ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : own ? '' : html`<span id="follow"></span>`}
           ${canPics && !own ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
           ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
@@ -289,8 +291,8 @@ export async function show(ctx, params, id) {
       <aside class="buybox" aria-label="Tickets">
         ${myT.length ? html`<div class="have"><p>You have ${myT.length} ticket${myT.length > 1 ? 's' : ''}.</p>${!past ? html`<a class="btn" href="#/tonight?show=${id}">Show my ticket${myT.length > 1 ? 's' : ''}</a>` : ''}</div>` : ''}
         <div id="invBanner"></div>
-        ${!past && s.status !== 'cancelled' ? (sale.state === 'soon' ? html`<div class="salecd"><p class="lbl">${sale.presaleAt ? 'Presale starts in' : 'Tickets on sale in'}</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${shortWhen(sale.at)}${sale.presaleAt ? html`<br>${s.presaleMode === 'code' ? 'For people with the presale code.' : `For people who follow ${hostName(s)}.`} General sale ${shortWhen(sale.onSaleAt)}.` : ''}</p></div>`
-          : sale.state === 'presale' ? html`<div class="salecd presale"><p class="lbl">Presale now. General sale in</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${sale.mode === 'code' ? 'Enter the presale code to buy now.' : `For people who follow ${hostName(s)}.`}</p></div>`
+        ${!past && s.status !== 'cancelled' ? (sale.state === 'soon' ? html`<div class="salecd"><p class="lbl">${sale.presaleAt ? 'Presale starts in' : 'Tickets on sale in'}</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${shortWhen(sale.at)}${sale.presaleAt ? html`<br>${s.presaleMode === 'code' ? 'For people with the presale code.' : s.presaleMode === 'passport' ? html`For regulars with ${PASSPORT_PRESALE}+ <a href="#/me?tab=passport">passport stamps</a>.` : `For people who follow ${hostName(s)}.`} General sale ${shortWhen(sale.onSaleAt)}.` : ''}</p></div>`
+          : sale.state === 'presale' ? html`<div class="salecd presale"><p class="lbl">Presale now. General sale in</p><div class="countdown" id="cd" role="timer"></div><p class="small muted">${sale.mode === 'code' ? 'Enter the presale code to buy now.' : sale.mode === 'passport' ? html`For regulars with ${PASSPORT_PRESALE}+ <a href="#/me?tab=passport">passport stamps</a>.` : `For people who follow ${hostName(s)}.`}</p></div>`
           : html`<div class="salecd quiet"><p class="lbl">Starts in</p><div class="countdown sm" id="cd" role="timer"></div></div>`) : ''}
         ${hold && canBuy ? html`<p class="alert good">A spot opened up for you. ${hold.qty > 1 ? `${hold.qty} tickets are` : 'A ticket is'} held until ${fmt.time(hold.until)}.</p>` : ''}
         ${s.ages && canBuy ? html`<p class="agenote">${agesBadge(s.ages)} Photo ID needed at the door.</p>` : ''}
@@ -331,7 +333,7 @@ export async function show(ctx, params, id) {
   if ($('#wait')) waitBox(ctx, $('#wait'), { ...s, id });
   goingBox(ctx, $('#going'), { ...s, id }, myT.length > 0);
   rideBox(ctx, $('#rides'), { ...s, id }, { hasTickets: myT.length > 0 });
-  linkVenue(ctx, $('#venueLink'), s);
+  linkVenue(ctx, $('#venueLink'), s, $('#venueInfo'));
   inviteBanner(ctx, $('#invBanner'), { ...s, id });
   interestedButton(ctx, $('#keen'), { ...s, id });
   $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));

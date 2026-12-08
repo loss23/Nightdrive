@@ -1,6 +1,6 @@
 // Artist desk: shows (with guest lists and door check-in per show), stats, merch + orders, studio sessions, profile.
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer, cityAutocomplete } from '../ui.js';
-import { toMs, hourLabel, normalizeCode, FEES, MAX_TIERS, MAX_TICKETS_PER_ORDER, MAX_PROMOS, normPromo } from '../logic.js';
+import { toMs, hourLabel, normalizeCode, FEES, MAX_TIERS, MAX_TICKETS_PER_ORDER, MAX_PROMOS, normPromo, PASSPORT_PRESALE, fanStats } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFeeHints, sellerPct, breakNote, shareShow, shareProfile } from './parts.js';
 import { scanPanel, doorTab } from './door.js';
 import { deskTab as giveDesk } from './giveaways.js';
@@ -49,7 +49,8 @@ export async function dash(ctx, params) {
 // ---------- stats ----------
 async function stats(ctx) {
   const uid = ctx.user.uid;
-  const [all, followers, orders] = await Promise.all([ctx.api.showsByArtist(uid), ctx.api.followerCount(uid), ctx.api.ordersForArtist()]);
+  const [all, followers, orders, tix] = await Promise.all([ctx.api.showsByArtist(uid), ctx.api.followerCount(uid), ctx.api.ordersForArtist(), ctx.api.ticketsForArtist().catch(() => [])]);
+  const F = fanStats(tix, all);
   const views = await Promise.all(all.map(s => ctx.api.countViews(s.id)));
   all.forEach((s, i) => { s.views = views[i]; });
   const now = Date.now();
@@ -79,6 +80,21 @@ async function stats(ctx) {
         <td><span class="bar" style="--p:${pct ?? 0}%"><span>${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</span></span>${pct != null ? html`<span class="small muted">${pct}% sold${s.views ? `, ${fmt.pct((s.sold || 0) - (s.comps || 0), s.views)} of viewers bought` : ''}</span>` : ''}${s.comps ? html`<span class="small vipnote">${s.comps} on the guest list</span>` : ''}</td>
         <td class="num">${isPast || s.checkedIn ? `${s.checkedIn || 0}${s.sold ? ` (${fmt.pct(s.checkedIn || 0, s.sold)})` : ''}` : '—'}</td><td class="num">${money(s.gross || 0)}</td></tr>`;
       })}</tbody></table></div>` : empty(`Stats show up once you add ${isCoordinator(ctx.artist) ? 'an event' : 'a show'}.`, html`<a class="btn" href="#/dash?tab=shows&new=1">${W(ctx).addShow}</a>`)}
+    ${F.total ? html`<h2 class="h2">Where ticket buyers came from</h2>
+      <div class="tblwrap"><table class="tbl srctbl"><thead><tr><th>From</th><th class="num">Tickets</th><th></th><th class="num">Sales</th></tr></thead><tbody>
+        ${F.sources.map(x => html`<tr><td>${x.name}</td><td class="num">${x.n}</td><td class="srcbar"><span style="width:${Math.max(2, Math.round(100 * x.n / F.sources[0].n))}%"></span><span class="small muted">${fmt.pct(x.n, F.total)}</span></td><td class="num">${money(x.rev)}</td></tr>`)}</tbody></table></div>
+      <p class="hint">The QR code in a show’s Share box and the one on flyers you make are counted on their own. Give promoters their own <a href="#/dash?tab=sales">street team links</a> to see who sells.</p>
+      <div class="grid2 salesgrid">
+        <section><h2 class="h2">Repeat fans</h2>
+          <p><b>${F.repeat.length}</b> of ${F.fans} fan${F.fans === 1 ? '' : 's'} (${fmt.pct(F.repeat.length, F.fans)}) got tickets to more than one of your ${W(ctx).shows}.</p>
+          ${F.repeat.length ? html`<ul class="plain tally">${F.repeat.slice(0, 8).map(f => html`<li><span>${f.name}</span><span class="muted">${f.shows} ${W(ctx).shows}${f.came ? `, came to ${f.came}` : ''}</span></li>`)}</ul>
+            <p class="hint">Reward them with a <a href="#/dash?tab=shows">passport presale</a> or a guest list spot.</p>` : html`<p class="muted">Nobody yet. It takes a second ${W(ctx).show}.</p>`}</section>
+        <section><h2 class="h2">Where you draw</h2>
+          ${F.cities.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>City</th><th class="num">${W(ctx).Shows}</th><th class="num">Came out, average</th></tr></thead><tbody>
+            ${F.cities.map(c => html`<tr><td>${c.city}</td><td class="num">${c.shows}</td><td class="num">${Math.round(c.avg)}</td></tr>`)}</tbody></table></div>
+            ${F.cities.length > 1 ? html`<p class="hint">Your best room is <b>${F.cities[0].city}</b>: about ${Math.round(F.cities[0].avg)} people a ${W(ctx).show}. Play there next, or take that crowd on the road.</p>` : html`<p class="hint">Play a second city to compare.</p>`}`
+          : html`<p class="muted">Shows up after your first ${W(ctx).show}.</p>`}</section>
+      </div>` : ''}
   ` };
 }
 
@@ -228,7 +244,7 @@ function showForm(s, ctx) {
         ${field('Announce on', html`<input name="publishAt" type="datetime-local" value="${localInput(s.publishAt)}">`, 'Leave blank to list it now. Until then it’s hidden from fans.')}
         ${field('General sale starts', html`<input name="onSaleAt" type="datetime-local" value="${localInput(s.onSaleAt)}">`, 'Leave blank to sell right away. Fans see a countdown.')}
         ${field('Presale starts', html`<input name="presaleAt" type="datetime-local" value="${localInput(s.presaleAt)}">`, 'Optional: early access before general sale.')}
-        ${field('Presale is for', html`<select name="presaleMode"><option value="followers" ${s.presaleMode !== 'code' ? 'selected' : ''}>People who follow you</option><option value="code" ${s.presaleMode === 'code' ? 'selected' : ''}>People with a code</option></select>`)}
+        ${field('Presale is for', html`<select name="presaleMode"><option value="followers" ${s.presaleMode !== 'code' ? 'selected' : ''}>People who follow you</option><option value="code" ${s.presaleMode === 'code' ? 'selected' : ''}>People with a code</option><option value="passport" ${s.presaleMode === 'passport' ? 'selected' : ''}>Regulars (${PASSPORT_PRESALE}+ passport stamps)</option></select>`, 'Fans get a passport stamp for every show they’re checked in to, on any Nightdrive show.')}
       </div>
       <div id="codeBox" ${s.presaleMode === 'code' ? '' : 'hidden'}>${field('Presale code', html`<input name="presaleCode" maxlength="30" autocapitalize="characters" spellcheck="false" placeholder="NOVA2027">`, 'Share it with your fans. Only you can see it here.')}</div>
     </fieldset>
@@ -344,7 +360,7 @@ function wireShowForm(ctx, s, root) {
       if (presaleAt && !onSaleAt) throw new Error('Set when general sale starts, so the presale has an end.');
       if (presaleAt && presaleAt >= onSaleAt) throw new Error('The presale has to start before general sale.');
       if (publishAt && publishAt > (presaleAt || onSaleAt || publishAt)) throw new Error('Announce the show before tickets go on sale.');
-      const presaleMode = presaleAt && v.presaleMode === 'code' ? 'code' : 'followers';
+      const presaleMode = presaleAt && ['code', 'passport'].includes(v.presaleMode) ? v.presaleMode : 'followers';
       const presaleCode = (v.presaleCode || '').trim();
       if (presaleAt && presaleMode === 'code' && !presaleCode) throw new Error('Enter the presale code.');
       const maxPerPerson = Math.max(0, Math.min(50, parseInt(v.maxPerPerson) || 0));
