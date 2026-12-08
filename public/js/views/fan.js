@@ -1,4 +1,5 @@
 // "My stuff": your tickets, who you follow, merch orders, and links to your desks. Plus the after-payment page.
+import * as split from './split.js';
 import * as cal from './calendar.js';
 import { html, $, $$, fmt, money, avatar, toast, modal, raw, busy, confirmBox, mapsLink } from '../ui.js';
 import { themePicker, wireThemePicker } from '../theme.js';
@@ -98,7 +99,7 @@ export async function me(ctx, params) {
 
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">My stuff</h1>
-      <div class="row">${ctx.soonTickets.length ? html`<a class="btn sm" href="#/tonight">Show my ticket</a>` : ''}${ctx.doorTeams.length ? html`<a class="btn ghost sm" href="#/scan">Scan tickets</a>` : ''}${ctx.showTeams.length ? html`<a class="btn ghost sm" href="#/helping">Team shows</a>` : ''}${ctx.studio && ctx.artist ? html`<a class="btn ghost sm" href="#/studio-dash">Studio desk</a>` : ''}${ctx.creator && (ctx.artist || ctx.studio) ? html`<a class="btn ghost sm" href="#/media-desk">Media desk</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost sm" href="#/admin">Admin</a>` : ''}<button class="btn ghost sm" id="signout">Sign out</button></div></div>
+      <div class="row">${ctx.soonTickets.length ? html`<a class="btn sm" href="#/tonight">Show my ticket</a>` : ''}${ctx.doorTeams.length ? html`<a class="btn ghost sm" href="#/scan">Scan tickets</a>` : ''}${ctx.showTeams.length ? html`<a class="btn ghost sm" href="#/helping">Team shows</a>` : ''}${ctx.studio && ctx.artist ? html`<a class="btn ghost sm" href="#/studio-dash">Studio desk</a>` : ''}${ctx.creator && (ctx.artist || ctx.studio) ? html`<a class="btn ghost sm" href="#/media-desk">Media desk</a>` : ''}${ctx.isAdmin ? html`<a class="btn ghost sm" href="#/admin">Admin</a>` : ''}<span id="splitLink"></span><button class="btn ghost sm" id="signout">Sign out</button></div></div>
     ${(() => { const mine = ctx.groups.filter(g => (ctx.artist?.groups || []).includes(g.id) || (g.admins || []).includes(ctx.user.uid));
       return ctx.artist && (ctx.artist.kind !== 'organizer' || mine.length) ? html`<p class="mygroups"><span class="muted">Your groups:</span> ${mine.map(g => html`<a class="pill" href="#/group/${g.id}${(g.admins || []).includes(ctx.user.uid) ? '/manage' : ''}">${g.name}${(g.admins || []).includes(ctx.user.uid) ? ' (manage)' : ''}</a>`)}${ctx.artist.kind === 'organizer' ? '' : html`<a class="pill" href="#/groups/new">+ Start a group</a>`}</p>` : ''; })()}
     ${tabs([['tickets', `Tickets (${liveT.length})`], ['updates', unread ? `Updates (${unread} new)` : 'Updates'], ['friends', friendAsks ? `Friends (${friendAsks} new)` : 'Friends'], ['following', `Following (${follows.length})`], ...(ctx.artist?.kind === 'organizer' && !ctx.studio && !orders.length && tab !== 'merch' ? [] : [['merch', `Orders (${orders.length})`]]), ['account', 'Account']], tab, '#/me')}
@@ -106,6 +107,7 @@ export async function me(ctx, params) {
   </section>`);
   $('#signout').onclick = async () => { await ctx.api.signOut(); ctx.go('#/'); };
   $$('[data-mycal]').forEach(b => b.onclick = () => cal.mine(ctx, b));
+  split.link(ctx, $('#splitLink'));
   fwire?.(ctx.main);
   $$('[data-unsave]').forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.setGoing({ id: b.dataset.unsave }, false, []); b.closest('li').remove(); if (!$('.savedshows li')) $('.savedshows')?.remove(); }));
   syncGoing(ctx, friendList).catch(() => {});

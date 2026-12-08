@@ -23,9 +23,13 @@ const stripe = {
   accountLinks: { create: async o => ({ url: `#/demo-onboard/${o.account}` }) },
   checkout: { sessions: { create: async o => { const id = 'cs_' + rid(); db.put(`demo_sessions/${id}`, { ...o, id, uid }); return { id, url: `#/demo-pay/${id}` }; } } },
   refunds: { create: async o => { db.put(`demo_refunds/${rid()}`, o); return { id: 're_' + rid() }; } },
+  // the site's earnings split: pretend fees from a few demo sales, a pretend balance, and pretend transfers
+  applicationFees: { list: async () => ({ data: [{ id: 'fee_demo1', amount: 1720, amount_refunded: 0, currency: 'usd', created: Math.ceil(Date.now() / 1000) + 1 }, { id: 'fee_demo2', amount: 540, amount_refunded: 0, currency: 'usd', created: Math.ceil(Date.now() / 1000) + 2 }], has_more: false }) },
+  balance: { retrieve: async () => ({ available: [{ currency: 'usd', amount: 100000 }] }) },
+  transfers: { create: async o => ({ id: 'tr_' + rid(), ...o }) },
 };
 // demo: webhooks and Meta calls are pretend, nothing leaves the browser
-const server = makeHandlers({ db, stripe, FieldValue, appUrl: '', adminEmails: 'demo-artist@demo.nightdrive', fetch: async () => ({ ok: true, status: 200, text: async () => '' }) });
+const server = makeHandlers({ db, stripe, FieldValue, appUrl: '', adminEmails: 'demo-artist@demo.nightdrive', splitOwners: 'demo-artist@demo.nightdrive', fetch: async () => ({ ok: true, status: 200, text: async () => '' }) });
 
 const all = (col, pred = () => true) => [...db.store.entries()]
   .filter(([p]) => p.startsWith(col + '/') && p.split('/').length === 2)
@@ -91,6 +95,10 @@ export const api = {
   leaveWaitlist: s(async showId => server.leaveWaitlist(user(), { showId })),
   offerWaitlist: s(async (showId, count, hours) => server.offerWaitlist(user(), { showId, count, hours })),
   calendarLink: s(async (reset = false) => server.calendarLink(user(), { reset })),
+  getSplit: s(async () => server.getSplit(user())),
+  setSplit: s(async d => server.setSplit(user(), d)),
+  sendSplitNow: s(async () => server.sendSplitNow(user())),
+  splitAccess: async () => server.splitAccess(user()),
   myWaitlist: async () => uid ? all('waitlist', w => w.uid === uid && ['waiting', 'offered'].includes(w.status)) : [],
   myWaitSpot: async showId => uid ? one(`waitlist/${showId}_${uid}`) : null,
   waitlistFor: async showId => all('waitlist', w => w.showId === showId && w.artistId === need()).sort((a, b) => a.at - b.at),

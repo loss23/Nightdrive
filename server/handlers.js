@@ -6,7 +6,7 @@ import * as L from './logic.js';
 
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
 
-export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', listAuthUsers = null, deleteAuthUser = null, meta = null, fetch: fx = globalThis.fetch }) {
+export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', splitOwners = '', listAuthUsers = null, deleteAuthUser = null, meta = null, fetch: fx = globalThis.fetch }) {
   const inc = n => FieldValue.increment(n);
   const ts = () => FieldValue.serverTimestamp();
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
@@ -1113,6 +1113,93 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { ok: true };
   }
 
+  // ---------- site earnings split ----------
+  // A share of the site's own earnings (the application fees it keeps on every sale, from every seller) is paid to
+  // RMP's payout account; the rest stays in the site's account. Once a day the server reads the site's application
+  // fees from Stripe, works out RMP's share of each (after refunds), and transfers what's owed from the site's
+  // available balance. Only the emails in splitOwners (the SPLIT_OWNERS Worker setting), signed in and verified,
+  // can see or change it.
+  const SHARE_GROUP = 'rmp';
+  const splitList = () => String(splitOwners || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
+  const isSplitOwner = user => !!user && user.emailVerified === true && splitList().includes(String(user.email || '').toLowerCase());
+  function requireSplitOwner(user) {
+    if (!user) fail('unauthenticated', 'Sign in first.');
+    if (!isSplitOwner(user)) fail('permission-denied', 'This page isn’t available on your account.');
+  }
+  async function shareAccount() {
+    const p = await get(`payouts/group_${SHARE_GROUP}`);
+    return p?.stripeAccountId && p.ready ? p.stripeAccountId : null;
+  }
+  async function syncSiteSplit() {
+    const split = await get('splits/site');
+    if (!split?.history?.length) return { skipped: true };
+    const since = Math.max(Number(split.history[0].from) || 0, now() - 120 * 86400e3);
+    let fees = [], after = null;
+    for (let page = 0; page < 30; page++) {
+      const r = await stripe.applicationFees.list({ limit: 100, created: { gte: Math.floor(since / 1000) }, ...(after ? { starting_after: after } : {}) });
+      fees = fees.concat(r.data || []);
+      if (!r.has_more || !r.data?.length) break;
+      after = r.data.at(-1).id;
+    }
+    for (const f of fees) {
+      if ((f.currency || 'usd') !== 'usd' || (f.created || 0) * 1000 < Number(split.history[0].from)) continue;
+      const pct = L.sharePctAt(split, (f.created || 0) * 1000), share = L.feeShare(f, pct);
+      const cur = await get(`feeShares/${f.id}`);
+      if (cur && cur.share === share && cur.refunded === L.cents(f.amount_refunded)) continue;
+      await db.doc(`feeShares/${f.id}`).set({ amount: L.cents(f.amount), refunded: L.cents(f.amount_refunded), pct, share, created: (f.created || 0) * 1000, account: f.account || '' });
+    }
+    const [shares, sent] = await Promise.all([db.collection('feeShares').get(), db.collection('siteTransfers').get()]);
+    const earned = shares.docs.reduce((a, d) => a + (d.data().amount - d.data().refunded), 0);
+    const owed = shares.docs.reduce((a, d) => a + d.data().share, 0);
+    let paid = sent.docs.map(d => d.data()).filter(t => t.status === 'paid' || t.status === 'pending').reduce((a, t) => a + t.amount, 0);
+    let due = owed - paid, transfer = null, error = '';
+    const acct = await shareAccount();
+    if (due >= 100 && !acct) error = 'RMP’s payout account isn’t set up yet.';
+    else if (due >= 100) {
+      try {
+        const bal = await stripe.balance.retrieve();
+        const avail = (bal.available || []).filter(b => b.currency === 'usd').reduce((a, b) => a + b.amount, 0);
+        const amount = Math.min(due, avail);
+        if (amount < 100) error = 'Waiting for the site’s Stripe balance to become available.';
+        else {
+          const ref = db.collection('siteTransfers').doc();
+          await ref.set({ amount, status: 'pending', at: now(), destination: acct });
+          try {
+            const t = await stripe.transfers.create({ amount, currency: 'usd', destination: acct, description: 'RMP share of Nightdrive earnings', metadata: { kind: 'site_split', ref: ref.id } }, { idempotencyKey: `site_split_${ref.id}` });
+            await ref.update({ status: 'paid', transferId: t.id });
+            transfer = { amount, id: t.id }; paid += amount; due -= amount;
+          } catch (e) { await ref.update({ status: 'failed', error: String(e.message || e).slice(0, 300) }); throw e; }
+        }
+      } catch (e) { error = String(e.message || e).slice(0, 300); }
+    }
+    await db.doc('jobs/siteSplit').set({ lastRun: now(), earned, owed, paid, due, error });
+    return { earned, owed, paid, due, transfer, error };
+  }
+  async function splitAccess(user) { return { allowed: isSplitOwner(user) }; }
+  async function getSplit(user) {
+    requireSplitOwner(user);
+    const [split, job, g, acct, sent] = await Promise.all([get('splits/site'), get('jobs/siteSplit'), get(`groups/${SHARE_GROUP}`), shareAccount(), db.collection('siteTransfers').get()]);
+    return {
+      groupName: g?.name || 'RMP', payoutReady: !!acct, pct: L.sharePctAt(split, now()), started: split?.history?.[0]?.from || null,
+      totals: job ? { earned: job.earned, owed: job.owed, paid: job.paid, due: job.due, lastRun: job.lastRun, error: job.error || '' } : null,
+      transfers: sent.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.at - a.at).slice(0, 12),
+      log: (split?.history || []).slice(-15).reverse(),
+    };
+  }
+  async function setSplit(user, { pct } = {}) {
+    requireSplitOwner(user);
+    const n = Number(pct);
+    if (pct === '' || pct == null || !Number.isFinite(n) || n < 0 || n > 100) fail('invalid-argument', 'Enter RMP’s share as 0 to 100%.');
+    const cur = await get('splits/site');
+    const entry = { from: now(), pct: Math.round(n * 10) / 10, by: String(user.email || '').toLowerCase() };
+    await db.doc('splits/site').set({ history: [...(cur?.history || []), entry].slice(-60), updatedAt: now() });
+    return getSplit(user);
+  }
+  async function sendSplitNow(user) {
+    requireSplitOwner(user);
+    return syncSiteSplit();
+  }
+
   // ---------- giveaways ----------
   // Hosts make giveaways (tickets to one of their shows, or a merch item); fans enter from the show or artist page.
   // Drawing picks winners at random from the entries. Ticket winners get free tickets in My stuff;
@@ -1454,6 +1541,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     }
     // 5. "This weekend near you": Thursday 4 PM to Friday noon (Central), a few people per run
     if (budget > 0) out.weekend = await weekendPicks(t, Math.min(8, budget)).catch(e => { console.error('Weekend picks failed', e.message); return 0; });
+    // 6. once a day: RMP's share of the site's earnings
+    try {
+      const job = await get('jobs/siteSplit'), split = await get('splits/site');
+      if (split?.history?.length && (!job?.lastRun || t - job.lastRun > 23 * 3600e3)) { const r = await syncSiteSplit(); out.splitSent = r.transfer?.amount || 0; }
+    } catch (e) { out.splitError = String(e.message || e).slice(0, 200); }
     return out;
   }
 
@@ -1941,5 +2033,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

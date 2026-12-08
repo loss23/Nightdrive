@@ -17,6 +17,7 @@ export const ACCOUNTS_VERSION = '2026-11-18.endive';
 export function makeStripe(secretKey, { fetch: f = fetch, apiBase = 'https://api.stripe.com' } = {}) {
   if (!secretKey) throw new Error('STRIPE_SECRET_KEY isn’t set.');
   async function call(method, path, params, opts = {}) {
+    if (method === 'GET' && params) { path += `?${formEncode(params)}`; params = null; }
     const res = await f(apiBase + path, {
       method,
       headers: {
@@ -24,6 +25,7 @@ export function makeStripe(secretKey, { fetch: f = fetch, apiBase = 'https://api
         ...(params ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
         ...(opts.stripeAccount ? { 'Stripe-Account': opts.stripeAccount } : {}),
         ...(opts.version ? { 'Stripe-Version': opts.version } : {}),
+        ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
       },
       body: params ? formEncode(params).toString() : undefined,
     });
@@ -42,6 +44,10 @@ export function makeStripe(secretKey, { fetch: f = fetch, apiBase = 'https://api
     checkout: { sessions: { create: (p, o) => call('POST', '/v1/checkout/sessions', p, o) } },
     refunds: { create: (p, o) => call('POST', '/v1/refunds', p, o) },
     platformAccount: () => call('GET', '/v1/account'),
+    // the site's earnings split: its application fees, its balance, and transfers to RMP's account
+    applicationFees: { list: p => call('GET', '/v1/application_fees', p) },
+    balance: { retrieve: () => call('GET', '/v1/balance') },
+    transfers: { create: (p, o) => call('POST', '/v1/transfers', p, o) },
   };
 }
 

@@ -1776,3 +1776,24 @@ html[data-theme] .buygives .givecard::before { display: none; }
 .lineupmore { margin: 4px 0 0; }
 .lineupmore summary { cursor: pointer; font-weight: 600; font-size: 15px; color: var(--muted); }
 .lineupmore[open] summary { margin-bottom: 10px; }
+
+/* payout split */
+.splitpage .splitrow { display: block; margin: 0 0 14px; padding: 18px 20px 14px; }
+.splitpage .splitrow h2 { margin: 0 0 10px; }
+.splitpage .splitrow [data-example] { margin: 10px 0 0; }
+.splitbar { display: flex; height: 14px; border-radius: 999px; overflow: hidden; background: var(--line); margin: 4px 0 12px; }
+.splitbar .sb-group { background: linear-gradient(90deg, #ff8a3d, #ff4fa3); transition: width .15s; }
+.splitbar .sb-site { background: rgba(168, 117, 255, .55); transition: width .15s; }
+.splitnums { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 22px; margin: 0; }
+.splitnums .field { margin: 0; }
+.splitnums input[type=range] { flex: 1 1 200px; accent-color: var(--magenta); margin-bottom: 14px; }
+.pctin { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.pctin input { width: 96px; }
+.siteout { margin: 0 0 6px; display: grid; }
+.siteout b { font: 400 30px/1 var(--display); color: #c9a8ff; }
+.splitlog li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.warn { color: var(--gold); }
+.splitpage .splitrow { display: block; padding: 18px 20px 14px; }
+.splitkpis > div { display: grid; gap: 2px; }
+.splitkpis b { font: 400 30px/1.1 var(--display); }
+.splitkpis { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }

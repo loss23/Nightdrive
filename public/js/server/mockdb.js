@@ -74,10 +74,11 @@ export function makeDb() {
 }
 
 export function makeStripe() {
-  const calls = { sessions: [], refunds: [], accounts: [] };
+  const calls = { sessions: [], refunds: [], accounts: [], transfers: [] };
+  const fees = [], balance = { available: [{ currency: 'usd', amount: 0 }] };
   let n = 0;
   return {
-    calls,
+    calls, fees, balanceNow: balance,
     accounts: {
       create: async o => { calls.accounts.push(o); return { id: 'acct_' + (++n) }; },
       retrieve: async id => ({ id, details_submitted: true, charges_enabled: true, capabilities: { card_payments: 'active' }, metadata: {} }),
@@ -86,5 +87,8 @@ export function makeStripe() {
     accountLinks: { create: async o => ({ url: 'https://connect.stripe.test/onboard/' + o.account }) },
     checkout: { sessions: { create: async (o, opts) => { const s = { id: 'cs_' + (++n), url: 'https://checkout.stripe.test/' + n, ...o, _account: opts?.stripeAccount }; calls.sessions.push(s); return s; } } },
     refunds: { create: async (o, opts) => { calls.refunds.push({ ...o, _account: opts?.stripeAccount }); return { id: 're_' + (++n) }; } },
+    applicationFees: { list: async p => ({ data: fees.filter(f => f.created >= (p.created?.gte || 0)), has_more: false }) },
+    balance: { retrieve: async () => balance },
+    transfers: { create: async (o, opts) => { calls.transfers.push({ ...o, _key: opts?.idempotencyKey }); balance.available[0].amount -= o.amount; return { id: 'tr_' + (++n) }; } },
   };
 }

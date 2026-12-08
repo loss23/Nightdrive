@@ -33,6 +33,7 @@ import * as places from './views/places.js';
 import * as crew from './views/crew.js';
 import * as booking from './views/booking.js';
 import * as community from './views/community.js';
+import * as split from './views/split.js';
 import { COMMUNITY_PATHS } from './views/community.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
@@ -104,6 +105,7 @@ const routes = [
   [/^\/openers$/, openers.page],
   [/^\/helping$/, team.page],
   [/^\/community$/, community.page],
+  [/^\/payout-split$/, split.page],
   [/^\/spotlight$/, spotlight.page],
   [/^\/cities$/, places.cities],
   [/^\/city\/([a-z0-9-]+)$/, places.city],

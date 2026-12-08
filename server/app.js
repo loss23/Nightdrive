@@ -66,6 +66,10 @@ const ACTIONS = {
   leaveWaitlist: (h, u, d) => h.leaveWaitlist(u, d),
   offerWaitlist: (h, u, d) => h.offerWaitlist(u, d),
   calendarLink: (h, u, d) => h.calendarLink(u, d),
+  getSplit: (h, u) => h.getSplit(u),
+  setSplit: (h, u, d) => h.setSplit(u, d),
+  sendSplitNow: (h, u) => h.sendSplitNow(u),
+  splitAccess: (h, u) => h.splitAccess(u),
 };
 // actions anyone can call without signing in
 const PUBLIC = { pushConfig: h => h.pushConfig() };
@@ -112,7 +116,7 @@ export function setup(env, deps = {}) {
   } : null;
   // Web push: VAPID_PUBLIC_KEY is a var, VAPID_PRIVATE_KEY a secret. Without both, notifications are just off.
   const push = makeWebPush({ publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || 'mailto:admin@nightdrive.life', fetch: f, now: deps.now });
-  const handlers = makeHandlers({ push, db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '', listAuthUsers, deleteAuthUser, meta, fetch: f });
+  const handlers = makeHandlers({ push, db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '', ...(env.SPLIT_OWNERS ? { splitOwners: env.SPLIT_OWNERS } : {}), listAuthUsers, deleteAuthUser, meta, fetch: f });
   const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
   cached = { key, handlers, verify, db, stripe };
   return cached;

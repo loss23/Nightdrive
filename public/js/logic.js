@@ -33,6 +33,7 @@ export const STRIPE_PCT = 2.9, STRIPE_FIXED = 30;
 export const stripeFeeEstimate = amount => (cents(amount) ? Math.round(cents(amount) * STRIPE_PCT / 100) + STRIPE_FIXED : 0);
 export const netEstimate = (amount, pct) => Math.max(0, cents(amount) - feeFor(amount, pct) - stripeFeeEstimate(amount));
 
+
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 export function parseDay(date) {
   if (!DATE_RE.test(String(date))) return null;
@@ -278,3 +279,12 @@ export function googleCalLink(e) {
   const t = ms => icsTime(ms);
   return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.title)}&dates=${t(e.start)}/${t(e.end)}&details=${encodeURIComponent(e.desc || '')}&location=${encodeURIComponent(e.where || '')}`;
 }
+
+// Site earnings split (splits/site): a share of the site's own earnings (the application fees it keeps on every
+// sale) goes to RMP's payout account. history is [{ from: ms, pct }]; a fee uses the percentage in effect when it was charged.
+export function sharePctAt(split, ms) {
+  let pct = 0;
+  for (const h of split?.history || []) if (Number(h.from) <= ms) pct = Math.max(0, Math.min(100, Number(h.pct) || 0));
+  return pct;
+}
+export const feeShare = (fee, pct) => Math.max(0, Math.round((cents(fee.amount) - cents(fee.amount_refunded)) * pct / 100));

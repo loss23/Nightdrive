@@ -1252,3 +1252,52 @@ test('calendar feeds: your tickets and follows, an artist, a group; new address 
   assert.ok(ics.split('\r\n').every(l => new TextEncoder().encode(l).length <= 75));
   assert.match(L.googleCalLink(L.showEvent({ id: 's1', title: 'A', startsAt: NOW }, 'https://x')), /dates=20270301T120000Z\/20270301T160000Z/);
 });
+
+
+test('site earnings split: only listed owners; RMP gets its share of the site fees, after refunds, from the available balance', async () => {
+  const db = makeDb(), stripe = makeStripe(), clock = { t: NOW };
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://app.test', now: () => clock.t, splitOwners: 'boss@site.test' });
+  const owner = { uid: 'b', email: 'Boss@site.test', emailVerified: true };
+  db.put('groups/rmp', { name: 'RMP' });
+  await assert.rejects(h.getSplit({ uid: 'x', email: 'x@site.test', emailVerified: true }), /isn’t available/);
+  await assert.rejects(h.getSplit({ ...owner, emailVerified: false }), /isn’t available/);
+  assert.equal((await h.splitAccess(owner)).allowed, true);
+  assert.equal((await h.splitAccess(fan)).allowed, false);
+  assert.equal((await h.getSplit(owner)).pct, 0);
+  await assert.rejects(h.setSplit(owner, { pct: 140 }), /0 to 100/);
+  // fees from before the split started never count
+  stripe.fees.push({ id: 'fee_old', amount: 500, amount_refunded: 0, currency: 'usd', created: (NOW - 3600e3) / 1000 });
+  await h.setSplit(owner, { pct: 40 });
+  stripe.fees.push({ id: 'fee_1', amount: 1000, amount_refunded: 0, currency: 'usd', created: NOW / 1000 + 60 }, { id: 'fee_2', amount: 600, amount_refunded: 100, currency: 'usd', created: NOW / 1000 + 120 });
+  // no payout account yet: owed but not sent
+  let r = await h.sendSplitNow(owner);
+  assert.equal(r.owed, 600); assert.equal(r.paid, 0); assert.match(r.error, /isn’t set up/);
+  db.put('payouts/group_rmp', { stripeAccountId: 'acct_rmp', ready: true });
+  // balance not available yet
+  r = await h.sendSplitNow(owner);
+  assert.match(r.error, /Waiting/); assert.equal(stripe.calls.transfers.length, 0);
+  stripe.balanceNow.available[0].amount = 450;
+  r = await h.sendSplitNow(owner);
+  assert.equal(stripe.calls.transfers.at(-1).amount, 450); assert.equal(stripe.calls.transfers.at(-1).destination, 'acct_rmp'); assert.equal(r.due, 150);
+  // a refund after it was sent lowers what's owed; nothing more goes out until it's covered
+  stripe.balanceNow.available[0].amount = 10000;
+  stripe.fees[1].amount_refunded = 1000;
+  r = await h.sendSplitNow(owner);
+  assert.equal(r.owed, 200); assert.equal(r.due, -250); assert.equal(stripe.calls.transfers.length, 1);
+  // a new percentage only applies to fees after it
+  clock.t = NOW + 3600e3;
+  await h.setSplit(owner, { pct: 100 });
+  stripe.fees.push({ id: 'fee_3', amount: 1000, amount_refunded: 0, currency: 'usd', created: (NOW + 7200e3) / 1000 });
+  clock.t = NOW + 3 * 3600e3;
+  r = await h.sendSplitNow(owner);
+  assert.equal(r.owed, 1200); assert.equal(stripe.calls.transfers.at(-1).amount, 750);
+  const page = await h.getSplit(owner);
+  assert.equal(page.pct, 100); assert.equal(page.log.length, 2); assert.equal(page.transfers.length, 2);
+  // the daily job runs it on its own, at most once a day
+  clock.t = NOW + 30 * 3600e3;
+  stripe.fees.push({ id: 'fee_4', amount: 300, amount_refunded: 0, currency: 'usd', created: (NOW + 29 * 3600e3) / 1000 });
+  await h.scheduled();
+  assert.equal(stripe.calls.transfers.at(-1).amount, 300);
+  await h.scheduled();
+  assert.equal(stripe.calls.transfers.length, 3);
+});

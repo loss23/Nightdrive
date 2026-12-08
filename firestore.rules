@@ -453,6 +453,16 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid in resource.data.members;
     }
     // Booking an artist: their settings are public; requests (made by the payment server) are seen by the artist and whoever asked
+    // site earnings split and its ledger: only the Worker reads and writes them (the owner uses the API)
+    match /splits/{id} {
+      allow read, write: if false;
+    }
+    match /feeShares/{id} {
+      allow read, write: if false;
+    }
+    match /siteTransfers/{id} {
+      allow read, write: if false;
+    }
     // private calendar feed keys: only the Worker reads and writes them
     match /calendars/{uid} {
       allow read, write: if false;
