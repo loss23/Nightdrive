@@ -1998,3 +1998,40 @@ td.acts [data-cancel] { color: var(--bad); margin-left: 10px; padding-left: 12px
 .feedbody p { margin: 0 0 4px; overflow-wrap: anywhere; }
 .feedquote { color: var(--text); opacity: .85; font-style: italic; }
 .feedimg { display: block; width: 160px; max-width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; margin: 6px 0; }
+
+/* What to do tonight */
+.tonightbtn { margin-top: 14px; position: relative; z-index: 2; }
+.outpage { max-width: 760px; }
+.outhead { margin-bottom: 18px; }
+.outhead .lede { margin: 6px 0 14px; }
+.outfilters { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 10px; margin-bottom: 8px; }
+.outfilters::-webkit-scrollbar { display: none; }
+.outfilters button { flex: none; min-height: 40px; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--edge); background: var(--well); color: var(--muted); font: 600 14px/1 var(--body); cursor: pointer; white-space: nowrap; }
+.outfilters button[aria-checked=true] { color: var(--bg); background: var(--cyan); border-color: var(--cyan); }
+.outfilters .n { opacity: .7; margin-left: 2px; }
+.outlist { display: grid; gap: 14px; }
+ul.outlist > li.outcard { padding: 18px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); display: grid; gap: 6px; scroll-margin: 90px; }
+ul.outlist > li.outcard.picked { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold), 0 0 40px rgba(255, 212, 71, .18); }
+.outpick { margin: 0; font: 700 13px/1 var(--body); color: var(--gold); }
+.outtop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.outwhen { font-weight: 700; font-size: 14px; color: var(--muted); }
+.outwhen.hot { color: var(--green, #3dffb0); }
+.outprice { font: 400 26px/1 var(--display); color: var(--gold); }
+.outtitle { font: 700 22px/1.2 var(--head); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.outtitle:hover { text-decoration: underline; }
+.outwho, .outcard p { margin: 0; }
+.outfriends { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.outleft { color: var(--orange); font-weight: 600; }
+.outacts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.outnear { color: var(--muted); margin-top: 4px !important; }
+.outnote { margin-top: 14px; }
+.outmini { display: grid; gap: 10px; }
+.outmini li { display: grid; gap: 2px; }
+.outideas { display: grid; gap: 12px; }
+.outideas li { padding: 12px 14px; border-left: 3px solid var(--magenta); background: var(--well); border-radius: 0 10px 10px 0; line-height: 1.45; }
+@media (max-width: 720px) {
+  ul.outlist > li.outcard { padding: 16px; }
+  .outtitle { font-size: 20px; }
+  .outacts .btn { flex: 1; min-height: 44px; }
+  .tonightbtn { width: 100%; justify-content: center; }
+}

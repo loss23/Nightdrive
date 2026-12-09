@@ -28,6 +28,7 @@ import * as epk from './views/epk.js';
 import * as tour from './views/tour.js';
 import * as friends from './views/friends.js';
 import * as social from './views/social.js';
+import * as out from './views/out.js';
 import * as openers from './views/openers.js';
 import * as team from './views/team.js';
 import * as spotlight from './views/spotlight.js';
@@ -145,6 +146,7 @@ const routes = [
   [/^\/post\/([A-Za-z0-9_-]+)$/, forum.post],
   [/^\/admin$/, admin.page],
   [/^\/tonight$/, tonight.page],
+  [/^\/out$/, out.page],
   [/^\/terms$/, legal.terms],
   [/^\/privacy$/, legal.privacy],
   [/^\/about$/, about],
@@ -171,7 +173,7 @@ function inSection(h, cur) {
 function renderNav() {
   const co = coordOnly(ctx); // coordinators: events, not studios
   const desk = ctx.artist ? '#/dash' : ctx.studio ? '#/studio-dash' : ctx.creator ? '#/media-desk' : '';
-  const links = [['#/', 'Shows'], ['#/artists', 'Artists'], ...(co ? [] : [['#/studios', 'Studios']]), ['#/community', 'Community'], ...(desk ? [[desk, 'Desk']] : [])];
+  const links = [['#/', 'Shows'], ['#/out', 'Tonight'], ['#/artists', 'Artists'], ...(co ? [] : [['#/studios', 'Studios']]), ['#/community', 'Community'], ...(desk ? [[desk, 'Desk']] : [])];
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
   const dot = h => h === '#/dash' && ctx.lineupInvites ? html`<span class="navdot" title="${ctx.lineupInvites} invitation${ctx.lineupInvites === 1 ? '' : 's'} to perform">${ctx.lineupInvites}</span>`
     : h === '#/community' && ctx.openGives ? html`<span class="navdot gold" title="${ctx.openGives} open giveaway${ctx.openGives === 1 ? '' : 's'}">${ctx.openGives}</span>` : '';
@@ -283,7 +285,7 @@ async function route() {
     if (my === seq) { const h = main.querySelector('h1'); const t = path === '/' || !h ? '' : h.textContent.replace(/[✓✔]/g, '').replace(/\s+/g, ' ').trim().slice(0, 70); document.title = t ? `${t} | Nightdrive` : HOME_TITLE; }
     main.focus({ preventScroll: true });
     // on phones, tab rows scroll sideways: bring the current tab into view
-    main.querySelectorAll('.tabs').forEach(t => { const a = t.querySelector('[aria-current]'); if (a && t.scrollWidth > t.clientWidth) t.scrollLeft = Math.max(0, a.offsetLeft - t.offsetLeft - 24); });
+    main.querySelectorAll('.tabs').forEach(t => { const a = t.querySelector('[aria-current]'); if (a && t.scrollWidth > t.clientWidth) t.scrollLeft = Math.max(0, t.scrollLeft + a.getBoundingClientRect().left - t.getBoundingClientRect().left - 24); });
     if (!params.keep) window.scrollTo(0, 0);
     return;
   }

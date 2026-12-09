@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v30', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v31', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -487,6 +487,8 @@ function seed() {
     ['sh8', 'a-kilo', 'Beat battle + open mic', 20, 1, 22, 500, 200, 15, 0],
     ['sh-past', 'demo-artist', 'Winter warm-up', -12, 1, 20, 1500, 150, 131, 118],
     ['sh9', 'demo-coord', 'Lakeside Showcase: December', 8, 2, 20, 1500, 220, 61, 0],
+    ['sh10', 'a-kilo', 'Open mic and beat battle', 0, 1, 21, 0, 80, 31, 0],
+    ['sh11', 'a-wren', 'Songs in the round: late show', 0, 4, 22, 1200, 60, 52, 0],
   ];
   const art = Object.fromEntries(artists.map(a => [a[0], a]));
   for (const [id, aid, title, days, v, hour, price, cap, sold, inn] of shows) {
@@ -682,6 +684,7 @@ function seed() {
   put('slots/sl-demo2', { hostId: 'demo-coord', hostName: 'Lakeside Nights', hostKind: 'organizer', showId: '', title: 'DJ for the Lakeside Showcase changeovers', startsAt: new Date(new Date().setHours(21, 0, 0, 0) + 18 * 86400e3).getTime(), slotLength: 90, venue: 'Thalia Hall', city: 'Chicago', lat: 41.8575, lng: -87.6594, pay: 25000, payNote: '', genres: 'Open format, house', details: 'Play between the three bands. Our decks, bring your USB.', status: 'open', apps: 0, createdAt: Date.now() - 86400e3 });
   const ac = db.read('shows/sh2');
   if (ac) put('friendInvites/sh2_demo-fan', { showId: 'sh2', from: 'demo-media', fromName: 'Rae Okafor', to: 'demo-fan', note: 'I’m shooting this one. Come hang!', showTitle: ac.title, venue: ac.venue, startsAt: ac.startsAt, status: 'new', at: Date.now() - 2 * 3600e3 });
+  { const s0 = db.read('shows/sh0'); if (s0) put('going/sh0_demo-media', { showId: 'sh0', uid: 'demo-media', name: 'Rae Okafor', status: 'going', viewers: ['demo-fan'], showTitle: s0.title, venue: s0.venue, startsAt: toMs(s0.startsAt), at: Date.now() - 5 * 3600e3 }); }
   if (rel) put('going/sh1_demo-media', { showId: 'sh1', uid: 'demo-media', name: 'Rae Okafor', viewers: ['demo-fan'], showTitle: rel.title, venue: rel.venue, startsAt: toMs(rel.startsAt), at: Date.now() - 86400e3 });
   // hype wall on Nova's release night, and a plan Rae made with Jay for it
   if (rel) {

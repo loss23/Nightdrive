@@ -19,13 +19,13 @@ import { viewContent, addPixel } from '../meta.js';
 import { sponsorStrip, trackSponsorView } from './sponsors.js';
 
 const LOC = 'bl_loc';
-const getLoc = ctx => {
+export const getLoc = ctx => {
   try { const l = JSON.parse(localStorage.getItem(LOC)); if (l?.lat != null) return l; } catch {}
   if (ctx.profile?.lat != null) return { lat: ctx.profile.lat, lng: ctx.profile.lng, city: ctx.profile.city || 'your area', radius: 25 };
   if (ctx.api.demo) return { lat: 41.8781, lng: -87.6298, city: 'Chicago', radius: 25 };
   return null;
 };
-const setLoc = l => localStorage.setItem(LOC, JSON.stringify(l));
+export const setLoc = l => localStorage.setItem(LOC, JSON.stringify(l));
 
 // The soonest upcoming RMP show (tagged with the RMP group, or by an RMP roster name).
 export function nextRmpShow(shows) {
@@ -129,6 +129,7 @@ export async function home(ctx, params) {
       <h1 class="poster">Shows near <button class="city" id="cityBtn" aria-label="Change location">${loc?.city || 'you'}</button></h1>
       <p class="tagline">By artists, for artists.</p>
       <p class="hero-sub" id="heroSub"></p>
+      <a class="btn tonightbtn" href="#/out"><span aria-hidden="true">✦</span> What to do tonight</a>
       <form class="locbar" id="locForm" ${loc ? 'hidden' : ''}>
         <input name="q" placeholder="City or neighborhood" aria-label="City or neighborhood" value="${loc?.city && loc.city !== 'Your location' ? loc.city : ''}">
         <button class="btn">Search here</button>
