@@ -2076,3 +2076,28 @@ fieldset.invpickf legend { padding: 0; margin-bottom: 6px; }
   .gal-del { padding: 9px 12px; font-size: 13px; }
   .subtabs a { padding: 9px 16px; }
 }
+
+/* ---------- Page and theme transitions ---------- */
+#main.pg-fwd { animation: pg-fwd .32s cubic-bezier(.2, .8, .2, 1) both; }
+#main.pg-back { animation: pg-back .32s cubic-bezier(.2, .8, .2, 1) both; }
+#main.pg-rise { animation: pg-rise .34s cubic-bezier(.2, .8, .2, 1) both; }
+#main.pg-fade { animation: pg-fade .2s ease-out both; }
+@keyframes pg-fwd { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes pg-back { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+@keyframes pg-rise { from { opacity: 0; transform: translateY(14px) scale(.995); } to { opacity: 1; transform: none; } }
+@keyframes pg-fade { from { opacity: .35; } to { opacity: 1; } }
+/* the current tab in the bottom bar gives a small bounce */
+@media (max-width: 720px) {
+  .tabbar a[aria-current] .ico, .tabbar a[aria-current] svg { animation: tab-pop .35s cubic-bezier(.3, 1.6, .5, 1); }
+}
+@keyframes tab-pop { 0% { transform: scale(.82); } 100% { transform: none; } }
+/* themes: the new look spreads in a circle from the picker */
+html.theme-vt::view-transition-old(root) { animation: none; }
+html.theme-vt::view-transition-new(root) { animation: theme-reveal .6s cubic-bezier(.4, 0, .2, 1); }
+@keyframes theme-reveal { from { clip-path: circle(0 at var(--tx, 50%) var(--ty, 50%)); } to { clip-path: circle(var(--tr, 150vmax) at var(--tx, 50%) var(--ty, 50%)); } }
+html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *::after {
+  transition: background-color .45s ease, color .45s ease, border-color .45s ease, box-shadow .45s ease, fill .45s ease, stroke .45s ease !important; }
+@media (prefers-reduced-motion: reduce) {
+  #main.pg-fwd, #main.pg-back, #main.pg-rise, #main.pg-fade, .tabbar a[aria-current] .ico, .tabbar a[aria-current] svg { animation: none; }
+  html.theme-vt::view-transition-new(root) { animation: none; }
+}

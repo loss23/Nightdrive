@@ -51,6 +51,25 @@ export function applyTheme(id, save = true) {
   if (save) try { localStorage.setItem(KEY, id); } catch {}
   document.dispatchEvent(new CustomEvent('nd-theme', { detail: id }));
 }
+// Switching themes on purpose: the new look spreads out in a circle from where you picked it (or fades,
+// where the browser can't do that). Nothing moves for people who prefer reduced motion.
+export function switchTheme(id, from) {
+  if (id === currentTheme()) return;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches, root = document.documentElement;
+  if (still) return applyTheme(id);
+  const r = from?.getBoundingClientRect?.(), x = r ? r.left + r.width / 2 : innerWidth / 2, y = r ? r.top + r.height / 2 : innerHeight / 2;
+  root.style.setProperty('--tx', `${Math.round(x)}px`); root.style.setProperty('--ty', `${Math.round(y)}px`);
+  root.style.setProperty('--tr', `${Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)))}px`);
+  if (document.startViewTransition) {
+    root.classList.add('theme-vt');
+    const vt = document.startViewTransition(() => applyTheme(id));
+    vt.finished.finally(() => root.classList.remove('theme-vt'));
+    return;
+  }
+  root.classList.add('theme-fade');
+  applyTheme(id);
+  setTimeout(() => root.classList.remove('theme-fade'), 520);
+}
 export function initTheme() {
   let id = 'synthwave';
   try { id = localStorage.getItem(KEY) || id; } catch {}
@@ -65,5 +84,5 @@ export function themePicker(name = 'theme') {
     <span class="tname">${t.name}</span><span class="tnote">${t.note}</span></label>`).join('');
 }
 export function wireThemePicker(root, name = 'theme') {
-  root.querySelectorAll(`input[name="${name}"]`).forEach(r => r.addEventListener('change', () => applyTheme(r.value)));
+  root.querySelectorAll(`input[name="${name}"]`).forEach(r => r.addEventListener('change', () => switchTheme(r.value, r.closest('label') || r)));
 }

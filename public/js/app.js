@@ -42,7 +42,7 @@ import { COMMUNITY_PATHS } from './views/community.js';
 import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
-import { initTheme, applyTheme, THEMES, currentTheme } from './theme.js';
+import { initTheme, applyTheme, THEMES, currentTheme, switchTheme } from './theme.js';
 
 initTheme();
 const cosmos = startCosmos();
@@ -52,7 +52,7 @@ const cosmos = startCosmos();
   if (sel) {
     const paint = () => { sel.innerHTML = THEMES.map(t => `<option value="${t.id}" ${t.id === currentTheme() ? 'selected' : ''}>${t.name}</option>`).join(''); };
     paint();
-    sel.onchange = () => applyTheme(sel.value);
+    sel.onchange = () => switchTheme(sel.value, sel);
     document.addEventListener('nd-theme', () => { if (sel.value !== currentTheme()) paint(); });
   }
 }
@@ -237,6 +237,29 @@ new MutationObserver(() => { const m = document.getElementById('main'); labelTab
 
 let seq = 0;
 const HOME_TITLE = 'Nightdrive: by artists, for artists';
+// Page changes: new pages slide in from the right, going back slides in from the left, moving between the
+// main sections rises and fades, and a refresh of the same page (a tab, a filter) just fades. Reduced motion: none.
+const SECTIONS = ['/', '/out', '/artists', '/studios', '/community', '/dash', '/me', '/tonight'];
+const navStack = (() => { try { return JSON.parse(sessionStorage.getItem('nd_nav') || '[]'); } catch { return []; } })();
+let lastPath = null;
+function pageMotion(path, hash) {
+  const prev = lastPath; lastPath = path;
+  const key = hash.split('?')[0], back = navStack.length > 1 && navStack[navStack.length - 2] === key;
+  if (back) navStack.pop(); else if (navStack.at(-1) !== key) navStack.push(key);
+  if (navStack.length > 40) navStack.splice(0, navStack.length - 40);
+  try { sessionStorage.setItem('nd_nav', JSON.stringify(navStack)); } catch {}
+  if (prev == null) return '';
+  if (prev === path) return 'pg-fade';
+  if (back) return 'pg-back';
+  return SECTIONS.includes(path) && SECTIONS.includes(prev) ? 'pg-rise' : 'pg-fwd';
+}
+function animateIn(el, cls) {
+  if (!cls || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.classList.remove('pg-fade', 'pg-back', 'pg-rise', 'pg-fwd');
+  void el.offsetWidth;
+  el.classList.add(cls);
+  el.addEventListener('animationend', () => el.classList.remove(cls), { once: true });
+}
 async function route() {
   const my = ++seq;
   const [path, qs] = (location.hash.slice(1) || '/').split('?');
@@ -255,6 +278,7 @@ async function route() {
     $('#banOut').onclick = async () => { await api.signOut(); location.hash = '#/'; };
     return;
   }
+  const motion = pageMotion(path, location.hash);
   for (const [re, view] of routes) {
     const m = path.match(re);
     if (!m) continue;
@@ -287,6 +311,7 @@ async function route() {
     // on phones, tab rows scroll sideways: bring the current tab into view
     main.querySelectorAll('.tabs').forEach(t => { const a = t.querySelector('[aria-current]'); if (a && t.scrollWidth > t.clientWidth) t.scrollLeft = Math.max(0, t.scrollLeft + a.getBoundingClientRect().left - t.getBoundingClientRect().left - 24); });
     if (!params.keep) window.scrollTo(0, 0);
+    if (my === seq) animateIn(main, motion);
     return;
   }
   main.innerHTML = html`<section class="page"><h1 class="h1">Page not found</h1><a class="btn" href="#/">Go to shows</a></section>`;
