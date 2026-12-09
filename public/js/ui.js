@@ -17,6 +17,12 @@ const part = v => v == null || v === false ? '' : v instanceof Raw ? v.s : Array
 // html`...` escapes every interpolated value unless it is itself html`` / raw()
 export const html = (strings, ...vals) => new Raw(strings.reduce((a, s, i) => a + s + (i < vals.length ? part(vals[i]) : ''), ''));
 
+// The loading screen: a sun sinking on a neon road while the night gets ready. It waits a beat before
+// showing, so quick pages never flash it.
+export const LOAD_LINES = ['Tuning in', 'Warming up the amps', 'Checking the guest list', 'Finding the venue'];
+export const loader = (msg = '') => `<div class="ndload" role="status"><div class="ndl-scene" aria-hidden="true"><span class="ndl-sun"></span><span class="ndl-road"></span></div>
+  <p class="ndl-msg" aria-hidden="true">${(msg ? [msg] : LOAD_LINES).map((l, i) => `<span style="--i:${i}">${esc(l)}</span>`).join('')}</p><span class="sr">${esc(msg || 'Loading')}</span></div>`;
+
 export function toast(msg, kind = '') {
   let box = $('#toasts');
   if (!box) { box = document.createElement('div'); box.id = 'toasts'; box.setAttribute('role', 'status'); document.body.append(box); }

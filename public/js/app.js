@@ -1,6 +1,6 @@
 // Router, navigation and signed-in state.
 import { api, LIVE } from './api.js';
-import { $, html, raw, toast } from './ui.js';
+import { $, html, raw, toast, loader } from './ui.js';
 import { toMs } from './logic.js';
 import { RMP } from './brand.js';
 import * as discover from './views/discover.js';
@@ -289,7 +289,7 @@ async function route() {
     ctx.stale = stale;
     const vctx = new Proxy(ctx, { get: (t, k) => (k === 'stale' ? stale : t[k]), set: (t, k, v) => { t[k] = v; return true; } });
     // views either return html or render into ctx.main themselves (and wire up events)
-    main.innerHTML = '<p class="loading">Loading…</p>';
+    main.innerHTML = loader();
     meta.newPage(); // coordinator pixels only see their own event pages
     try {
       const out = await view(vctx, params, ...m.slice(1));

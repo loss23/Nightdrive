@@ -2101,3 +2101,29 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
   #main.pg-fwd, #main.pg-back, #main.pg-rise, #main.pg-fade, .tabbar a[aria-current] .ico, .tabbar a[aria-current] svg { animation: none; }
   html.theme-vt::view-transition-new(root) { animation: none; }
 }
+
+/* ---------- Loading screen: a sun sinking on a neon road ---------- */
+.ndload { min-height: 46vh; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 40px 20px; animation: ndl-in .35s ease-out .18s both; }
+.ndl-scene { position: relative; width: 210px; height: 140px; overflow: hidden; -webkit-mask-image: radial-gradient(120% 90% at 50% 40%, #000 55%, transparent 80%); mask-image: radial-gradient(120% 90% at 50% 40%, #000 55%, transparent 80%); }
+.ndl-sun { position: absolute; left: 50%; top: 24px; width: 100px; height: 100px; margin-left: -50px; border-radius: 50%; background: var(--sunset, var(--grad));
+  -webkit-mask-image: linear-gradient(#000 52%, transparent 52% 58%, #000 58% 66%, transparent 66% 71%, #000 71% 78%, transparent 78% 82%, #000 82% 87%, transparent 87%);
+  mask-image: linear-gradient(#000 52%, transparent 52% 58%, #000 58% 66%, transparent 66% 71%, #000 71% 78%, transparent 78% 82%, #000 82% 87%, transparent 87%);
+  filter: drop-shadow(0 0 18px color-mix(in srgb, var(--magenta) 55%, transparent)); animation: ndl-sun 2.4s ease-in-out infinite; }
+.ndl-road { position: absolute; left: -60%; right: -60%; bottom: -4px; height: 96px; transform: perspective(110px) rotateX(62deg); transform-origin: 50% 100%;
+  background: linear-gradient(color-mix(in srgb, var(--magenta) 85%, transparent) 2px, transparent 2px) 0 0 / 100% 12px,
+    linear-gradient(90deg, color-mix(in srgb, var(--magenta) 70%, transparent) 2px, transparent 2px) 50% 0 / 22px 100%, var(--bg);
+  border-top: 2px solid var(--magenta); box-shadow: 0 -6px 18px -6px var(--magenta); animation: ndl-road .5s linear infinite; }
+.ndl-msg { position: relative; height: 1.4em; min-width: 16ch; margin: 0; text-align: center; font: 600 15px/1.4 var(--body); color: var(--muted); letter-spacing: .02em; }
+.ndl-msg span { position: absolute; inset: 0; opacity: 0; animation: ndl-line 6.4s ease-in-out infinite; animation-delay: calc(var(--i) * 1.6s); white-space: nowrap; }
+.ndl-msg span:only-child { opacity: 1; animation: ndl-dots 1.4s steps(4) infinite; }
+.ndl-msg span::after { content: '…'; }
+@keyframes ndl-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes ndl-sun { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
+@keyframes ndl-road { to { background-position: 0 12px, 50% 0; } }
+@keyframes ndl-line { 0% { opacity: 0; transform: translateY(6px); } 5%, 22% { opacity: 1; transform: none; } 27%, 100% { opacity: 0; transform: translateY(-6px); } }
+@keyframes ndl-dots { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .ndload, .ndl-sun, .ndl-road { animation: none; }
+  .ndl-msg span { animation: none; opacity: 0; }
+  .ndl-msg span:first-child { opacity: 1; }
+}

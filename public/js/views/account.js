@@ -1,5 +1,5 @@
 // Sign in, choosing roles, payouts setup, and demo-mode stand-ins for Stripe pages.
-import { html, $, $$, money, toast, busy, geocode, cityAutocomplete, placeFrom } from '../ui.js';
+import { html, $, $$, money, toast, busy, geocode, cityAutocomplete, placeFrom, raw, loader } from '../ui.js';
 import { field, feeTable } from './parts.js';
 import { toMs } from '../logic.js';
 import { artistForm, wireArtistForm } from './artist-dash.js';
@@ -177,7 +177,7 @@ function setupSteps(ctx, roles, stay = false) {
 export async function payouts(ctx, params) {
   if (!ctx.requireUser()) return;
   if (!ctx.artist && !ctx.studio) { ctx.go('#/welcome'); return; }
-  ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster">Payouts</h1><p class="loading">Checking your payout account…</p></section>`);
+  ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster">Payouts</h1>${raw(loader('Checking your payout account'))}</section>`);
   let info;
   try { info = await ctx.api.payoutInfo(); } catch (e) { info = { error: e.message }; }
   if (ctx.stale()) return;
