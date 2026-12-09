@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v26', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v27', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -185,6 +185,7 @@ export const api = {
   answerOpener: s(async (slotId, u, accept) => server.answerOpener(user(), { slotId, uid: u, accept })),
   messageFans: s(async data => server.messageFans(user(), data)),
   sendSheet: s(async data => server.sendSheet(user(), data)),
+  sponsorStats: s(async showId => server.sponsorStats(user(), { showId })),
   myMessages: async () => uid ? all('messages', m => (m.to || []).includes(uid)).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
   sentMessages: async () => all('messages', m => m.fromId === uid).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
   getGiveaway: async id => one(`giveaways/${id}`),
@@ -520,6 +521,10 @@ function seed() {
     }
     put('shows/sh1', { ...db.read('shows/sh1'), earlyPrice: 1500, earlyQty: 75, earlyUntil: Date.now() + 2 * 86400e3, earlySold: { ga: 60 } });
     put('showSecrets/sh1', { artistId: 'demo-artist', promos: [{ code: 'NOVA20', type: 'pct', amount: 20, max: 50, until: 0 }, { code: 'CREW', type: 'pct', amount: 100, max: 6, until: 0 }], promoUsed: { NOVA20: 9 } });
+    // sponsors on the next show, with some views and clicks
+    const svgLogo = (txt, sub, bg, fg) => 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80"><rect width="240" height="80" rx="12" fill="${bg}"/><text x="120" y="44" text-anchor="middle" font-family="Arial Black, Arial" font-weight="900" font-size="26" fill="${fg}">${txt}</text><text x="120" y="64" text-anchor="middle" font-family="Arial" font-size="13" letter-spacing="3" fill="${fg}">${sub}</text></svg>`);
+    put('shows/sh1', { ...db.read('shows/sh1'), sponsors: [{ name: 'Lakeside Cold Brew', credit: 'Presented by', url: 'https://example.com/coldbrew', logo: svgLogo('LAKESIDE', 'COLD BREW', '#0f3d3a', '#ffd447') }, { name: 'Sideways Records', credit: 'Presented by', url: 'https://example.com/sideways', logo: svgLogo('SIDEWAYS', 'RECORDS', '#ffffff', '#120826') }] });
+    put('sponsorStats/sh1', { artistId: 'demo-artist', views: 412, c0: 37, c1: 12 });
     // the past show's night-of sheet: costs, the drawer, splits, and Kilo on the lineup
     put('showSecrets/sh-past', { artistId: 'demo-artist', costs: [{ name: 'Sound engineer', amount: 15000, cash: true }, { name: 'Door person', amount: 6000, cash: true }, { name: 'Flyers', amount: 4200, cash: false }],
       drawer: { float: 10000, counted: 16500 }, splits: [{ name: 'Kilo Varsity', type: 'pct', amount: 30, paid: false, paidAt: 0 }, { name: 'DJ Lumen', type: 'flat', amount: 15000, paid: true, paidAt: Date.now() - 20 * 86400e3 }] });

@@ -105,6 +105,8 @@ service cloud.firestore {
         // running order: [{ name, at (ms), end (ms) }]
         && (!('setTimes' in incoming()) || (incoming().setTimes is list && incoming().setTimes.size() <= 20))
         && (!('waitlist' in incoming()) || incoming().waitlist is bool)
+        // sponsors: [{ name, credit, url, logo (a small data URL) }]
+        && (!('sponsors' in incoming()) || (incoming().sponsors is list && incoming().sponsors.size() <= 3))
         // part of a tour (tours/{tourId}, which must be the host's)
         && (!('tourId' in incoming()) || incoming().tourId == '' || (incoming().tourId is string && exists(/databases/$(database)/documents/tours/$(incoming().tourId))
             && get(/databases/$(database)/documents/tours/$(incoming().tourId)).data.artistId == request.auth.uid))
@@ -461,6 +463,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /siteTransfers/{id} {
+      allow read, write: if false;
+    }
+    // sponsor views and clicks per show: the Worker counts them, and the host reads them through the API
+    match /sponsorStats/{id} {
       allow read, write: if false;
     }
     // private calendar feed keys: only the Worker reads and writes them

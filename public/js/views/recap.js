@@ -6,6 +6,7 @@ import { toMs, passport } from '../logic.js';
 import { sortedSets } from './settimes.js';
 import { stubList, hostName, hostHref } from './parts.js';
 import { showReviews, ratingSummary } from './reviews.js';
+import { sponsorStrip, trackSponsorView } from './sponsors.js';
 
 export async function page(ctx, params, id) {
   const s = await ctx.api.getShow(id);
@@ -51,10 +52,12 @@ export async function page(ctx, params, id) {
       <section id="reviews" class="reviewsbox" aria-label="Reviews"></section>
     </div>
 
+    ${sponsorStrip({ ...s, id })}
     <section><h2 class="h2">Catch them again</h2>
       ${next.length ? stubList(next) : html`<p class="muted">Nothing on the calendar from this lineup yet. <a href="${hostHref(s)}">Follow ${hostName(s)}</a> to hear first.</p>`}</section>
   </article>`);
 
+  trackSponsorView({ ...s, id });
   showReviews(ctx, $('#reviews'), { ...s, id }, mine).then(() => { if (!$('#reviews').innerHTML.trim()) $('#reviews').innerHTML = String(html`<h2 class="h2">Reviews</h2><p class="muted">No reviews yet.</p>`); });
   $('#share').onclick = () => {
     const url = `${location.origin}/#/recap/${id}`;

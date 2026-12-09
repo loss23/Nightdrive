@@ -1515,6 +1515,28 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { sent: sent.length, missing };
   }
 
+  // ── Sponsors ──
+  // /sp/<showId>/v counts a view of a show's sponsors (the page sends it once per visit); /sp/<showId>/<n> counts a
+  // click and returns the sponsor's link to redirect to. Counts live in sponsorStats/<showId>, which only the server reads.
+  async function sponsorHit(showId, which) {
+    const show = /^[A-Za-z0-9_-]{1,64}$/.test(showId || '') && await get(`shows/${showId}`);
+    const list = Array.isArray(show?.sponsors) ? show.sponsors : [];
+    if (!list.length) return null;
+    const ref = db.doc(`sponsorStats/${showId}`);
+    if (which === 'v') { await ref.set({ views: inc(1), artistId: show.artistId }, { merge: true }); return ''; }
+    const i = Number(which), sp = list[i];
+    if (!Number.isInteger(i) || !sp) return null;
+    const url = /^https?:\/\/[^\s]+$/i.test(sp.url || '') ? sp.url : null;
+    if (url) await ref.set({ [`c${i}`]: inc(1), artistId: show.artistId }, { merge: true });
+    return url;
+  }
+  async function sponsorStats(user, { showId } = {}) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show || show.artistId !== user.uid) fail('permission-denied', 'Only the show’s host can see its sponsor numbers.');
+    const st = (await get(`sponsorStats/${showId}`)) || {};
+    return { views: st.views || 0, clicks: (show.sponsors || []).map((sp, i) => ({ name: sp.name, clicks: st[`c${i}`] || 0 })) };
+  }
+
   // ── Push notifications ────────────────────────────────────────────────────────
   // notify(): sends a web push to each person's devices. Up to PUSH_INLINE people are sent right away;
   // bigger audiences go in a pushJobs doc that the scheduled job works through a batch at a time
@@ -2122,5 +2144,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

@@ -165,6 +165,7 @@ export async function salesTab(ctx, params) {
             : html`<p class="muted">Track what each act on the bill is owed: a percent of what you keep, or a flat fee. Nightdrive doesn’t move the money; it keeps the tally.</p>`}
           <button class="btn ghost sm" id="editSplits">${splits.length ? 'Edit splits' : 'Set up splits'}</button></section>
       </div>
+      ${(cur.sponsors || []).length ? html`<section class="card spstats" id="spStats" aria-live="polite"><h2 class="h2">Sponsors</h2><p class="muted small">Loading views and clicks…</p></section>` : ''}
       ${street ? street.html : ''}
       ${crew ? crew.html : ''}
       ${team ? team.html : ''}
@@ -175,6 +176,14 @@ export async function salesTab(ctx, params) {
       const reload = () => ctx.go(`#/dash?tab=sales&show=${cur.id}&r=${Date.now()}`);
       team?.wire(root, reload);
       street?.wire(root, reload);
+      const sb = $('#spStats', root);
+      if (sb) ctx.api.sponsorStats(cur.id).then(st => {
+        sb.innerHTML = String(html`<h2 class="h2">Sponsors</h2>
+          <p>Seen on <b>${st.views}</b> visit${st.views === 1 ? '' : 's'} to the show page and recap.</p>
+          <div class="tblwrap"><table class="tbl"><thead><tr><th>Sponsor</th><th class="num">Clicks</th><th class="num">Click rate</th></tr></thead><tbody>
+            ${st.clicks.map(x => html`<tr><td>${x.name}</td><td class="num">${x.clicks}</td><td class="num">${st.views ? `${Math.round(1000 * x.clicks / st.views) / 10}%` : '–'}</td></tr>`)}</tbody></table></div>
+          <p class="hint">Counted on nightdrive.life, once per visit. Send these to your sponsors after the show. <a href="#/dash?tab=shows&edit=${cur.id}">Edit sponsors</a></p>`);
+      }).catch(() => { sb.innerHTML = String(html`<h2 class="h2">Sponsors</h2><p class="muted">Couldn’t load the numbers right now.</p>`); });
       crew?.wire(root, reload);
       const of = $('#offerForm', root);
       if (of) of.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {

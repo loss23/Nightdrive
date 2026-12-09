@@ -15,6 +15,7 @@ import { giveawayCards } from './giveaways.js';
 import { parallax } from '../cosmos.js';
 import { isRmp } from '../brand.js';
 import { viewContent, addPixel } from '../meta.js';
+import { sponsorStrip, trackSponsorView } from './sponsors.js';
 
 const LOC = 'bl_loc';
 const getLoc = ctx => {
@@ -272,6 +273,7 @@ export async function show(ctx, params, id) {
         ${setTimesBlock(s)}
         <section class="lineup" id="lineup" aria-label="Artists performing"></section>
         ${past ? '' : html`<div id="venueInfo"></div>`}
+        ${sponsorStrip({ ...s, id })}
         <div id="rides"></div>
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
@@ -334,6 +336,7 @@ export async function show(ctx, params, id) {
   goingBox(ctx, $('#going'), { ...s, id }, myT.length > 0);
   rideBox(ctx, $('#rides'), { ...s, id }, { hasTickets: myT.length > 0 });
   linkVenue(ctx, $('#venueLink'), s, $('#venueInfo'));
+  trackSponsorView({ ...s, id });
   inviteBanner(ctx, $('#invBanner'), { ...s, id });
   interestedButton(ctx, $('#keen'), { ...s, id });
   $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));

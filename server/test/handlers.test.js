@@ -1367,3 +1367,19 @@ test('artist stats: sources, repeat fans, cities', async () => {
   assert.deepEqual(F.cities.map(c => [c.city, c.shows]), [['Huntsville', 2], ['Decatur', 1]]);
   assert.equal(F.cities[0].avg, 2); // 4 came over 2 shows (the guest list counts as coming in)
 });
+
+test('sponsors: views and clicks are counted, and only the host sees them', async () => {
+  const { db, h } = setup();
+  db.put('shows/s1', { artistId: 'art1', title: 'Night', venue: 'Hall', startsAt: NOW + 86400e3, sponsors: [{ name: 'Brew', url: 'https://brew.example' }, { name: 'No link' }] });
+  assert.equal(await h.sponsorHit('s1', 'v'), '');
+  await h.sponsorHit('s1', 'v');
+  assert.equal(await h.sponsorHit('s1', '0'), 'https://brew.example');
+  assert.equal(await h.sponsorHit('s1', '1'), null); // no link: nothing to count
+  assert.equal(await h.sponsorHit('s1', '7'), null);
+  assert.equal(await h.sponsorHit('../x', 'v'), null);
+  db.put('shows/s2', { artistId: 'art1', title: 'Plain', venue: 'Hall', startsAt: NOW });
+  assert.equal(await h.sponsorHit('s2', 'v'), null);
+  const st = await h.sponsorStats({ uid: 'art1' }, { showId: 's1' });
+  assert.deepEqual(st, { views: 2, clicks: [{ name: 'Brew', clicks: 1 }, { name: 'No link', clicks: 0 }] });
+  await assert.rejects(h.sponsorStats({ uid: 'someone' }, { showId: 's1' }), /host/);
+});

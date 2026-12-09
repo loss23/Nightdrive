@@ -1905,3 +1905,18 @@ html[data-theme] .buygives .givecard::before { display: none; }
 /* stats: where buyers came from */
 .srctbl .srcbar { width: 38%; white-space: nowrap; }
 .srcbar span:first-child { display: inline-block; vertical-align: middle; height: 8px; border-radius: 99px; background: linear-gradient(90deg, var(--gold), var(--magenta)); margin-right: 8px; max-width: calc(100% - 48px); }
+/* sponsors */
+.sponsors { display: flex; flex-wrap: wrap; gap: 14px 32px; margin: 18px 0; padding: 14px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.spgroup { display: flex; flex-direction: column; gap: 8px; }
+.splogos { display: flex; flex-wrap: wrap; gap: 10px; }
+.spchip { display: inline-flex; align-items: center; justify-content: center; height: 56px; min-width: 96px; padding: 6px 12px; border-radius: 12px; background: #fff; color: #120826; font-weight: 700; text-decoration: none; box-sizing: border-box; }
+a.spchip:hover, a.spchip:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.spchip img { max-height: 44px; max-width: 170px; object-fit: contain; display: block; }
+.sprow { margin: 0 0 12px; padding: 14px; }
+.sprowtop { display: flex; gap: 14px; align-items: flex-start; }
+.splogo { flex: none; width: 96px; height: 64px; border-radius: 10px; background: #fff; display: grid; place-items: center; overflow: hidden; }
+.splogo img { max-width: 88px; max-height: 56px; object-fit: contain; }
+.spfields { flex: 1; min-width: 0; }
+.spfields .field { margin-bottom: 8px; }
+@media (max-width: 560px) { .sprowtop { flex-direction: column; } }
+#addSp { width: fit-content; }

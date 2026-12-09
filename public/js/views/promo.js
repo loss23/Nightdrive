@@ -126,7 +126,7 @@ function backdrop(g, W, H, st, col, photo, { horizon, sunTop }) {
   return { ink: '#fff', soft: 'rgba(255,255,255,.75)', dark: false };
 }
 
-async function render(canvas, s, st, photo) {
+async function render(canvas, s, st, photo, logos = []) {
   const [W, H] = SIZES[st.size], t = st.text, col = colorsOf(st), F = FONTS[st.font] || FONTS.poster, on = st.show;
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext('2d');
@@ -148,6 +148,10 @@ async function render(canvas, s, st, photo) {
   const df = dateLine ? fit(g, dateLine, F.css, maxW, Math.round((story ? 120 : 104) * k), 48, 1) : null;
   const dateTop = df ? wy - df.size * 0.86 : wy;
   let y = top;
+  // sponsors: "Presented by" and their logos on white chips, above everything else
+  const spList = on.sponsors ? (s.sponsors || []).filter(x => x && x.name).slice(0, 3) : [];
+  const spH = story ? 70 : 60, spTop = y;
+  if (spList.length) y += spH + (story ? 40 : 30);
   const hf = on.host && t.host ? fit(g, t.host, n => `600 ${n}px ${BODY}`, maxW, story ? 52 : 44, 30, 1) : null;
   if (hf) y += hf.size + 26;
   const ef = on.extra && t.extra ? fit(g, t.extra, n => `600 ${n}px ${BODY}`, maxW, story ? 48 : 42, 28, 2) : null;
@@ -159,7 +163,20 @@ async function render(canvas, s, st, photo) {
   // on a bold color background the accent color is the background, so write in the ink instead
   const onColor = st.style === 'bold', accent = onColor ? ink.ink : col[0];
   g.textBaseline = 'alphabetic';
-  if (hf) { g.font = `600 ${hf.size}px ${BODY}`; g.fillStyle = accent; write(hf.lines[0], X, top + hf.size); }
+  if (spList.length) {
+    const credits = [...new Set(spList.map(x => x.credit || 'Presented by'))], credit = credits.length === 1 ? credits[0] : 'With support from', cw = (g.font = `600 ${story ? 30 : 26}px ${BODY}`, g.measureText(credit).width);
+    const chips = spList.map((sp, i) => { const im = logos[i]; const w = im ? Math.min(spH * 3.2, (spH - 16) * im.width / im.height) + 24 : (g.font = `700 ${spH * 0.42}px ${BODY}`, g.measureText(sp.name).width + 32); return { sp, im, w }; });
+    const total = cw + 20 + chips.reduce((a, x) => a + x.w + 12, -12);
+    let x = center ? (W - total) / 2 : pad;
+    g.textAlign = 'left'; g.font = `600 ${story ? 30 : 26}px ${BODY}`; g.fillStyle = ink.soft; g.fillText(credit, x, spTop + spH / 2 + 9); x += cw + 20;
+    for (const ch of chips) {
+      rr(g, x, spTop, ch.w, spH, 12); g.fillStyle = 'rgba(255,255,255,.94)'; g.fill();
+      if (ch.im) { const ih = spH - 16, iw = Math.min(ch.w - 24, ih * ch.im.width / ch.im.height); g.drawImage(ch.im, x + (ch.w - iw) / 2, spTop + 8 + (ih - iw * ch.im.height / ch.im.width) / 2, iw, iw * ch.im.height / ch.im.width); }
+      else { g.font = `700 ${spH * 0.42}px ${BODY}`; g.fillStyle = '#120826'; g.fillText(ch.sp.name, x + 16, spTop + spH / 2 + spH * 0.15); }
+      x += ch.w + 12;
+    }
+  }
+  if (hf) { g.font = `600 ${hf.size}px ${BODY}`; g.fillStyle = accent; write(hf.lines[0], X, y - 26); }
   g.font = F.css(tf.size); g.fillStyle = ink.ink;
   if (!ink.dark) { g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 30; }
   tf.lines.forEach((l, i) => write(l, X - (center ? 0 : 4), y + tf.size * F.base + i * tf.size * F.lh));
@@ -214,12 +231,12 @@ const keep = (id, st) => { try { const { upload, ...rest } = st; localStorage.se
 
 export async function open(s) {
   const base = { size: 'post', style: s.photoURL ? 'photo' : 'night', color: 'sunset', custom: '#ff4fa3', font: 'poster', align: 'left', pos: 40, dim: 60,
-    show: { host: true, extra: true, venue: true, price: true, qr: true, link: true }, text: defaults(s) };
+    show: { host: true, extra: true, venue: true, price: true, qr: true, link: true, sponsors: true }, text: defaults(s) };
   const saved = load(s.id);
   const st = saved ? { ...base, ...saved, show: { ...base.show, ...saved.show }, text: { ...base.text, ...saved.text } } : base;
   let photo = null, upload = null;
   const TEXT = [['host', 'Top line'], ['title', 'Headline'], ['extra', 'Under the headline'], ['date', 'Date'], ['time', 'Time'], ['venue', 'Where'], ['price', 'Price line'], ['cta', 'Ticket line']];
-  const SHOW = [['host', 'Top line'], ['extra', 'Line under the headline'], ['venue', 'Where'], ['price', 'Price'], ['qr', 'QR code'], ['link', 'Ticket link']];
+  const SHOW = [['host', 'Top line'], ['extra', 'Line under the headline'], ['venue', 'Where'], ['price', 'Price'], ['qr', 'QR code'], ['link', 'Ticket link'], ...((s.sponsors || []).length ? [['sponsors', 'Sponsors']] : [])];
   const d = modal(html`<div class="promobox">
     <h2 class="h2 flush">Make a flyer</h2>
     <p class="muted">A post and a story for Instagram, with a QR code to the tickets. Change anything; it’s remembered for this show on this device.</p>
@@ -258,6 +275,7 @@ export async function open(s) {
     </div></div>`, { wide: true });
 
   photo = await loadImg(s.photoURL || '');
+  const logos = await Promise.all((s.sponsors || []).slice(0, 3).map(x => loadImg(x.logo || '')));
   const canvas = $('#pmCanvas', d);
   const pictureOk = () => !!(upload || photo);
   const syncStyle = () => {
@@ -272,7 +290,7 @@ export async function open(s) {
   const draw = async () => {
     const n = ++drawing; keep(s.id, st);
     if (!capTouched) cap.value = caption(s, st.text);
-    const tmp = document.createElement('canvas'); await render(tmp, s, st, upload || photo);
+    const tmp = document.createElement('canvas'); await render(tmp, s, st, upload || photo, logos);
     if (n !== drawing) return;
     canvas.width = tmp.width; canvas.height = tmp.height; canvas.getContext('2d').drawImage(tmp, 0, 0);
   };
@@ -306,7 +324,7 @@ export async function open(s) {
   $('#pmReset', d).onclick = () => { try { localStorage.removeItem(KEY(s.id)); } catch { /* ignore */ } d.close(); open(s); };
   const file = size => `${String(s.title || 'show').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'show'}-${size}.png`;
   const save = async size => {
-    const c = document.createElement('canvas'); await render(c, s, { ...st, size }, upload || photo);
+    const c = document.createElement('canvas'); await render(c, s, { ...st, size }, upload || photo, logos);
     const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = file(size); document.body.append(a); a.click(); a.remove();
   };
   $('#pmDl', d).onclick = () => save(st.size);

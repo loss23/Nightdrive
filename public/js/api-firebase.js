@@ -269,6 +269,7 @@ export const api = {
   // messages to fans
   messageFans: data => call('messageFans')(data),
   sendSheet: data => call('sendSheet')(data),
+  sponsorStats: showId => call('sponsorStats')({ showId }),
   myMessages: async () => current ? (await many(query(collection(db, 'messages'), where('to', 'array-contains', current.uid), limit(100)))).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at) : [],
   sentMessages: async () => (await many(query(collection(db, 'messages'), where('fromId', '==', need()), limit(100)))).map(({ to, ...m }) => m).sort((a, b) => b.at - a.at),
 

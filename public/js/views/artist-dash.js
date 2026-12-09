@@ -10,6 +10,7 @@ import { deskTab as epkDesk } from './epk.js';
 import { tourForm } from './tour.js';
 import { deskTab as openersDesk } from './openers.js';
 import { deskTab as bookingsDesk } from './booking.js';
+import { sponsorEditor, wireSponsors, readSponsors } from './sponsors.js';
 
 const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['bookings', 'Bookings'], ['openers', 'Openers'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile'], ['epk', 'Press kit']];
 // The tabs above sit in a few sections, so the desk shows five headings, not twelve.
@@ -234,6 +235,7 @@ function showForm(s, ctx) {
       ${feeHint('ticket', ctx.feeBreak)}
     </fieldset>
     <div class="card">${setTimesEditor(s)}</div>
+    ${sponsorEditor(s)}
     <fieldset class="card doorset"><legend class="lbl">Promo codes</legend>
       <div id="promoRows"></div>
       <button type="button" class="btn ghost sm" id="addPromo">Add a promo code</button>
@@ -335,6 +337,7 @@ function wireShowForm(ctx, s, root) {
   const addPromo = (p, used) => { if ($$('.promorow', f).length >= MAX_PROMOS) return toast(`Up to ${MAX_PROMOS} promo codes.`); $('#promoRows', f).insertAdjacentHTML('beforeend', String(promoRow(p, used))); };
   $('#addPromo', f).onclick = () => addPromo();
   wireSetTimes(f);
+  wireSponsors(f);
   $('#promoRows', f).addEventListener('click', e => { if (e.target.matches('[data-rmtier]')) e.target.closest('.promorow').remove(); });
   if (s.id) ctx.api.getSecrets(s.id).then(sec => {
     if (sec.presaleCode && !f.presaleCode.value) f.presaleCode.value = sec.presaleCode;
@@ -368,9 +371,9 @@ function wireShowForm(ctx, s, root) {
       if (earlyPrice && (earlyPrice < 100 || earlyPrice >= price)) throw new Error('The early-bird price has to be at least $1 and less than the ticket price.');
       const earlyUntil = fromLocal(v.earlyUntil);
       if (earlyUntil && earlyUntil >= startsAt) throw new Error('Early-bird pricing has to end before the show starts.');
-      const promos = readPromos(f);
+      const promos = readPromos(f), sponsors = readSponsors(f);
       const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor, tiers, maxPerPerson, publishAt, onSaleAt, presaleAt, presaleMode,
-        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, noTransfers: v.transfers !== 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt) };
+        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, noTransfers: v.transfers !== 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt), sponsors };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
