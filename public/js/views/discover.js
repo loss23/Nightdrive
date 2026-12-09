@@ -334,6 +334,7 @@ export async function show(ctx, params, id) {
         <div id="gives" class="buygives"></div>
       </aside>
     </div>
+    ${canBuy ? html`<div class="buybar" id="buybar" hidden><span class="bb-what"><b id="bbPrice"></b><span>${s.title}</span></span><button class="btn" type="button" id="bbGo">${advance ? 'Get tickets' : 'Get free tickets'}</button></div>` : ''}
   </article>`);
 
   $('#shareShow').onclick = () => shareShow({ ...s, id });
@@ -379,6 +380,13 @@ export async function show(ctx, params, id) {
     form.pay?.addEventListener('input', redraw);
     form.isGift?.addEventListener('change', () => { $('#giftFields').hidden = !form.isGift.checked; redraw(); });
     form.qty.onchange = redraw;
+    // phones: a ticket bar while the ticket form is off screen
+    const bar = $('#buybar');
+    if (bar && 'IntersectionObserver' in window) {
+      const io = new IntersectionObserver(([e]) => { bar.hidden = e.isIntersecting || !document.body.contains(form); if (!bar.hidden) $('#bbPrice').textContent = $('#total')?.textContent || 'Tickets'; if (!document.body.contains(form)) io.disconnect(); }, { rootMargin: '0px 0px -40px 0px' });
+      io.observe(form);
+      $('#bbGo').onclick = () => { form.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); setTimeout(() => form.querySelector('select,input,button')?.focus({ preventScroll: true }), 400); };
+    }
     form.querySelectorAll('[name=tier]').forEach(r => r.onchange = redraw);
     redraw();
     const msg = (t, bad) => { const m = $('#promoMsg'); m.textContent = t; m.className = `small ${bad ? 'bad' : 'good'}`; };
