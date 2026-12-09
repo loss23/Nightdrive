@@ -108,7 +108,8 @@ export async function previewPage(req, { db, assets }) {
     const tags = metaTags({ ...info, url: `${url.origin}${url.pathname}`, image, large: true });
     html = html.replace(/<title>[\s\S]*?<\/title>\s*/, '').replace(/<meta name="description"[^>]*>\s*/, '').replace('</head>', `  ${tags}\n</head>`);
   }
-  return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=120' } });
+  return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=120',
+    'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin' } });
 }
 
 // The page's photo as an image file, for previews. Falls back to the default card.

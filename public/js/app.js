@@ -280,6 +280,8 @@ async function route() {
     // the tab title follows the page's heading (the home page keeps the site's own title)
     if (my === seq) { const h = main.querySelector('h1'); const t = path === '/' || !h ? '' : h.textContent.replace(/[✓✔]/g, '').replace(/\s+/g, ' ').trim().slice(0, 70); document.title = t ? `${t} | Nightdrive` : HOME_TITLE; }
     main.focus({ preventScroll: true });
+    // on phones, tab rows scroll sideways: bring the current tab into view
+    main.querySelectorAll('.tabs').forEach(t => { const a = t.querySelector('[aria-current]'); if (a && t.scrollWidth > t.clientWidth) t.scrollLeft = Math.max(0, a.offsetLeft - t.offsetLeft - 24); });
     if (!params.keep) window.scrollTo(0, 0);
     return;
   }

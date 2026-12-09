@@ -1,7 +1,7 @@
 // Electronic press kit: one page an artist sends to venues, bookers and press. Pulls live numbers
 // (shows played, tickets sold, followers, ratings) and adds what the artist writes: a press bio,
 // quotes, photos, a stage plot and rider, and a booking contact. Printable, shareable at #/epk/:id.
-import { html, $, fmt, toast, busy, spotifyInfo, spotifyPlayer, raw } from '../ui.js';
+import { html, $, fmt, toast, busy, spotifyInfo, spotifyPlayer, raw, imgUrl } from '../ui.js';
 import { toMs } from '../logic.js';
 import { field, photoInput, wirePhotos, appLink } from './parts.js';
 import { stars } from './reviews.js';
@@ -51,7 +51,7 @@ export async function page(ctx, params, id) {
         ${(e.quotes || []).length || fanQuotes.length ? html`<section><h2 class="h2">What people say</h2>
           ${(e.quotes || []).map(q => html`<blockquote class="epk-quote"><p>${q.text}</p>${q.source ? html`<cite>${q.source}</cite>` : ''}</blockquote>`)}
           ${fanQuotes.map(r => html`<blockquote class="epk-quote fan"><p>${r.text}</p><cite>${r.name || 'Fan'}, ${r.showTitle || 'a Nightdrive show'} ${stars(r.rating)}</cite></blockquote>`)}</section>` : ''}
-        ${photos.length > 1 ? html`<section><h2 class="h2">Photos</h2><div class="epk-photos">${photos.map((p, i) => html`<a href="${p}" target="_blank" rel="noopener" download="${a.name.replace(/\W+/g, '-')}-${i + 1}.jpg"><img src="${p}" alt="${a.name}, photo ${i + 1}" loading="lazy"></a>`)}</div>
+        ${photos.length > 1 ? html`<section><h2 class="h2">Photos</h2><div class="epk-photos">${photos.filter(imgUrl).map((p, i) => html`<a href="${p}" target="_blank" rel="noopener" download="${a.name.replace(/\W+/g, '-')}-${i + 1}.jpg"><img src="${p}" alt="${a.name}, photo ${i + 1}" loading="lazy"></a>`)}</div>
           <p class="hint noprint">Open a photo to save it full size.</p></section>` : ''}
         ${sp ? html`<section class="noprint"><h2 class="h2">Listen</h2>${spotifyPlayer(sp, `${a.name} on Spotify`) || html`<a class="btn ghost" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a>`}</section>` : ''}
         ${e.stage || e.rider ? html`<section><h2 class="h2">Tech and rider</h2>

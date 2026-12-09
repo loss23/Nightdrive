@@ -132,7 +132,7 @@ export async function coordinator(ctx, params, id) {
         <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
         <p class="ameta">${['Event coordinator', a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}</p>
         <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming event', 'upcoming events')}${past.length ? stat(past.length, 'past event', 'past events') : ''}</ul>
-        <div class="row"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
+        <div class="row profacts"><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
       </div>
     </header>
 
@@ -188,7 +188,7 @@ export async function artist(ctx, params, id) {
         <h1 class="poster tight">${a.name}${verifiedMark(a)}</h1>
         <p class="ameta">${[kindLabel(a), a.genre, a.hood || a.city].filter(Boolean).join(', ')}${groupBadges(a.groups, ctx, a.name, true)}${isRmp(a.name) ? html`<a class="rmpbadge" href="${RMP.site}#artists" target="_blank" rel="noopener" title="See ${a.name} on the RMP site">RMP</a>` : ''}</p>
         <ul class="astats"><li><b id="fc">${followers}</b> follower${followers === 1 ? '' : 's'}</li>${stat(upcoming.length, 'upcoming show', 'upcoming shows')}${played ? stat(played, 'show played', 'shows played') : ''}</ul>
-        <div class="row"><span id="bookBtn"></span><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button><a class="btn ghost" href="#/epk/${id}">Press kit</a><span id="friendBtn"></span>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
+        <div class="row profacts"><span id="bookBtn"></span><span id="follow"></span><button class="btn ghost" id="shareArtist">Share</button><a class="btn ghost" href="#/epk/${id}">Press kit</a><span id="friendBtn"></span>${own ? html`<a class="btn ghost" href="#/dash?tab=profile">Edit profile</a>` : ''}${ctx.isAdmin ? html`<button class="btn ghost" id="adminGroups">Groups</button>${!own ? html`<button class="btn ghost" id="adminBan">Ban</button>` : ''}` : ''}</div>
       </div>
     </header>
 

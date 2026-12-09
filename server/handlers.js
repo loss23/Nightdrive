@@ -1641,16 +1641,16 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // ── Sponsors ──
   // /sp/<showId>/v counts a view of a show's sponsors (the page sends it once per visit); /sp/<showId>/<n> counts a
   // click and returns the sponsor's link to redirect to. Counts live in sponsorStats/<showId>, which only the server reads.
-  async function sponsorHit(showId, which) {
+  async function sponsorHit(showId, which, { count = true } = {}) {
     const show = /^[A-Za-z0-9_-]{1,64}$/.test(showId || '') && await get(`shows/${showId}`);
     const list = Array.isArray(show?.sponsors) ? show.sponsors : [];
     if (!list.length) return null;
     const ref = db.doc(`sponsorStats/${showId}`);
-    if (which === 'v') { await ref.set({ views: inc(1), artistId: show.artistId }, { merge: true }); return ''; }
+    if (which === 'v') { if (count) await ref.set({ views: inc(1), artistId: show.artistId }, { merge: true }); return ''; }
     const i = Number(which), sp = list[i];
     if (!Number.isInteger(i) || !sp) return null;
     const url = /^https?:\/\/[^\s]+$/i.test(sp.url || '') ? sp.url : null;
-    if (url) await ref.set({ [`c${i}`]: inc(1), artistId: show.artistId }, { merge: true });
+    if (url && count) await ref.set({ [`c${i}`]: inc(1), artistId: show.artistId }, { merge: true });
     return url;
   }
   async function sponsorStats(user, { showId } = {}) {

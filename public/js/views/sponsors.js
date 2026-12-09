@@ -2,12 +2,13 @@
 // ("Presented by", "Drinks by"…). Shown on the show page, the recap and the flyer. On nightdrive.life the logos
 // link through /sp/<showId>/<n>, which counts the click; /sp/<showId>/v counts a view (once per visit).
 // The host sees the counts on the Sales tab.
-import { html, $, $$, toast } from '../ui.js';
+import { html, $, $$, toast, webUrl, imgUrl } from '../ui.js';
 
 export const MAX_SPONSORS = 3;
 const CREDITS = ['Presented by', 'Sponsored by', 'Drinks by', 'In partnership with', 'Thanks to'];
 const pretty = () => /(^|\.)nightdrive\.life$|\.workers\.dev$/.test(location.hostname);
-export const sponsorsOf = s => (Array.isArray(s?.sponsors) ? s.sponsors : []).filter(x => x && x.name).slice(0, MAX_SPONSORS);
+export const sponsorsOf = s => (Array.isArray(s?.sponsors) ? s.sponsors : []).filter(x => x && x.name)
+  .map(x => ({ ...x, url: webUrl(x.url), logo: imgUrl(x.logo) })).slice(0, MAX_SPONSORS);
 const href = (s, i, sp) => pretty() ? `/sp/${s.id}/${i}` : sp.url;
 
 // the strip on the show page and the recap: grouped by credit, so "Presented by A and B · Drinks by C"

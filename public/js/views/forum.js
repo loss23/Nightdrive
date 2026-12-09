@@ -1,5 +1,5 @@
 // Forum: artists and studios ask for and offer services (beats, features, mixing…) and talk shop.
-import { html, $, $$, toast, busy, avatar, confirmBox, timeAgo, esc } from '../ui.js';
+import { html, $, $$, toast, busy, avatar, confirmBox, timeAgo, esc, webUrl } from '../ui.js';
 import { field, empty, groupBadges } from './parts.js';
 
 export const TYPES = [['request', 'Looking for'], ['offer', 'Offering'], ['discussion', 'Talk']];
@@ -104,7 +104,7 @@ export async function post(ctx, params, id) {
       <h1 class="h1">${p.title}</h1>
       <p class="byline">${avatar(p.authorName)}<a href="${authorHref(p)}">${p.authorName || 'Someone'}</a><span class="muted">${timeAgo(p.createdAt)}</span></p>
       <p class="prose">${p.body}</p>
-      ${p.budget || p.link ? html`<dl class="facts">${p.budget ? html`<div><dt>Budget or price</dt><dd>${p.budget}</dd></div>` : ''}${p.link ? html`<div><dt>Link</dt><dd><a href="${p.link}" target="_blank" rel="noopener nofollow">${p.link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)}</a></dd></div>` : ''}</dl>` : ''}
+      ${p.budget || webUrl(p.link) ? html`<dl class="facts">${p.budget ? html`<div><dt>Budget or price</dt><dd>${p.budget}</dd></div>` : ''}${webUrl(p.link) ? html`<div><dt>Link</dt><dd><a href="${webUrl(p.link)}" target="_blank" rel="noopener nofollow">${p.link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)}</a></dd></div>` : ''}</dl>` : ''}
       ${mine || admin ? html`<div class="row">
         ${mine ? html`<a class="btn ghost sm" href="#/forum/new?edit=${p.id}">Edit</a><button class="btn ghost sm" id="toggleDone">${p.status === 'closed' ? 'Reopen' : 'Mark as done'}</button>` : ''}
         ${admin ? html`<button class="btn ghost sm" id="pin">${p.pinned ? 'Unpin' : 'Pin to top'}</button>${!mine ? html`<button class="btn ghost sm" data-banu="${p.authorId}" data-bann="${p.authorName || ''}">Ban author</button>` : ''}` : ''}

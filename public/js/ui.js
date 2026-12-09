@@ -9,6 +9,10 @@ const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 export const raw = s => new Raw(String(s ?? ''));
+// links and pictures that came from other people: only web links (and, for pictures, image data) get through,
+// so a stored "javascript:" link can't run anything when someone clicks it
+export const webUrl = u => (/^https?:\/\/[^\s"'<>]+$/i.test(String(u || '').trim()) ? String(u).trim() : '');
+export const imgUrl = u => (/^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(String(u || '')) || webUrl(u) ? String(u) : '');
 const part = v => v == null || v === false ? '' : v instanceof Raw ? v.s : Array.isArray(v) ? v.map(part).join('') : esc(v);
 // html`...` escapes every interpolated value unless it is itself html`` / raw()
 export const html = (strings, ...vals) => new Raw(strings.reduce((a, s, i) => a + s + (i < vals.length ? part(vals[i]) : ''), ''));

@@ -1926,3 +1926,13 @@ a.spchip:hover, a.spchip:focus-visible { outline: 2px solid var(--gold); outline
 .hooklog td.bad { color: var(--gold); }
 .hooklog code { font-size: .85em; }
 #hookView { max-height: 360px; overflow: auto; margin-top: 12px; }
+/* profile actions on phones: an even two-column grid, the main action (Book) across the top */
+@media (max-width: 560px) {
+  .profacts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .profacts > span { display: contents; }
+  .profacts .btn { width: 100%; justify-content: center; margin: 0; }
+  .profacts #bookBtn > *, .profacts #friendBtn > * { grid-column: 1 / -1; }
+  .profacts .btn { white-space: normal; text-align: center; }
+}
+/* Desk show rows: the destructive action sits apart and reads as one */
+td.acts [data-cancel] { color: var(--bad); margin-left: 10px; padding-left: 12px; border-left: 1px solid var(--line); }

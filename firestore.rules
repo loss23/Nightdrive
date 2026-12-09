@@ -163,7 +163,7 @@ service cloud.firestore {
     function validPost() {
       return incoming().authorId == request.auth.uid && isText(incoming().title, 120) && incoming().title.size() > 0
         && isText(incoming().body, 5000) && incoming().type in ['request', 'offer', 'discussion']
-        && isText(incoming().category, 40) && optText('budget', 60) && optText('link', 300) && optText('authorName', 80)
+        && isText(incoming().category, 40) && optText('budget', 60) && optText('link', 300) && (!('link' in incoming()) || incoming().link == '' || incoming().link.matches('https?://[^ ]+')) && optText('authorName', 80)
         && optText('groupId', 32) && incoming().status in ['open', 'closed'];
     }
 
@@ -353,7 +353,9 @@ service cloud.firestore {
 
     // Admins: created by the payment server for the owner's email (claimAdmin), then by other admins.
     match /admins/{uid} {
-      allow read: if signedIn();
+      // you can check whether you're an admin; only admins see who the others are (their names and emails)
+      allow get: if isMe(uid) || isAdmin();
+      allow list: if isAdmin();
       allow create: if isAdmin() && incoming().keys().hasOnly(['name', 'email', 'addedBy', 'at']) && incoming().addedBy == request.auth.uid;
       allow delete: if isAdmin() && uid != request.auth.uid;
       allow update: if false;

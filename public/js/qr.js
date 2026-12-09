@@ -159,7 +159,7 @@ export function qrSvg(text, { dark = '#120826', light = '#FFFFFF', label = 'Tick
   let d = '';
   g.forEach((row, y) => row.forEach((on, x) => { if (on && !covered(x, y)) d += `M${x + 4} ${y + 4}h1v1h-1z`; }));
   const mark = logo ? `<g transform="translate(${lo} ${lo})"><rect x="-0.6" y="-0.6" width="${box + 1.2}" height="${box + 1.2}" rx="${box * 0.24}" fill="${light}"/><rect width="${box}" height="${box}" rx="${box * 0.2}" fill="#04030a"/><g transform="translate(${box * 0.16} ${box * 0.16}) scale(${box * 0.0068})">${MARK}</g></g>` : '';
-  return `<svg class="qr" viewBox="0 0 ${n} ${n}" role="img" aria-label="${label}" xmlns="http://www.w3.org/2000/svg"><defs>${logo ? MARK_DEFS : ''}</defs><rect width="${n}" height="${n}" fill="${light}"/><path d="${d}" fill="${dark}" shape-rendering="crispEdges"/>${mark}</svg>`;
+  return `<svg class="qr" viewBox="0 0 ${n} ${n}" role="img" aria-label="${String(label).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`)}" xmlns="http://www.w3.org/2000/svg"><defs>${logo ? MARK_DEFS : ''}</defs><rect width="${n}" height="${n}" fill="${light}"/><path d="${d}" fill="${dark}" shape-rendering="crispEdges"/>${mark}</svg>`;
 }
 // the Nightdrive N (same drawing as icons/nightdrive.svg), in a 100×100 box
 const MARK_DEFS = '<linearGradient id="ndqg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc46b"/><stop offset=".34" stop-color="#ff8a3d"/><stop offset=".68" stop-color="#ff4fa3"/><stop offset="1" stop-color="#a875ff"/></linearGradient>'

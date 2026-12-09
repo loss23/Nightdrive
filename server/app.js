@@ -248,7 +248,9 @@ export async function handlePreview(req, env, deps) {
   if (sp) {
     const origin = new URL(req.url).origin;
     try {
-      const to = await setup(env, deps).handlers.sponsorHit(sp[1], sp[2]);
+      // count only real visits from the show page (or a link someone opened directly), not other sites or scripts hammering the counter
+      const site = req.headers.get('Sec-Fetch-Site') || '', counted = site === 'same-origin' || (sp[2] !== 'v' && site === 'none');
+      const to = await setup(env, deps).handlers.sponsorHit(sp[1], sp[2], { count: counted });
       if (sp[2] === 'v') return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
       return Response.redirect(to || `${origin}/show/${sp[1]}`, 302);
     } catch { return sp[2] === 'v' ? new Response(null, { status: 204 }) : Response.redirect(`${origin}/show/${sp[1]}`, 302); }
