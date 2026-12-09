@@ -228,8 +228,10 @@ function showForm(s, ctx) {
         ${field('Total tickets', html`<input name="capacity" type="number" min="0" value="${s.capacity || ''}" placeholder="No limit">`, 'Stops all sales at this number, across every type.')}
         ${field('Limit per person', html`<input name="maxPerPerson" type="number" min="0" max="50" value="${s.maxPerPerson || ''}" placeholder="No limit">`, `One order can have up to ${MAX_TICKETS_PER_ORDER}.`)}
       </div>
+      <label class="check"><input type="checkbox" name="pwyc" ${s.pwyc ? 'checked' : ''}> Pay what you can</label>
+      <p class="hint">The ticket price becomes the minimum, and fans can choose to pay more when they buy online. Door prices stay as they are.</p>
       <label class="check"><input type="checkbox" name="transfers" ${s.noTransfers ? '' : 'checked'}> Let fans send their tickets to friends</label>
-      <p class="hint">A sent ticket gets a new code, so the old one stops working at the door.</p>
+      <p class="hint">A sent ticket gets a new code, so the old one stops working at the door. Turning this off also turns off buying tickets as gifts.</p>
       <label class="check"><input type="checkbox" name="waitlist" ${s.waitlist === false ? '' : 'checked'}> Waitlist when it sells out</label>
       <p class="hint">Fans can join a list once it’s sold out. When tickets free up, offer them from the Sales tab.</p>
       ${feeHint('ticket', ctx.feeBreak)}
@@ -373,7 +375,7 @@ function wireShowForm(ctx, s, root) {
       if (earlyUntil && earlyUntil >= startsAt) throw new Error('Early-bird pricing has to end before the show starts.');
       const promos = readPromos(f), sponsors = readSponsors(f);
       const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor, tiers, maxPerPerson, publishAt, onSaleAt, presaleAt, presaleMode,
-        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, noTransfers: v.transfers !== 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt), sponsors };
+        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, noTransfers: v.transfers !== 'on', pwyc: v.pwyc === 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt), sponsors };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });

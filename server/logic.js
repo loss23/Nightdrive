@@ -155,7 +155,9 @@ export const isAnnounced = (show, now = Date.now()) => !toMs(show?.publishAt) ||
 // door: price at the door (pay-at-door reservations and walk-up sales). tierId: which ticket type (default: the first).
 // promo: a promo code the server already looked up (checked with promoProblem first).
 // uid: the buyer, so a waitlist hold for them doesn't count against them
-export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = '', promo = null, uid = '') {
+// Pay what you can: the price (after any early bird or promo) is the minimum; the fan picks what they pay, up to this.
+export const PWYC_MAX = 50000;
+export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = '', promo = null, uid = '', pay = null) {
   if (!show || show.status === 'cancelled') return { error: 'This show is not selling tickets.' };
   if (!Number.isInteger(qty) || qty < 1 || qty > MAX_TICKETS_PER_ORDER) return { error: `Choose 1–${MAX_TICKETS_PER_ORDER} tickets.` };
   if (toMs(show.startsAt) < now - 3 * 3600e3) return { error: 'This show already happened.' };
@@ -165,8 +167,17 @@ export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = 
   if (left !== null && qty > left) return { error: left ? `Only ${left} ticket${left === 1 ? '' : 's'} left.` : 'Sold out.' };
   if (tl !== null && qty > tl) return { error: tl ? `Only ${tl} ${tier.name} ticket${tl === 1 ? '' : 's'} left.` : `${tier.name} is sold out.` };
   const pn = door ? { price: tier.doorPrice, early: false } : priceNow(show, tier, now, qty);
-  const unit = applyPromo(pn.price, promo);
-  return { unit, total: unit * qty, free: unit === 0, tier, early: pn.early, listUnit: pn.price, promo: promo && pn.price ? promo.code : '' };
+  const min = applyPromo(pn.price, promo);
+  let unit = min, chose = false;
+  if (show.pwyc && !door && pay != null && pay !== '') {
+    const p = Math.round(Number(pay));
+    if (!Number.isFinite(p) || p < 0) return { error: 'Enter how much you want to pay.' };
+    if (p < min) return { error: `The minimum is ${money(min)} a ticket.` };
+    if (p > PWYC_MAX) return { error: `The most you can pay is ${money(PWYC_MAX)} a ticket.` };
+    if (p > 0 && p < 50) return { error: 'Pay at least $0.50, or $0 if the minimum is free.' };
+    unit = p; chose = p > min;
+  }
+  return { unit, total: unit * qty, free: unit === 0, tier, early: pn.early, listUnit: pn.price, min, pwyc: chose, promo: promo && pn.price ? promo.code : '' };
 }
 
 // items: [{ merchId, qty, size }], merch: { [id]: merchDoc }

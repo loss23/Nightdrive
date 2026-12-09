@@ -1936,3 +1936,20 @@ a.spchip:hover, a.spchip:focus-visible { outline: 2px solid var(--gold); outline
 }
 /* Desk show rows: the destructive action sits apart and reads as one */
 td.acts [data-cancel] { color: var(--bad); margin-left: 10px; padding-left: 12px; border-left: 1px solid var(--line); }
+
+/* Pay what you can, gifts */
+.pwyc .moneyin { display: flex; align-items: center; gap: 0; border: 1px solid var(--edge); border-radius: 10px; background: var(--well); padding-left: 12px; }
+.pwyc .moneyin span { color: var(--muted); font-weight: 600; }
+.pwyc .moneyin input { border: 0; background: transparent; flex: 1; min-width: 0; }
+.pwyc .hint.bad { color: var(--bad, #ff6b6b); }
+.giftbox { margin: 4px 0 10px; }
+.giftbox #giftFields { margin-top: 8px; padding: 12px; border: 1px dashed var(--edge); border-radius: 10px; }
+.giftnote { margin: 4px 0 14px; padding: 10px 14px; border-left: 3px solid var(--gold); font-style: italic; color: var(--text); overflow-wrap: anywhere; }
+.giftlinks { display: grid; gap: 14px; margin: 18px 0 22px; text-align: left; }
+.giftlinks .inv-link { margin-top: 6px; }
+/* Fan pictures */
+.galq { margin: 0 0 18px; padding: 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--well); }
+.galq .gal img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: block; }
+.galby { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+.galacts { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.galacts .btn { flex: 1; }

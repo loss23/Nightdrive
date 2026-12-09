@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v28', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v29', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -389,6 +389,9 @@ export const api = {
     const id = rid() + rid(); db.put(`showPhotos/${id}`, { showId, artistId: uid, photo, caption, at: Date.now() }); return id;
   }),
   deleteShowPhoto: s(async id => { db.store.delete(`showPhotos/${id}`); }),
+  photoQueue: async (showId, host) => uid ? all('photoQueue', x => x.showId === showId && (host ? x.artistId === uid : x.uid === uid)).sort((a, b) => a.at - b.at) : [],
+  submitShowPhoto: s(async (showId, photo, caption = '') => server.submitShowPhoto(user(), { showId, photo, caption })),
+  reviewShowPhoto: s(async (id, approve) => server.reviewShowPhoto(user(), { id, approve })),
 
   getInvite: async id => one(`invites/${id}`),
   listInvites: async showId => all('invites', i => i.showId === showId && i.artistId === uid).sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)),
@@ -483,6 +486,7 @@ function seed() {
       // ticket types, a per-person limit, a presale, and a show that isn't announced yet
       ...(id === 'sh6' ? { tiers: [{ id: 'vip', name: 'VIP', price: 6000, qty: 40, doorPrice: 0, desc: 'Early entry and the balcony' }, { id: 'floor', name: 'Floor seating', price: 3500, qty: 120, doorPrice: 0, desc: 'Reserved tables up front' }, { id: 'standing', name: 'Standing', price: 2500, qty: 0, doorPrice: 3000, desc: '' }], price: 2500, tierSold: { vip: 38, floor: 50, standing: 32 }, maxPerPerson: 6 } : {}),
       ...(id === 'sh5' ? { presaleAt: Date.now() - 3600e3, onSaleAt: Date.now() + 26 * 3600e3, presaleMode: 'followers' } : {}),
+      ...(id === 'sh2' ? { pwyc: true } : {}),
       ...(id === 'sh8' ? { onSaleAt: Date.now() + 2 * 86400e3 + 3 * 3600e3 } : {}),
       ...(id === 'sh7' ? { publishAt: Date.now() + 3 * 86400e3 } : {}),
       desc: 'Doors open an hour before. All ages unless the venue says otherwise.' });
@@ -571,6 +575,10 @@ function seed() {
       return 'data:image/svg+xml;utf8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560"><defs><radialGradient id="a" cx="${30 + r2() * 40}%" cy="20%" r="70%"><stop offset="0" stop-color="${h1}"/><stop offset=".55" stop-color="${h2}" stop-opacity=".55"/><stop offset="1" stop-color="#07050d"/></radialGradient></defs><rect width="800" height="560" fill="#07050d"/><rect width="800" height="560" fill="url(#a)"/><g fill="${h1}" opacity=".18"><path d="M${200 + r2() * 100} 0 L${80 + r2() * 60} 560 L${360 + r2() * 80} 560Z"/><path d="M${560 + r2() * 100} 0 L${440 + r2() * 60} 560 L${720 + r2() * 60} 560Z"/></g><rect x="${300 + r2() * 120}" y="210" width="34" height="150" rx="16" fill="#0b0812"/><circle cx="${317 + r2() * 4}" cy="190" r="30" fill="#0b0812"/><g fill="#050309">${heads}</g></svg>`); };
     [['#ff8a3d', '#ff4fa3', 'Static Bloom opener'], ['#a875ff', '#3b1d8f', 'The keys solo'], ['#ff4fa3', '#a875ff', 'Front row'], ['#ffc46b', '#ff8a3d', 'Encore'], ['#3dffb0', '#1b6b5a', 'Lights down'], ['#ff4fa3', '#ff8a3d', '']].forEach(([a, b, c], i) =>
       put(`showPhotos/sp-past-${i}`, { showId: 'sh-past', artistId: 'demo-artist', photo: pic(a, b, 7 + i * 13), caption: c, at: Date.now() - 10 * 86400e3 + i * 60e3 }));
+    // fans' pictures: one approved with a credit, two waiting for Nova to approve
+    put('showPhotos/sp-past-fan', { showId: 'sh-past', artistId: 'demo-artist', photo: pic('#7fe7ff', '#a875ff', 61), caption: 'From the balcony', fanId: 'demo-media', fanName: 'Rae Okafor', at: Date.now() - 9 * 86400e3 });
+    [['pq-1', 'demo-media', 'Rae Okafor', '#ff4fa3', '#ffc46b', 'Second encore', 83], ['pq-2', 'demo-fan', 'Jay Park', '#3dffb0', '#a875ff', 'Me and the crew', 97]].forEach(([id, u, n, a, b, cap, sd]) =>
+      put(`photoQueue/${id}`, { showId: 'sh-past', artistId: 'demo-artist', showTitle: 'Winter warm-up', uid: u, name: n, photo: pic(a, b, sd), caption: cap, at: Date.now() - 8 * 86400e3 }));
     const s2 = db.read('shows/sh2');
     if (s2) {
       put('shows/sh-past2', { ...s2, title: 'Crate Tape listening party', startsAt: Date.now() - 5 * 86400e3, sold: 88, capacity: 100 });

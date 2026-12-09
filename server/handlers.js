@@ -297,7 +297,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     }
     const promo = await promoFor(showId, data.promoCode, qty);
     const refd = await refFor(show, showId, data.ref);
+    const gift = giftFrom(user, show, data);
     if (data.payAtDoor) {
+      if (gift) fail('failed-precondition', 'Gifts have to be paid for now, not at the door.');
       // reserve now, pay at the door: tickets hold a spot and carry what's owed
       if (!show.payAtDoor) fail('failed-precondition', 'This show doesn’t take reservations to pay at the door.');
       // one unpaid reservation per person per show, so nobody can hold a block of seats they never pay for
@@ -310,23 +312,26 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (!r.unit) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit, extra: refd }) };
       return { reserved: true, due: r.total, codes: await issueTickets({ showId, qty, unit: 0, due: r.unit, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit, extra: refd }) };
     }
-    const q = L.ticketQuote(show, qty, now(), false, tierId, promo, user.uid);
+    const q = L.ticketQuote(show, qty, now(), false, tierId, promo, user.uid, data.pay);
     if (q.error) fail('failed-precondition', q.error);
-    if (q.free) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: q.tier, early: q.early, promo: q.promo, listUnit: q.listUnit, extra: refd }) };
+    if (q.free) {
+      const codes = await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: q.tier, early: q.early, promo: q.promo, listUnit: q.listUnit, extra: refd });
+      return { free: true, codes, ...(gift && codes ? { gifts: await makeGifts(user, codes, gift) } : {}) };
+    }
     // a group's event is paid only into the group's payout account
     const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
     if (show.hostGroup && !gAcct) fail('failed-precondition', `Tickets go on sale once ${show.hostName || 'the group'} finishes setting up payouts.`);
     const acct = gAcct || await sellerAccount(show.artistId);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
-      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${q.tier.id === L.GA ? show.hostName || show.artistName : q.tier.name}${q.early ? ' (early bird)' : ''}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}${q.promo ? ` · promo code ${q.promo}` : ''}` } } }],
+      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${q.tier.id === L.GA ? show.hostName || show.artistName : q.tier.name}${q.early ? ' (early bird)' : ''}${q.pwyc ? ' (pay what you can)' : ''}${gift ? ' (gift)' : ''}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}${q.promo ? ` · promo code ${q.promo}` : ''}` } } }],
       payment_intent_data: {
         application_fee_amount: await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, q.total),
         metadata: { kind: 'ticket', showId },
       },
       customer_email: user.email || undefined,
-      metadata: { kind: 'ticket', showId, qty: String(qty), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), ...(refd ? { ref: refd.ref, refName: refd.refName } : {}), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
-      success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${SID}`,
+      metadata: { kind: 'ticket', showId, qty: String(qty), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), ...(refd ? { ref: refd.ref, refName: refd.refName } : {}), ...(gift ? { gift: '1', giftTo: gift.email, giftNote: gift.note } : {}), ...(q.pwyc ? { pwyc: String(q.min) } : {}), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
+      success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${gift ? '&gift=1' : ''}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
     }, { stripeAccount: acct });
     // for "Still want tickets?": a checkout that's started but not paid gets one nudge an hour later
@@ -541,6 +546,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : null, hook: false });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     await db.doc(`checkoutStarts/${o.metadata.uid}_${o.metadata.showId}`).delete().catch(() => {});
+    if (o.metadata.gift === '1') await makeGifts({ uid: o.metadata.uid, name: o.metadata.name }, codes, { email: o.metadata.giftTo || '', note: o.metadata.giftNote || '' }).catch(e => console.error('gift links', e));
     const show = await get(`shows/${o.metadata.showId}`);
     if (show) {
       const m = o.metadata || {}, email = o.customer_details?.email || o.customer_email || '';
@@ -1401,6 +1407,29 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // new code, so a screenshot of the old code stops working.
   const token = (n = 20) => { const c = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'; let s = ''; for (let i = 0; i < n; i++) s += c[Math.floor(rand() * c.length)]; return s; };
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  // Gifts: tickets bought for someone else. They're issued to the buyer as usual, then each gets a claim link
+  // (a transfer marked as a gift, with an optional note and an optional email it's locked to).
+  function giftFrom(user, show, data) {
+    const g = data.gift;
+    if (!g || typeof g !== 'object') return null;
+    if (show.noTransfers) fail('failed-precondition', 'The host turned off ticket transfers for this show, so its tickets can’t be gifted.');
+    const email = String(g.email || '').trim().toLowerCase(), note = String(g.note || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    if (email && (!EMAIL_RE.test(email) || email.length > 200)) fail('invalid-argument', 'That email doesn’t look right.');
+    if (email && email === String(user.email || '').toLowerCase()) fail('invalid-argument', 'That’s your own email. Leave it blank, or use theirs.');
+    return { email, note };
+  }
+  async function makeGifts(user, codes, { email = '', note = '' } = {}) {
+    const out = [];
+    for (const code of codes || []) {
+      const tk = await get(`tickets/${code}`);
+      if (!tk || tk.transferId || tk.status !== 'valid') continue;
+      const id = token();
+      await db.doc(`transfers/${id}`).set({ code, showId: tk.showId, fromUid: user.uid, fromName: String(user.name || '').slice(0, 80), toEmail: email, gift: true, note, showTitle: tk.showTitle || '', artistName: tk.artistName || '', venue: tk.venue || '', startsAt: tk.startsAt || null, tierName: tk.tierName || '', due: 0, status: 'pending', createdAt: ts() });
+      await db.doc(`tickets/${code}`).update({ transferId: id, gift: true });
+      out.push({ id, code });
+    }
+    return out;
+  }
   async function transferTicket(user, { code, email = '' } = {}) {
     code = L.normalizeCode(code);
     const tk = code && await get(`tickets/${code}`);
@@ -1425,7 +1454,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (tr.status !== 'pending') fail('failed-precondition', tr.status === 'claimed' ? 'Your friend already claimed this ticket.' : 'This transfer was already cancelled.');
     await db.doc(`transfers/${id}`).update({ status: 'cancelled', cancelledAt: ts() });
     const tk = await get(`tickets/${tr.code}`);
-    if (tk?.transferId === id) await db.doc(`tickets/${tr.code}`).update({ transferId: null });
+    if (tk?.transferId === id) await db.doc(`tickets/${tr.code}`).update({ transferId: null, gift: false });
     return { ok: true };
   }
   async function claimTransfer(user, { id } = {}) {
@@ -1449,8 +1478,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (!o.exists || !t.exists || t.data().status !== 'pending') return false;
       const old = o.data();
       if (old.status !== 'valid' || old.transferId !== id) return false;
-      const { transferId, ...keep } = old;
-      tx.create(newRef, { ...keep, code: newCode, fanId: user.uid, fanName: user.name || '', transferredAt: ts(), transferredFrom: old.fanName || '' });
+      const { transferId, gift, ...keep } = old;
+      tx.create(newRef, { ...keep, code: newCode, fanId: user.uid, fanName: user.name || '', transferredAt: ts(), transferredFrom: old.fanName || '', ...(gift ? { gifted: true } : {}) });
       tx.delete(oldRef);
       tx.update(trRef, { status: 'claimed', toUid: user.uid, toName: (user.name || '').slice(0, 80), newCode, claimedAt: ts() });
       return true;
@@ -1551,6 +1580,53 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   async function photoBytes(id) {
     const p = await get(`showPhotos/${id}`);
     return p?.photo || '';
+  }
+
+  // ---------- fan pictures ----------
+  // People with a ticket add pictures to a show's page from the start of the show until 30 days after. They wait
+  // in photoQueue until the show's host (or an admin) approves them; approved ones join showPhotos with a credit.
+  const PHOTO_MAX = 30, FAN_PHOTO_MAX = 6, PHOTO_DAYS = 30;
+  const PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+  async function submitShowPhoto(user, { showId, photo, caption = '' } = {}) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'That show doesn’t exist.');
+    if (show.status === 'cancelled') fail('failed-precondition', 'This show was cancelled.');
+    const start = L.toMs(show.startsAt);
+    if (now() < start) fail('failed-precondition', 'You can add pictures once the show starts.');
+    if (now() > start + PHOTO_DAYS * 86400e3) fail('failed-precondition', `Pictures for this show closed ${PHOTO_DAYS} days after it.`);
+    if (show.artistId === user.uid) fail('failed-precondition', 'Add your own pictures straight to the gallery.');
+    const has = (await db.collection('tickets').where('fanId', '==', user.uid).get()).docs.some(d => d.data().showId === showId && d.data().status !== 'refunded');
+    if (!has) fail('permission-denied', 'Only people with a ticket can add pictures to this show.');
+    photo = String(photo || '');
+    if (photo.length > 350000 || !PHOTO_RE.test(photo)) fail('invalid-argument', 'That picture couldn’t be used. Try a JPEG or PNG.');
+    caption = String(caption || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const [queued, shown] = await Promise.all([
+      db.collection('photoQueue').where('uid', '==', user.uid).get(),
+      db.collection('showPhotos').where('showId', '==', showId).get(),
+    ]);
+    const mine = queued.docs.filter(d => d.data().showId === showId).length + shown.docs.filter(d => d.data().fanId === user.uid).length;
+    if (mine >= FAN_PHOTO_MAX) fail('resource-exhausted', `You can add up to ${FAN_PHOTO_MAX} pictures to a show.`);
+    const waiting = (await db.collection('photoQueue').where('showId', '==', showId).get()).size;
+    if (waiting >= 60) fail('resource-exhausted', 'This show has a lot of pictures waiting for the host. Try again later.');
+    const ref = db.collection('photoQueue').doc();
+    await ref.set({ showId, artistId: show.artistId, showTitle: String(show.title || '').slice(0, 120), uid: user.uid, name: String(user.name || 'A fan').slice(0, 80), photo, caption, at: now() });
+    if (!waiting) await notify([show.artistId], { title: 'Pictures to look at', body: `${user.name || 'A fan'} added pictures from ${show.title || 'your show'}. Approve them to put them on the show page.`, url: `/#/show/${showId}?pics=1`, kind: 'photos', tag: `photos_${showId}` });
+    return { id: ref.id };
+  }
+  async function reviewShowPhoto(user, { id, approve } = {}) {
+    if (!/^[A-Za-z0-9_-]{3,40}$/.test(String(id || ''))) fail('invalid-argument', 'That picture wasn’t found.');
+    const q = await get(`photoQueue/${id}`);
+    if (!q) fail('not-found', 'That picture was already handled.');
+    const show = await get(`shows/${q.showId}`);
+    if (show?.artistId !== user.uid && !(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only the show’s host can approve its pictures.');
+    if (approve) {
+      const count = (await db.collection('showPhotos').where('showId', '==', q.showId).get()).size;
+      if (count >= PHOTO_MAX) fail('resource-exhausted', `The show page holds ${PHOTO_MAX} pictures. Delete one to make room.`);
+      await db.collection('showPhotos').doc(id).set({ showId: q.showId, artistId: show?.artistId || user.uid, photo: q.photo, caption: q.caption || '', fanId: q.uid, fanName: q.name || '', at: ts() });
+    }
+    await db.doc(`photoQueue/${id}`).delete();
+    if (approve) await notify([q.uid], { title: 'Your picture is up', body: `Your picture from ${q.showTitle || 'the show'} is on the show page now.`, url: `/#/show/${q.showId}?pics=1`, kind: 'photos', tag: `photo_ok_${q.showId}` });
+    return { ok: true, approved: !!approve };
   }
 
   // ---------- reviews ----------
@@ -2251,7 +2327,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     await drop('follows', 'fanId'); await drop('follows', 'artistId');
     await drop('doorStaff', 'uid'); await drop('doorStaff', 'artistId');
     await drop('doorInvites', 'artistId'); await drop('invites', 'artistId');
-    await drop('rooms', 'studioId'); await drop('showPhotos', 'artistId');
+    await drop('rooms', 'studioId'); await drop('showPhotos', 'artistId'); await drop('showPhotos', 'fanId'); await drop('photoQueue', 'uid');
     await drop('mediaRequests', 'fromId'); await drop('mediaRequests', 'toId'); await drop('creatorWork', 'creatorId');
     for (const d of await all('giveaways', 'hostId', uid)) if (d.data().status === 'open') await d.ref.update({ status: 'cancelled' });
     try { for (const d of (await db.collectionGroup('entries').where('uid', '==', uid).get()).docs) await d.ref.delete(); } catch (e) { console.error('entries cleanup', e.message); }
@@ -2270,5 +2346,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

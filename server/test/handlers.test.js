@@ -1450,3 +1450,80 @@ test('webhooks: every kind of sale, new events, optional parts, retries and rese
   assert.equal(calls.at(-1).body.data.order.items[0].name, 'Tour shirt');
   await assert.rejects(h.hookLog({ uid: 'f1' }), /profile first/);
 });
+
+test('pay what you can: minimum enforced, more allowed, door unaffected', async () => {
+  const { db, stripe, h } = setup();
+  db.put('shows/p1', { artistId: 'art1', artistName: 'Nova', title: 'PWYC', venue: 'Hall', startsAt: NOW + 3 * 86400e3, price: 1000, sold: 0, pwyc: true });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1, pay: 500 }), /minimum is \$10/);
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1, pay: 60000 }), /most you can pay/);
+  await h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 2, pay: 2500 });
+  const s = stripe.calls.sessions.at(-1);
+  assert.equal(s.line_items[0].price_data.unit_amount, 2500);
+  assert.match(s.line_items[0].price_data.product_data.name, /pay what you can/);
+  await h.handleEvent(paid(s));
+  const tk = [...db.store.values()].filter(v => v.showId === 'p1' && v.fanId === 'fan1');
+  assert.equal(tk.length, 2); assert.equal(tk[0].price, 2500); assert.equal(tk[0].listPrice, 1000);
+  // no amount: the minimum; and a show without the option ignores pay
+  await h.checkout(fan, { kind: 'ticket', showId: 'p1', qty: 1 });
+  assert.equal(stripe.calls.sessions.at(-1).line_items[0].price_data.unit_amount, 1000);
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1, pay: 9000 });
+  assert.equal(stripe.calls.sessions.at(-1).line_items[0].price_data.unit_amount, 1500);
+  // free minimum: $0 gives free tickets, under 50 cents is refused
+  db.put('shows/p2', { artistId: 'art1', artistName: 'Nova', title: 'Free PWYC', venue: 'Hall', startsAt: NOW + 3 * 86400e3, price: 0, sold: 0, pwyc: true });
+  assert.equal((await h.checkout(fan, { kind: 'ticket', showId: 'p2', qty: 1, pay: 0 })).free, true);
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p2', qty: 1, pay: 20 }), /at least \$0.50/);
+  await h.checkout(fan, { kind: 'ticket', showId: 'p2', qty: 1, pay: 500 });
+  assert.equal(stripe.calls.sessions.at(-1).line_items[0].price_data.unit_amount, 500);
+});
+
+test('gift tickets: claim links made on payment, note shown, recipient gets a new code', async () => {
+  const { db, stripe, h } = setup();
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1, gift: { email: 'jay@test.dev' } }), /your own email/);
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1, gift: { email: 'nope' } }), /doesn’t look right/);
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2, gift: { email: 'O@test.dev', note: '  Happy   birthday ' } });
+  const s = stripe.calls.sessions.at(-1);
+  assert.match(s.success_url, /gift=1/);
+  assert.equal(s.metadata.giftTo, 'o@test.dev');
+  await h.handleEvent(paid(s));
+  const mine = [...db.store.entries()].filter(([k, v]) => k.startsWith('tickets/') && v.fanId === 'fan1').map(([, v]) => v);
+  assert.equal(mine.length, 2); assert.ok(mine.every(t => t.gift && t.transferId));
+  const tr = db.read(`transfers/${mine[0].transferId}`);
+  assert.equal(tr.gift, true); assert.equal(tr.note, 'Happy birthday'); assert.equal(tr.toEmail, 'o@test.dev');
+  const c = await h.claimTransfer(owner, { id: mine[0].transferId });
+  const got = db.read(`tickets/${c.code}`);
+  assert.equal(got.fanId, 'stu1'); assert.equal(got.gifted, true); assert.equal(got.gift, undefined);
+  // buyer takes the other back
+  await h.cancelTransfer(fan, { id: mine[1].transferId });
+  assert.equal(db.read(`tickets/${mine[1].code}`).gift, false);
+  // free show: links come back right away; hosts can turn gifting off with transfers
+  db.put('shows/f2', { artistId: 'art1', artistName: 'Nova', title: 'Free', venue: 'Hall', startsAt: NOW + 3 * 86400e3, price: 0, sold: 0 });
+  const r = await h.checkout(fan, { kind: 'ticket', showId: 'f2', qty: 1, gift: {} });
+  assert.equal(r.gifts.length, 1);
+  db.put('shows/f3', { artistId: 'art1', artistName: 'Nova', title: 'Locked', venue: 'Hall', startsAt: NOW + 3 * 86400e3, price: 0, sold: 0, noTransfers: true });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'f3', qty: 1, gift: {} }), /can’t be gifted/);
+});
+
+test('fan pictures: ticket holders submit after the show starts, host approves or removes', async () => {
+  const { db, h, clock } = setup();
+  db.put('shows/g1', { artistId: 'art1', artistName: 'Nova', title: 'Pics', venue: 'Hall', startsAt: NOW + 86400e3, price: 0, sold: 0 });
+  await h.checkout(fan, { kind: 'ticket', showId: 'g1', qty: 1 });
+  const pic = 'data:image/jpeg;base64,' + 'A'.repeat(200);
+  await assert.rejects(h.submitShowPhoto(fan, { showId: 'g1', photo: pic }), /once the show starts/);
+  clock.t = NOW + 86400e3 + 3600e3;
+  await assert.rejects(h.submitShowPhoto(owner, { showId: 'g1', photo: pic }), /Only people with a ticket/);
+  await assert.rejects(h.submitShowPhoto(fan, { showId: 'g1', photo: 'data:image/svg+xml;base64,AAAA' }), /couldn’t be used/);
+  const a = await h.submitShowPhoto(fan, { showId: 'g1', photo: pic, caption: 'Front row' });
+  const b = await h.submitShowPhoto(fan, { showId: 'g1', photo: pic });
+  assert.equal(db.read(`photoQueue/${a.id}`).artistId, 'art1');
+  await assert.rejects(h.reviewShowPhoto(fan, { id: a.id, approve: true }), /Only the show’s host/);
+  await h.reviewShowPhoto(artist, { id: a.id, approve: true });
+  await h.reviewShowPhoto(artist, { id: b.id, approve: false });
+  assert.equal(db.read(`photoQueue/${a.id}`), undefined); assert.equal(db.read(`photoQueue/${b.id}`), undefined);
+  const shown = db.read(`showPhotos/${a.id}`);
+  assert.equal(shown.fanId, 'fan1'); assert.equal(shown.fanName, 'Jay'); assert.equal(shown.caption, 'Front row');
+  assert.equal(db.read(`showPhotos/${b.id}`), undefined);
+  for (let i = 0; i < 5; i++) await h.submitShowPhoto(fan, { showId: 'g1', photo: pic });
+  await assert.rejects(h.submitShowPhoto(fan, { showId: 'g1', photo: pic }), /up to 6/);
+  clock.t = NOW + 32 * 86400e3;
+  await assert.rejects(h.submitShowPhoto(fan, { showId: 'g1', photo: pic }), /closed 30 days/);
+});

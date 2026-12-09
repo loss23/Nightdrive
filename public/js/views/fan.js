@@ -33,7 +33,7 @@ export async function me(ctx, params) {
       <div class="tear" aria-hidden="true"><span class="tday">${fmt.day(g[0].startsAt)}</span><span class="tnum">${fmt.dnum(g[0].startsAt)}</span><span class="tmon">${fmt.mon(g[0].startsAt)}</span></div>
       <div class="sbody"><span class="sartist">${g[0].artistName}</span><a class="stitle" href="#/show/${g[0].showId}">${g[0].showTitle}</a>
         <span class="smeta">${fmt.time(g[0].startsAt)} at ${g[0].venue}</span>
-        <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.transferId ? html`<span class="chip due">Sent, waiting for your friend</span>` : ''}${t.transferredFrom ? html`<span class="chip">From ${t.transferredFrom}</span>` : ''}${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : ''}${t.tierName ? html`<span class="chip">${t.tierName}</span>` : ''}${t.type === 'giveaway' ? html`<span class="chip">Won in a giveaway</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html`<span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}
+        <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.transferId ? html`<span class="chip due">${t.gift ? 'Gift, waiting to be claimed' : 'Sent, waiting for your friend'}</span>` : ''}${t.transferredFrom ? html`<span class="chip">${t.gifted ? 'A gift from' : 'From'} ${t.transferredFrom}</span>` : ''}${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : ''}${t.tierName ? html`<span class="chip">${t.tierName}</span>` : ''}${t.type === 'giveaway' ? html`<span class="chip">Won in a giveaway</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html`<span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}
           ${t.status === 'valid' && !t.door && toMs(t.startsAt) > Date.now() - 3 * 3600e3 ? html`<span class="tkacts">${t.transferId ? html`<button class="linkish small" data-link="${t.transferId}">Copy link</button><button class="linkish small" data-untransfer="${t.transferId}">Cancel sending</button>` : html`<button class="linkish small" data-send="${t.code}">Send to a friend</button>`}</span>` : ''}</span></li>`)}</ul>
         ${toMs(g[0].startsAt) < Date.now() && toMs(g[0].startsAt) > Date.now() - 60 * 86400e3 && g.some(t => t.status !== 'refunded') ? html`<span class="row"><a class="btn ghost sm" href="#/recap/${g[0].showId}">The recap</a><a class="btn ghost sm" href="#/show/${g[0].showId}?review=1">Rate this show</a></span>` : html`<span class="hint">Tap a code at the door.</span>`}</div></article>`;
     const offers = waits.filter(w => w.status === 'offered' && w.until > Date.now()), waiting = waits.filter(w => w.status === 'waiting');
@@ -180,8 +180,29 @@ export async function paid(ctx, params) {
       await new Promise(r => setTimeout(r, 1200));
     }
   }
+  if (kind === 'ticket' && params.gift) return giftDone(ctx, id);
   if (ctx.stale()) return;
   ctx.main.innerHTML = String(html`<section class="page narrow done"><h1 class="poster">Thanks</h1><p class="lede">${msg}</p><a class="btn" href="${next}">Continue</a></section>`);
+  toast('Payment complete', 'good');
+}
+
+// After buying a gift: one claim link per ticket, ready to send. The payment webhook makes them, so wait a moment.
+async function giftDone(ctx, showId) {
+  let gifts = [];
+  for (let i = 0; i < 8 && !gifts.length; i++) {
+    gifts = (await ctx.api.myTickets().catch(() => [])).filter(t => t.showId === showId && t.gift && t.transferId && t.status === 'valid');
+    if (!gifts.length) await new Promise(r => setTimeout(r, 1000));
+  }
+  if (ctx.stale()) return;
+  const link = id => `${location.origin}${location.pathname}#/claim/${id}`, t0 = gifts[0];
+  ctx.main.innerHTML = String(html`<section class="page narrow done giftdone"><h1 class="poster">Gift ready</h1>
+    ${gifts.length ? html`<p class="lede">Send ${gifts.length > 1 ? 'these links' : 'this link'} to the person you’re treating. ${gifts.length > 1 ? 'Each link is one ticket.' : ''} The ticket${gifts.length > 1 ? 's stay' : ' stays'} yours until claimed, and you can find ${gifts.length > 1 ? 'them' : 'it'} in My stuff anytime.</p>
+      <ul class="plain giftlinks">${gifts.map((g, i) => html`<li><span class="lbl">${gifts.length > 1 ? `Ticket ${i + 1}` : 'Claim link'}${g.tierName ? `, ${g.tierName}` : ''}</span>
+        <div class="inv-link"><input readonly value="${link(g.transferId)}" aria-label="Claim link for ticket ${i + 1}"><button class="btn sm" type="button" data-cp="${g.transferId}">Copy</button>${navigator.share ? html`<button class="btn ghost sm" type="button" data-sh="${g.transferId}">Share</button>` : ''}</div></li>`)}</ul>`
+      : html`<p class="lede">Your payment went through. The gift links are still being made; they’ll be on your tickets in My stuff in a minute, under “Copy link”.</p>`}
+    <a class="btn" href="#/me?tab=tickets">Go to My stuff</a></section>`);
+  $$('[data-cp]').forEach(b => b.onclick = () => copyLink(link(b.dataset.cp)));
+  $$('[data-sh]').forEach(b => b.onclick = () => navigator.share({ title: `A ticket for ${t0.showTitle}`, text: `I got you a ticket for ${t0.showTitle}. Claim it on Nightdrive:`, url: link(b.dataset.sh) }).catch(() => {}));
   toast('Payment complete', 'good');
 }
 
@@ -254,8 +275,9 @@ export async function claim(ctx, params, id) {
   if (!tr) { page(html`<h1 class="poster tight">Link not found</h1><p class="lede">This ticket link doesn’t work. Ask your friend to send it again.</p><a class="btn" href="#/">Find a show</a>`); return; }
   const closed = tr.status === 'claimed' ? (tr.toUid === ctx.user.uid ? 'You already claimed this ticket.' : 'Someone already claimed this ticket.') : tr.status === 'cancelled' ? 'Your friend cancelled sending this ticket.' : tr.fromUid === ctx.user.uid ? 'This is your own ticket link. Send it to a friend.' : '';
   page(html`<article class="vippass"><span class="sheen" aria-hidden="true"></span>
-      <p class="vip-kicker">${tr.fromName ? `${tr.fromName} sent you a ticket` : 'You were sent a ticket'}</p>
+      <p class="vip-kicker">${tr.gift ? (tr.fromName ? `A gift from ${tr.fromName}` : 'Someone got you a ticket') : tr.fromName ? `${tr.fromName} sent you a ticket` : 'You were sent a ticket'}</p>
       <h1 class="vip-title">${tr.showTitle}</h1><p class="vip-artist">${tr.artistName}</p>
+      ${tr.gift && tr.note ? html`<blockquote class="giftnote">${tr.note}</blockquote>` : ''}
       <dl class="vip-facts"><div><dt>When</dt><dd>${fmt.long(tr.startsAt)}, ${fmt.time(tr.startsAt)}</dd></div><div><dt>Where</dt><dd>${tr.venue}</dd></div>
         ${tr.tierName ? html`<div><dt>Ticket</dt><dd>${tr.tierName}</dd></div>` : ''}${tr.due ? html`<div><dt>At the door</dt><dd>Pay ${money(tr.due)} when you arrive</dd></div>` : ''}</dl>
       <div class="vip-foot" id="foot">${closed ? html`<p class="alert">${closed}</p>${tr.status === 'claimed' && tr.toUid === ctx.user.uid ? html`<a class="btn wide" href="#/me?tab=tickets">See my tickets</a>` : ''}` : html`<button class="btn wide gold" id="claimBtn">Claim ticket</button>`}</div>

@@ -308,6 +308,16 @@ export async function show(ctx, params, id) {
             ${anyPaid ? html`<details class="promobox" id="promoBox"><summary>Have a promo code?</summary>
               <div class="row"><input name="promoCode" autocapitalize="characters" spellcheck="false" autocomplete="off" aria-label="Promo code" maxlength="30"><button type="button" class="btn ghost sm" id="applyPromo">Apply</button></div>
               <p class="small" id="promoMsg" aria-live="polite"></p></details>` : ''}
+            ${s.pwyc && (advance || !reserve) ? html`<label class="field pwyc"><span class="lbl">Pay what you can</span>
+              <span class="moneyin"><span aria-hidden="true">$</span><input name="pay" type="number" inputmode="decimal" min="0" max="500" step="0.01" placeholder="${(pnow(firstOpen).price / 100).toFixed(0)}" aria-describedby="pwycHint"></span>
+              <span class="hint" id="pwycHint"></span></label>` : ''}
+            ${(advance || !reserve) && !s.noTransfers ? html`<div class="giftbox"><label class="check"><input type="checkbox" name="isGift" id="isGift"> This is a gift</label>
+              <div id="giftFields" hidden>
+                <label class="field"><span class="lbl">Their email (optional)</span><input name="giftEmail" type="email" maxlength="200" autocomplete="off" placeholder="friend@example.com">
+                  <span class="hint">If you add it, only someone signed in with that email can claim it.</span></label>
+                <label class="field"><span class="lbl">Note (optional)</span><input name="giftNote" maxlength="140" autocomplete="off" placeholder="Happy birthday. See you up front."></label>
+                <p class="hint">After you pay, you get a link for each ticket to send them. The tickets stay yours until they claim them.</p>
+              </div></div>` : ''}
             ${advance || !reserve ? html`<p class="total" id="total">${advance ? money(pnow(firstOpen).price) : 'Free'}</p>
             <button class="btn wide" name="how" value="buy">${advance ? 'Buy tickets' : 'Get free tickets'}</button>` : ''}
             ${reserve ? html`<button class="btn ${advance ? 'ghost' : ''} wide" name="how" value="door" id="reserveBtn">Reserve 1, pay ${money(door)} at the door</button>
@@ -324,7 +334,8 @@ export async function show(ctx, params, id) {
 
   $('#shareShow').onclick = () => shareShow({ ...s, id });
   lineup(ctx, s, own && !past && s.status !== 'cancelled');
-  gallery(ctx, s, canPics).then(() => {
+  const started = toMs(s.startsAt) <= Date.now(), fanPics = !canPics && myT.length > 0 && started && s.status !== 'cancelled' && Date.now() < toMs(s.startsAt) + 30 * 86400e3;
+  gallery(ctx, s, canPics, fanPics).then(() => {
     if (params.pics) $('#gallery')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
   $('#picsBtn')?.addEventListener('click', () => { const i = $('#addPics'); if (i) i.click(); else $('#gallery')?.scrollIntoView({ behavior: 'smooth' }); });
@@ -349,11 +360,18 @@ export async function show(ctx, params, id) {
     const redraw = () => {
       const t = pick(), max = qtyFor(t), q = Math.min(Number(form.qty.value), max);
       if (form.qty.options.length !== max) form.qty.innerHTML = Array.from({ length: max }, (_, i) => `<option${i + 1 === q ? ' selected' : ''}>${i + 1}</option>`).join('');
-      const n = Number(form.qty.value), base = priceNow(s, t, Date.now(), n).price, unit = applyPromo(base, promo), dp = applyPromo(custom ? t.doorPrice : door, promo);
-      if ($('#total')) $('#total').innerHTML = unit ? `${unit !== base ? `<s class="muted">${money(base * n)}</s> ` : ''}${money(unit * n)}` : 'Free';
-      const btn = form.querySelector('button[value=buy]'); if (btn) btn.textContent = unit ? 'Buy tickets' : 'Get free tickets';
+      const n = Number(form.qty.value), base = priceNow(s, t, Date.now(), n).price, min = applyPromo(base, promo), dp = applyPromo(custom ? t.doorPrice : door, promo);
+      const pay = payCents(), unit = pay != null && pay >= min ? pay : min;
+      if ($('#pwycHint')) { $('#pwycHint').textContent = pay != null && pay < min ? `The minimum is ${money(min)} a ticket.` : `The minimum is ${min ? money(min) : '$0'} a ticket. Paying more goes to the people putting on the show.`; $('#pwycHint').classList.toggle('bad', pay != null && pay < min); form.pay.placeholder = (min / 100).toFixed(min % 100 ? 2 : 0); }
+      if ($('#total')) $('#total').innerHTML = unit ? `${unit < base ? `<s class="muted">${money(base * n)}</s> ` : ''}${money(unit * n)}` : 'Free';
+      const gift = form.isGift?.checked, btn = form.querySelector('button[value=buy]');
+      if (btn) btn.textContent = gift ? (unit ? `Buy as a gift` : 'Get free tickets as a gift') : unit ? 'Buy tickets' : 'Get free tickets';
+      if ($('#reserveBtn')) $('#reserveBtn').hidden = !!gift;
       if ($('#reserveBtn')) $('#reserveBtn').textContent = dp ? `Reserve 1, pay ${money(dp)} at the door` : 'Reserve for free';
     };
+    const payCents = () => { const v = form.pay?.value.trim(); if (!v) return null; const n = Math.round(parseFloat(v) * 100); return Number.isFinite(n) ? n : null; };
+    form.pay?.addEventListener('input', redraw);
+    form.isGift?.addEventListener('change', () => { $('#giftFields').hidden = !form.isGift.checked; redraw(); });
     form.qty.onchange = redraw;
     form.querySelectorAll('[name=tier]').forEach(r => r.onchange = redraw);
     redraw();
@@ -374,8 +392,11 @@ export async function show(ctx, params, id) {
       if (!ctx.requireUser()) return;
       busy(e.submitter, async () => {
         const atDoor = e.submitter?.value === 'door';
-        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}) });
-        if (r.reserved) { toast(`Reserved. Pay ${money(r.due)} at the door; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
+        const gift = !atDoor && form.isGift?.checked ? { email: form.giftEmail.value.trim(), note: form.giftNote.value.trim() } : null;
+        const pay = !atDoor ? payCents() : null;
+        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(pay != null ? { pay } : {}), ...(gift ? { gift } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}) });
+        if (r.free && gift) ctx.go(`#/paid?kind=ticket&id=${id}&gift=1`);
+        else if (r.reserved) { toast(`Reserved. Pay ${money(r.due)} at the door; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else location.href = r.url;
       });
@@ -384,7 +405,7 @@ export async function show(ctx, params, id) {
 }
 
 // ---------- event pictures ----------
-const MAX_PHOTOS = 30;
+const MAX_PHOTOS = 30, FAN_PHOTOS = 6;
 export async function photoDataUrl(file) {
   const { shrinkImage } = await import('../ui.js');
   for (const max of [1400, 1100, 860, 680]) {
@@ -450,40 +471,61 @@ async function waitBox(ctx, box, s) {
   };
 }
 
-async function gallery(ctx, show, own) {
+async function gallery(ctx, show, own, fan = false) {
   const box = $('#gallery');
   if (!box) return;
-  let photos = [];
+  let photos = [], queue = [];
   try { photos = await ctx.api.listShowPhotos(show.id); } catch { photos = []; }
+  if (own || fan) try { queue = await ctx.api.photoQueue(show.id, own); } catch { queue = []; }
   if (ctx.stale()) return;
+  const credit = p => p.fanName ? `Photo by ${p.fanName}` : '';
+  const mineCount = () => queue.length + photos.filter(p => p.fanId === ctx.user?.uid).length;
   const paint = () => {
-    if (!photos.length && !own) { box.innerHTML = ''; return; }
+    if (!photos.length && !own && !fan) { box.innerHTML = ''; return; }
+    const canAdd = own ? photos.length < MAX_PHOTOS : fan && mineCount() < FAN_PHOTOS;
     box.innerHTML = String(html`<div class="gal-head"><h2 class="h2">Pictures</h2>
-        ${own ? html`<label class="btn ghost sm" ${photos.length >= MAX_PHOTOS ? 'hidden' : ''}>Add pictures<input type="file" accept="image/*" multiple hidden id="addPics"></label>` : ''}</div>
-      ${photos.length ? html`<ul class="gal">${photos.map((p, i) => html`<li><button class="gal-thumb" data-i="${i}" aria-label="Open picture ${i + 1} of ${photos.length}"><img src="${p.photo}" alt="${p.caption || `Picture ${i + 1} from ${show.title}`}" loading="lazy" decoding="async"></button>
-          ${own ? html`<button class="gal-del" data-del="${p.id}" aria-label="Delete picture ${i + 1}">Delete</button>` : ''}</li>`)}</ul>`
-        : html`<p class="muted">Add flyers, behind-the-scenes shots or pictures from the night. Fans see them here.</p>`}`);
+        ${canAdd ? html`<label class="btn ghost sm">${own ? 'Add pictures' : 'Add your pictures'}<input type="file" accept="image/*" multiple hidden id="addPics"></label>` : ''}</div>
+      ${own && queue.length ? html`<div class="galq"><p class="lbl">From fans, waiting for your OK (${queue.length})</p>
+        <ul class="gal">${queue.map((p, i) => html`<li><img src="${p.photo}" alt="${p.caption || `Picture from ${p.name}`}" loading="lazy" decoding="async">
+          <span class="galby">${p.name}${p.caption ? html`: ${p.caption}` : ''}</span>
+          <span class="galacts"><button class="btn sm" data-ok="${p.id}" aria-label="Approve picture ${i + 1} from ${p.name}">Approve</button><button class="btn ghost sm" data-no="${p.id}" aria-label="Remove picture ${i + 1} from ${p.name}">Remove</button></span></li>`)}</ul>
+        <p class="hint">Approved pictures go on this page with the fan’s name. Removed ones are deleted.</p></div>` : ''}
+      ${fan && queue.length ? html`<p class="note">${queue.length === 1 ? '1 of your pictures is' : `${queue.length} of your pictures are`} waiting for the host to approve.</p>` : ''}
+      ${photos.length ? html`<ul class="gal">${photos.map((p, i) => html`<li><button class="gal-thumb" data-i="${i}" aria-label="Open picture ${i + 1} of ${photos.length}"><img src="${p.photo}" alt="${p.caption || credit(p) || `Picture ${i + 1} from ${show.title}`}" loading="lazy" decoding="async"></button>
+          ${p.fanName ? html`<span class="galby">${p.fanName}</span>` : ''}
+          ${own || (p.fanId && p.fanId === ctx.user?.uid) ? html`<button class="gal-del" data-del="${p.id}" aria-label="Delete picture ${i + 1}">Delete</button>` : ''}</li>`)}</ul>`
+        : html`<p class="muted">${own ? 'Add flyers, behind-the-scenes shots or pictures from the night. Fans with tickets can add theirs too, once you approve them.' : 'Were you there? Add your pictures from the night. The host approves them before they show up here.'}</p>`}
+      ${fan && !canAdd ? html`<p class="small muted">You’ve added the most pictures allowed (${FAN_PHOTOS}).</p>` : ''}`);
     $$('.gal-thumb', box).forEach(b => b.onclick = () => viewer(+b.dataset.i));
     $$('.gal-del', box).forEach(b => b.onclick = () => busy(b, async () => {
       await ctx.api.deleteShowPhoto(b.dataset.del);
       photos = photos.filter(p => p.id !== b.dataset.del); paint(); toast('Picture deleted.');
     }));
+    $$('[data-ok],[data-no]', box).forEach(b => b.onclick = () => busy(b, async () => {
+      const id = b.dataset.ok || b.dataset.no, ok = !!b.dataset.ok;
+      await ctx.api.reviewShowPhoto(id, ok);
+      const q = queue.find(x => x.id === id); queue = queue.filter(x => x.id !== id);
+      if (ok && q) photos.push({ id, photo: q.photo, caption: q.caption, fanId: q.uid, fanName: q.name });
+      paint(); toast(ok ? 'Approved. It’s on the show page.' : 'Removed.', ok ? 'good' : undefined);
+    }));
     const input = $('#addPics', box);
     if (input) input.onchange = async () => {
-      const files = [...input.files].filter(f => f.type.startsWith('image/')).slice(0, MAX_PHOTOS - photos.length);
+      const room = own ? MAX_PHOTOS - photos.length : FAN_PHOTOS - mineCount();
+      const files = [...input.files].filter(f => f.type.startsWith('image/')).slice(0, room);
       if (!files.length) return;
       const label = input.closest('label'); label.classList.add('wait');
       let added = 0;
       for (const f of files) {
         try {
           const url = await photoDataUrl(f);
-          const id = await ctx.api.addShowPhoto(show.id, url);
-          photos.push({ id, photo: url, caption: '' }); added++;
+          if (own) { const id = await ctx.api.addShowPhoto(show.id, url); photos.push({ id, photo: url, caption: '' }); }
+          else { const r = await ctx.api.submitShowPhoto(show.id, url); queue.push({ id: r.id, photo: url, caption: '', uid: ctx.user.uid, name: ctx.user.name }); }
+          added++;
         } catch (e) { toast(e.message, 'bad'); }
       }
       label.classList.remove('wait');
       paint();
-      if (added) toast(`${added} picture${added > 1 ? 's' : ''} added.`, 'good');
+      if (added) toast(own ? `${added} picture${added > 1 ? 's' : ''} added.` : `Sent to the host. ${added > 1 ? 'They show' : 'It shows'} up here once approved.`, 'good');
     };
   };
   const viewer = start => {
@@ -493,7 +535,7 @@ async function gallery(ctx, show, own) {
     const show1 = () => {
       const p = photos[i];
       $('#lbImg', d).src = p.photo; $('#lbImg', d).alt = p.caption || `Picture ${i + 1} from ${show.title}`;
-      $('#lbCap', d).textContent = `${i + 1} of ${photos.length}${p.caption ? ': ' + p.caption : ''}`;
+      $('#lbCap', d).textContent = `${i + 1} of ${photos.length}${p.caption ? ': ' + p.caption : ''}${credit(p) ? ` (${credit(p)})` : ''}`;
     };
     const step = n => { i = (i + n + photos.length) % photos.length; show1(); };
     $('#lbPrev', d).onclick = () => step(-1); $('#lbNext', d).onclick = () => step(1);

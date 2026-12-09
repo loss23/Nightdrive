@@ -102,6 +102,7 @@ service cloud.firestore {
         && (!('earlyQty' in incoming()) || (incoming().earlyQty is int && incoming().earlyQty >= 0 && incoming().earlyQty <= 100000))
         && (!('earlyUntil' in incoming()) || incoming().earlyUntil is int)
         && (!('noTransfers' in incoming()) || incoming().noTransfers is bool)
+        && (!('pwyc' in incoming()) || incoming().pwyc is bool)
         // running order: [{ name, at (ms), end (ms) }]
         && (!('setTimes' in incoming()) || (incoming().setTimes is list && incoming().setTimes.size() <= 20))
         && (!('waitlist' in incoming()) || incoming().waitlist is bool)
@@ -308,7 +309,8 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.artistId == request.auth.uid;
     }
 
-    // Event pictures: one image per document (kept small in the browser), added by the show's artist.
+    // Event pictures: one image per document (kept small in the browser), added by the show's artist,
+    // or by a fan and approved by the artist (fanId, fanName; written by the payment server).
     match /showPhotos/{id} {
       allow read: if true;
       // artistId here is whoever added the picture: the show's artist, or an admin
@@ -318,7 +320,15 @@ service cloud.firestore {
         && incoming().photo is string && incoming().photo.size() <= 350000
         && optText('caption', 200) && incoming().keys().hasOnly(['showId', 'artistId', 'photo', 'caption', 'at']);
       allow delete: if signedIn() && (resource.data.artistId == request.auth.uid || isAdmin()
+        || resource.data.get('fanId', '') == request.auth.uid
         || get(/databases/$(database)/documents/shows/$(resource.data.showId)).data.artistId == request.auth.uid);
+    }
+
+    // Fans' pictures waiting for the show's host to approve (written by the payment server). The host
+    // (artistId) sees a show's queue; a fan sees their own.
+    match /photoQueue/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || resource.data.artistId == request.auth.uid || isAdmin());
+      allow write: if false;
     }
 
     // Lineup: the show's host invites artists on Nightdrive; each invited artist accepts or declines.

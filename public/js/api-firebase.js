@@ -454,6 +454,10 @@ export const api = {
   listShowPhotos: async showId => (await many(query(collection(db, 'showPhotos'), where('showId', '==', showId)))).sort((a, b) => toMs(a.at) - toMs(b.at)),
   addShowPhoto: guard(async (showId, photo, caption = '') => (await addDoc(collection(db, 'showPhotos'), { showId, artistId: need(), photo, caption, at: serverTimestamp() })).id),
   deleteShowPhoto: guard(id => deleteDoc(doc(db, 'showPhotos', id))),
+  // fan pictures waiting for the host: the host sees all of a show's, a fan only their own
+  photoQueue: async (showId, host) => current ? (await many(query(collection(db, 'photoQueue'), where('showId', '==', showId), where(host ? 'artistId' : 'uid', '==', current.uid)))).sort((a, b) => (a.at || 0) - (b.at || 0)) : [],
+  submitShowPhoto: (showId, photo, caption = '') => call('submitShowPhoto')({ showId, photo, caption }),
+  reviewShowPhoto: (id, approve) => call('reviewShowPhoto')({ id, approve }),
 
   // VIP guest list
   getInvite: id => one(`invites/${id}`),
