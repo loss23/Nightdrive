@@ -542,7 +542,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     await db.doc(`checkoutStarts/${o.metadata.uid}_${o.metadata.showId}`).delete().catch(() => {});
     const show = await get(`shows/${o.metadata.showId}`);
-    if (show?.hostKind === 'organizer') {
+    if (show) {
       const m = o.metadata || {}, email = o.customer_details?.email || o.customer_email || '';
       await hookSale(o.metadata.showId, codes, { buyer: { uid: m.uid, name: m.name || '', email },
         order: { session_id: o.id, quantity: qty, amount: o.amount_total / 100, currency: o.currency || 'usd', channel: 'online', ticket_codes: codes } });
@@ -628,7 +628,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1), ...(owes ? { doorCash: inc(tk.due) } : {}) });
       return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', checkedIn: (show.checkedIn || 0) + 1 };
     });
-    if (res.ok && show.hostKind === 'organizer') {
+    if (res.ok) {
       const tk = await get(`tickets/${code}`);
       await deliver(show.artistId, 'ticket.checked_in', f => hookData({ ...show, id: showId }, f, { buyer: tk ? { uid: tk.fanId, name: tk.fanName } : { name: res.fanName }, tickets: tk ? [tk] : null,
         extra: { ticket_code: code, guest_list: !!res.vip, checked_in_at: new Date(now()).toISOString() } }));
@@ -738,7 +738,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       await d.ref.update({ status: 'refunded' });
     }
     await notify(tickets.docs.map(d => d.data().fanId), { title: `Cancelled: ${show.title}`, body: 'The host cancelled this show. Paid tickets are being refunded to your card.', url: '/#/me', kind: 'cancel' });
-    if (show.hostKind === 'organizer') await deliver(show.artistId, 'event.cancelled', f => hookData({ ...show, id: showId, status: 'cancelled' }, f, { extra: { refunded_payments: refunded.size, tickets_refunded: tickets.size } }));
+    await deliver(show.artistId, 'event.cancelled', f => hookData({ ...show, id: showId, status: 'cancelled' }, f, { extra: { refunded_payments: refunded.size, tickets_refunded: tickets.size } }));
     return { refundedPayments: refunded.size, tickets: tickets.size };
   }
 
@@ -1007,8 +1007,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { admin: true };
   }
 
-  // ---------- event coordinator integrations ----------
-  // A coordinator can send their own events' sales to their own Meta Pixel / Conversions API, and to a webhook
+  // ---------- seller integrations ----------
+  // Any artist, DJ, host or coordinator can send their own shows' sales to their own Meta Pixel / Conversions API, and to a webhook
   // (Zapier, Make, Google Sheets, their own server). Settings: integrations/{uid} (they can read it);
   // the Meta token: integrationSecrets/{uid} (server only). Deliveries never block or break a sale.
   // what can be sent: kinds of update, and optional parts of each (see hookData)
@@ -1040,7 +1040,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
 
   async function saveIntegrations(user, d = {}) {
     const a = await get(`artists/${user.uid}`);
-    if (!a || a.kind !== 'organizer') fail('permission-denied', 'Sales tracking is for event coordinators.');
+    if (!a) fail('permission-denied', 'Sales tracking is for artists, DJs, hosts and event coordinators. Set up your profile first.');
     const pixel = String(d.metaPixelId || '').trim();
     if (pixel && !/^\d{6,20}$/.test(pixel)) fail('invalid-argument', 'A Meta Pixel ID is a number, 6 to 20 digits. Find it in Meta Events Manager.');
     const url = String(d.webhookUrl || '').trim();
@@ -1142,7 +1142,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // a sale of any kind (online, free RSVP, reservation, door, giveaway) and, if it filled the room, a sold-out update
   async function hookSale(showId, codes, { buyer = null, order = null } = {}) {
     const show = await get(`shows/${showId}`);
-    if (show?.hostKind !== 'organizer' || !codes?.length) return;
+    if (!show || !codes?.length) return;
     show.id = showId;
     const tickets = await ticketsByCode(codes);
     const first = tickets[0] || {};
@@ -1157,7 +1157,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     }
   }
 
-  // send one update for a coordinator's event, to their webhook and (for sales) their Meta Pixel
+  // send one update for a host's show, to their webhook and (for sales) their Meta Pixel
   async function deliver(artistId, type, build, metaPurchase) {
     try {
       const integ = await get(`integrations/${artistId}`);
@@ -1196,7 +1196,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // the coordinator's recent updates, and sending one again by hand
   async function hookLog(user) {
     const a = await get(`artists/${user.uid}`);
-    if (!a || a.kind !== 'organizer') fail('permission-denied', 'Sales tracking is for event coordinators.');
+    if (!a) fail('permission-denied', 'Sales tracking is for artists, DJs, hosts and event coordinators. Set up your profile first.');
     return { items: ((await get(`hookLog/${user.uid}`))?.items || []).map(x => ({ ...x, next: x.next || 0 })) };
   }
   async function resendHook(user, { id } = {}) {
@@ -1456,7 +1456,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       return true;
     });
     if (!ok) fail('failed-precondition', 'This ticket can’t be claimed anymore. It may have been used or refunded.');
-    if (show.hostKind === 'organizer') await deliver(show.artistId, 'ticket.transferred', async f => {
+    await deliver(show.artistId, 'ticket.transferred', async f => {
       const tk = await get(`tickets/${newCode}`);
       const d = await hookData({ ...show, id: tr.showId }, f, { buyer: { uid: user.uid, name: user.name || '', email: user.email || '' }, tickets: tk ? [tk] : null, extra: { ticket_code: newCode, previous_code: tr.code } });
       if (f.has('buyer_name') || f.has('buyer_id')) d.from = { ...(f.has('buyer_id') ? { id: await buyerId(tr.fromUid, show.artistId) } : {}), ...(f.has('buyer_name') ? { name: tr.fromName || '' } : {}) };
@@ -1571,7 +1571,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const ref = db.doc(`reviews/${showId}_${user.uid}`);
     const prev = await get(`reviews/${showId}_${user.uid}`);
     await ref.set({ showId, showTitle: show.title || '', artistId: show.artistId, hostGroup: show.hostGroup || '', uid: user.uid, name: (user.name || 'Fan').slice(0, 80), rating, text, at: now(), ...(prev ? { createdAt: prev.createdAt || ts(), editedAt: ts(), reply: prev.reply || '' } : { createdAt: ts() }) });
-    if (show.hostKind === 'organizer') await deliver(show.artistId, 'review.posted', f => hookData({ ...show, id: showId }, f, { buyer: { uid: user.uid, name: user.name || '' }, extra: { rating, text, edited: !!prev } }));
+    await deliver(show.artistId, 'review.posted', f => hookData({ ...show, id: showId }, f, { buyer: { uid: user.uid, name: user.name || '' }, extra: { rating, text, edited: !!prev } }));
     return { ok: true };
   }
 
@@ -2162,7 +2162,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (had.exists && ['waiting', 'offered'].includes(had.data().status)) return { status: had.data().status };
     await ref.set({ showId, uid: user.uid, name: user.name || '', artistId: show.artistId, showTitle: show.title || '', qty, status: 'waiting', at: now(), createdAt: ts() });
     await db.doc(`shows/${showId}`).update({ waitCount: inc(1) });
-    if (show.hostKind === 'organizer') await deliver(show.artistId, 'waitlist.joined', f => hookData({ ...show, id: showId }, f, { buyer: { uid: user.uid, name: user.name || '', email: user.email || '' }, extra: { quantity: qty, waiting: (show.waitCount || 0) + 1 } }));
+    await deliver(show.artistId, 'waitlist.joined', f => hookData({ ...show, id: showId }, f, { buyer: { uid: user.uid, name: user.name || '', email: user.email || '' }, extra: { quantity: qty, waiting: (show.waitCount || 0) + 1 } }));
     return { status: 'waiting' };
   }
   async function leaveWaitlist(user, { showId } = {}) {

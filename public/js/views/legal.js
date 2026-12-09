@@ -3,7 +3,7 @@
 import { html } from '../ui.js';
 import { FEES, STRIPE_PCT, STRIPE_FIXED, ARTIST_FREE_CANCEL_HOURS, HOLD_MINUTES, MAX_TICKETS_PER_ORDER } from '../logic.js';
 
-export const EFFECTIVE = 'December 3, 2026';
+export const EFFECTIVE = 'December 9, 2026';
 const CONTACT = 'Remunerativerecords@gmail.com';
 
 export function terms(ctx) {
@@ -60,7 +60,7 @@ export function terms(ctx) {
       <li>Use Nightdrive to scam, spam or harass anyone.</li>
     </ul>`],
     ['tracking', 'Cookies and ad measurement', html`<p>Nightdrive uses cookies to keep you signed in. We may also use Meta’s pixel and Conversions API to measure our ads on Facebook and Instagram. When that’s on, Meta receives the pages you view and the checkouts and purchases you make, along with your browser details and, for purchases, a scrambled (hashed) copy of your email address, never the address itself or your card details. You can limit this with your browser’s privacy settings or an ad blocker, and in your Facebook or Instagram ad settings. Our <a href="#/privacy">Privacy Policy</a> explains what we collect and how to turn ad measurement off.</p>`],
-    ['coordinator-data', 'Event coordinators and your data', html`<p>When you buy a ticket to an event put on by an event coordinator, that coordinator can see your name and ticket for their event, as any event’s host can. If they’ve connected their own tools, Nightdrive sends them the details of the sale as it happens: the event, the order and, if they choose, your name and email address. If they’ve connected their own Meta pixel, Meta receives the same kind of information as described above (pages viewed, checkouts and purchases, and a scrambled copy of your email address) for their event pages and your purchase. Coordinators are responsible for how they use and protect what they receive.</p>`],
+    ['coordinator-data', 'Hosts and your data', html`<p>When you buy a ticket, RSVP or buy merch, the artist, DJ, event coordinator or group running it can see your name and ticket or order, as any host can. If they’ve connected their own tools, Nightdrive sends them updates as they happen: sales, check-ins, ticket transfers, waitlist sign-ups, reviews and merch orders, with the event and order details and, if they choose, your name, email address and an anonymous ID that lets them recognize repeat buyers. If they’ve connected their own Meta pixel, Meta receives the same kind of information as described above (pages viewed, checkouts and purchases, and a scrambled copy of your email address) for their show pages and your purchase. Hosts are responsible for how they use and protect what they receive.</p>`],
     ['moderation', 'Moderation and ending accounts', html`<p>Admins can remove content, take down shows with no sales, and limit or close accounts that break these terms or put others at risk. You can stop using Nightdrive at any time; email us to close your account. If a seller account is closed, refunds owed to buyers still have to be honored.</p>`],
     ['disclaimers', 'Disclaimers', html`<p>Nightdrive is provided “as is”. We work to keep it running and secure, but we can’t promise it will always be available or error-free. Artists, studios and venues are independent; we don’t control their shows, products, rooms or conduct, and we’re not responsible for them.</p>`],
     ['liability', 'Limits on our liability', html`<p>To the extent the law allows, RMP isn’t liable for indirect or consequential losses, and our total liability to you for any claim is limited to the fees Nightdrive kept from your transactions in the 12 months before the claim, or $100 if that’s more. Nothing here limits rights you have under consumer protection law that can’t be waived.</p>`],
@@ -78,7 +78,7 @@ export function terms(ctx) {
 
 // ---------- Privacy Policy ----------
 // Written to match what Nightdrive actually collects and shares (keep it in step with the code).
-export const PRIVACY_EFFECTIVE = 'December 7, 2026';
+export const PRIVACY_EFFECTIVE = 'December 9, 2026';
 export function privacy(ctx) {
   const sections = [
     ['who', 'Who we are', html`<p>Nightdrive is run by Remunerative Media Productions (“RMP”, “we”, “us”) in Huntsville, Alabama. This policy explains what we collect when you use Nightdrive (the website at nightdrive.life and the installed app), how we use it, who sees it and the choices you have. It sits alongside our <a href="#/terms">Terms of Use</a>.</p>`],
@@ -112,7 +112,7 @@ export function privacy(ctx) {
         <li>When you buy a ticket, the artist, event coordinator or group running the show, and their door team, see your name and ticket so they can check you in.</li>
         <li>When you buy merch, the seller sees your name, email and shipping address so they can send it.</li>
         <li>When you book a studio, the studio sees your name and booking details.</li>
-        <li>Event coordinators can connect their own tools. If they do, we send them each sale for their events as it happens: the event, the order and, if they choose, your name and email address. They decide how to use it, under their own responsibility.</li>
+        <li>Artists, DJs, event coordinators and groups can connect their own tools. If they do, we send them updates about their shows as they happen (sales, check-ins, transfers, waitlist sign-ups, reviews and merch orders): the event, the order and, if they choose, your name, email address and an anonymous buyer ID. They decide how to use it, under their own responsibility.</li>
       </ul>
       <p><b>Companies that run parts of Nightdrive</b> (they process data for us)</p><ul>
         <li><b>Google Firebase:</b> sign-in and our database.</li>
@@ -126,13 +126,13 @@ export function privacy(ctx) {
         <li><b>Google Fonts</b> for the site’s lettering, and <b>jsDelivr</b>, which supplies the door scanner on some phones.</li>
       </ul>
       <p><b>Others</b>: if the law requires it, to protect people’s safety, or to prevent fraud; and to a buyer if RMP or Nightdrive is ever sold, under this policy.</p>`],
-    ['ads', 'Ad measurement and your choices', html`<p>We may use Meta’s pixel and Conversions API to measure our ads on Facebook and Instagram. When that’s on, Meta receives the pages you view on Nightdrive, the checkouts you start and the purchases you make, along with your browser details, IP address and, for purchases, a scrambled (hashed) copy of your email address. Event coordinators can connect their own Meta pixel; then Meta receives the same kind of information for their event pages and your purchases from them.</p>
+    ['ads', 'Ad measurement and your choices', html`<p>We may use Meta’s pixel and Conversions API to measure our ads on Facebook and Instagram. When that’s on, Meta receives the pages you view on Nightdrive, the checkouts you start and the purchases you make, along with your browser details, IP address and, for purchases, a scrambled (hashed) copy of your email address. Artists, DJs and event coordinators can connect their own Meta pixel; then Meta receives the same kind of information for their show pages and your purchases from them.</p>
       <p><b>To turn this off:</b> use the “Ad measurement” switch in <a href="#/me?tab=account">My stuff → Account</a>, or use a browser that sends the Global Privacy Control signal. Either way, no pixel loads and our server sends Meta nothing about your purchases. You can also limit ads in your Facebook and Instagram settings. Sharing for ads this way may count as “sharing” or “targeted advertising” under some US state laws; the switch and Global Privacy Control are how you opt out.</p>`],
     ['keep', 'How long we keep it', html`<ul>
         <li>Your account and profiles: until you delete your account (My stuff → Account → Delete account) or ask us to.</li>
         <li>Tickets, orders, bookings and payment records: as long as we need them for refunds, disputes, tax and accounting, usually up to seven years.</li>
         <li>Profiles you switch off are kept (hidden) so you can turn them back on, until you ask us to delete them.</li>
-        <li>Information sent to event coordinators’ tools or to Meta is kept under their own policies.</li>
+        <li>Information sent to hosts’ own tools or to Meta is kept under their own policies. We keep a copy of each of the last 25 updates sent to a host’s tools, so failed ones can be sent again.</li>
       </ul>`],
     ['rights', 'Your rights', html`<p>You can see and change most of your information in Nightdrive. You can also email us to:</p><ul>
         <li>get a copy of the personal information we hold about you,</li>
@@ -142,7 +142,7 @@ export function privacy(ctx) {
       </ul>
       <p>Depending on where you live (for example California, Colorado, Virginia or Texas), you may have these rights by law, and the right not to be treated differently for using them. We’ll confirm it’s you, then answer within 45 days. If we turn down a request, you can ask us to look at it again. Someone you authorize can make a request for you.</p>`],
     ['children', 'Children', html`<p>Nightdrive isn’t for children under 13, and we don’t knowingly collect information from them. If you think a child under 13 has an account, email us and we’ll delete it. Buying and selling requires being 18 or having a parent’s permission.</p>`],
-    ['security', 'Security', html`<p>Nightdrive uses encrypted connections, database rules that limit who can read what, and Stripe for payments. Event coordinators’ Meta access tokens can be read only by our server. No system is perfectly secure; if something happens that puts your information at risk, we’ll tell you as the law requires.</p>`],
+    ['security', 'Security', html`<p>Nightdrive uses encrypted connections, database rules that limit who can read what, and Stripe for payments. Hosts’ Meta access tokens and the copies of updates sent to their tools can be read only by our server. No system is perfectly secure; if something happens that puts your information at risk, we’ll tell you as the law requires.</p>`],
     ['where', 'Where data is stored', html`<p>We run Nightdrive from the United States, and the services we use may store data in the US and other countries.</p>`],
     ['changes', 'Changes to this policy', html`<p>If we change this policy, we’ll update the date at the top, and for significant changes we’ll note it on the site.</p>`],
     ['contact', 'Contact', html`<p>Questions or requests about your information: <a href="mailto:${CONTACT}">${CONTACT}</a>, Remunerative Media Productions, Huntsville, Alabama.</p>`],

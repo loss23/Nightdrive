@@ -209,7 +209,7 @@ export async function show(ctx, params, id) {
   if (ctx.stale()) return;
   ctx.api.recordView(id);
   // an event coordinator's own Meta Pixel sees their event pages (and the sale, carried to the thank-you page)
-  if (s.hostKind === 'organizer') { const host = await ctx.api.getArtist(s.artistId).catch(() => null); if (ctx.stale()) return; if (host?.metaPixelId) addPixel(host.metaPixelId); }
+  { const host = await ctx.api.getArtist(s.artistId).catch(() => null); if (ctx.stale()) return; if (host?.metaPixelId) addPixel(host.metaPixelId); }
   viewContent({ id, name: s.title, value: s.price || 0, type: 'product' });
   // waitlist holds count against what's left, except a hold for this person
   const left = showLeft(s, Date.now(), ctx.user?.uid || ''), hold = myHold(s, ctx.user?.uid);

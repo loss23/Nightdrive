@@ -492,7 +492,8 @@ test('coordinator integrations: own webhook (signed, chosen fields) and own Meta
   db.put('payouts/co1', { stripeAccountId: 'acct_co', ready: true });
   db.put('shows/s1', { artistId: 'co1', artistName: 'Lakeside Nights', hostKind: 'organizer', title: 'Showcase', venue: 'Hall', startsAt: NOW + 5 * 86400e3, price: 1500, capacity: 100, sold: 0 });
   const co = { uid: 'co1', email: 'c@x.com' };
-  await assert.rejects(h.saveIntegrations({ uid: 'art1' }, { webhookUrl: 'https://hooks.example.com/x' }), /event coordinators/);
+  await assert.rejects(h.saveIntegrations({ uid: 'nobody' }, { webhookUrl: 'https://hooks.example.com/x' }), /profile first/);
+  assert.ok((await h.saveIntegrations({ uid: 'art1' }, { webhookUrl: 'https://hooks.example.com/a' })).webhookSecret); // artists too
   await assert.rejects(h.saveIntegrations(co, { webhookUrl: 'http://hooks.example.com/x' }), /https/);
   await assert.rejects(h.saveIntegrations(co, { webhookUrl: 'https://127.0.0.1/x' }), /public address/);
   await assert.rejects(h.saveIntegrations(co, { metaPixelId: 'abc' }), /Pixel ID/);
@@ -1447,5 +1448,5 @@ test('webhooks: every kind of sale, new events, optional parts, retries and rese
   // a test of any kind of update
   assert.equal((await h.testIntegration(co, { type: 'merch.purchased' })).ok, true);
   assert.equal(calls.at(-1).body.data.order.items[0].name, 'Tour shirt');
-  await assert.rejects(h.hookLog({ uid: 'f1' }), /coordinators/);
+  await assert.rejects(h.hookLog({ uid: 'f1' }), /profile first/);
 });

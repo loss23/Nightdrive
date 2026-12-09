@@ -12,10 +12,10 @@ import { deskTab as openersDesk } from './openers.js';
 import { deskTab as bookingsDesk } from './booking.js';
 import { sponsorEditor, wireSponsors, readSponsors } from './sponsors.js';
 
-const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['messages', 'Messages'], ['bookings', 'Bookings'], ['openers', 'Openers'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile'], ['epk', 'Press kit']];
+const TABS = [['shows', 'Shows'], ['door', 'Door'], ['sales', 'Sales'], ['stats', 'Stats'], ['data', 'Tracking'], ['messages', 'Messages'], ['bookings', 'Bookings'], ['openers', 'Openers'], ['merch', 'Merch'], ['giveaways', 'Giveaways'], ['sessions', 'Sessions'], ['profile', 'Profile'], ['epk', 'Press kit']];
 // The tabs above sit in a few sections, so the desk shows five headings, not twelve.
 // Each section opens on its first tab; the rest show as small tabs under it. Old ?tab= links still work.
-const SECTIONS = [['Shows', ['shows', 'door', 'openers', 'giveaways']], ['Sales', ['sales', 'stats']], ['Inbox', ['messages', 'bookings', 'sessions']], ['Merch', ['merch']], ['Profile', ['profile', 'epk']]];
+const SECTIONS = [['Shows', ['shows', 'door', 'openers', 'giveaways']], ['Sales', ['sales', 'stats', 'data']], ['Inbox', ['messages', 'bookings', 'sessions']], ['Merch', ['merch']], ['Profile', ['profile', 'epk']]];
 const CO_SECTIONS = [['Events', ['shows', 'door', 'openers', 'giveaways']], ['Sales', ['sales', 'stats', 'data']], ['Messages', ['messages']], ['Profile', ['profile']]];
 function sectionTabs(co, tab) {
   const names = Object.fromEntries(co ? CO_TABS : TABS);
@@ -609,7 +609,7 @@ async function sessions(ctx) {
   };
 }
 
-// ---------- sales data (event coordinators) ----------
+// ---------- sales data (artists, DJs, hosts and coordinators) ----------
 // Their own Meta Pixel + Conversions API, a webhook to send each sale wherever they want, and a CSV download.
 const HOOK_EVENTS = [['ticket.purchased', 'Tickets are sold or claimed', 'Online, free RSVPs, pay-at-the-door reservations, door sales and giveaway wins'],
   ['ticket.checked_in', 'A ticket is scanned at the door'], ['ticket.transferred', 'A fan sends a ticket to a friend', 'With the old and new ticket codes'],
@@ -631,7 +631,7 @@ const SAMPLE = JSON.stringify({ id: 'evt_3f9c1a…', type: 'ticket.purchased', c
   totals: { tickets_sold: 63, capacity: 220, gross: 945, door_cash: 0, checked_in: 0, waitlist: 0 } } }, null, 2);
 
 async function salesData(ctx) {
-  if (!isCoordinator(ctx.artist)) return { html: empty('Sales tracking is for event coordinators.') };
+  if (!ctx.artist) return { html: empty('Set up your profile to send your sales to your own tools.') };
   const i = (await ctx.api.myIntegrations()) || {};
   const evOn = new Set(i.webhookEvents || ['ticket.purchased']), fiOn = new Set(i.webhookFields || ['event_totals']);
   const last = i.lastDelivery;
@@ -639,7 +639,7 @@ async function salesData(ctx) {
     html: html`<form class="form intform" id="intForm">
       <section class="card">
       <h2 class="h2 flush">Meta Pixel and Conversions API</h2>
-      <p class="muted">Send your events’ page views, checkouts and ticket sales to your own Meta ads account. Each sale is sent from the browser and from Nightdrive’s server, and Meta counts it once.</p>
+      <p class="muted">Send your ${W(ctx).shows}’ page views, checkouts and ticket sales to your own Meta ads account. Each sale is sent from the browser and from Nightdrive’s server, and Meta counts it once.</p>
       ${field('Pixel ID', html`<input name="metaPixelId" inputmode="numeric" maxlength="20" value="${i.metaPixelId || ''}" placeholder="1234567890123456">`, 'In Meta Events Manager: Data sources, then your pixel (dataset). The ID is the long number.')}
       ${field('Conversions API access token', html`<input name="metaToken" type="password" autocomplete="off" spellcheck="false" placeholder="${i.hasMetaToken ? 'Saved. Paste a new one to replace it.' : 'Paste the token'}">`, 'In Events Manager: your dataset, Settings, Conversions API, Generate access token. After you save, only Nightdrive’s server can read it.')}
       ${i.hasMetaToken ? html`<label class="check"><input type="checkbox" name="clearToken"> Remove the saved token</label>` : ''}
@@ -670,7 +670,7 @@ async function salesData(ctx) {
       <p>Answer with any 2xx status within 4 seconds. If your address is down or answers with an error, Nightdrive tries again after 5 minutes, 30 minutes, 2 hours and 12 hours, with the same <code>id</code>, so you can ignore repeats. You can also resend any recent update by hand.</p>
     </details>
     <div class="card howto"><h2 class="h2 flush">Download your sales</h2>
-      <p class="muted">Every ticket for your events as a spreadsheet file (CSV): event, date, ticket code, buyer, price, status and when it was bought.</p>
+      <p class="muted">Every ticket for your ${W(ctx).shows} as a spreadsheet file (CSV): event, date, ticket code, buyer, price, status and when it was bought.</p>
       <button type="button" class="btn ghost" id="csv">Download sales (CSV)</button></div>`,
     wire(root) {
       const f = $('#intForm', root);
