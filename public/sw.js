@@ -5,7 +5,7 @@
 // - Never touches the payment server, Firebase's data, Stripe, Meta or any other site's data: those always
 //   go to the network.
 // VERSION is rewritten by stamp.sh whenever the site changes; old caches are cleared on update.
-const VERSION = 'e6b710fcf3';
+const VERSION = '09a420005b';
 const CACHE = `nightdrive-${VERSION}`;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/nightdrive.svg', './icons/app.svg', './icons/app-192.png', './icons/app-512.png', './icons/favicon-32.png', './images/rmp-logo.jpg'];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];

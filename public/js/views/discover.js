@@ -129,7 +129,6 @@ export async function home(ctx, params) {
       <h1 class="poster">Shows near <button class="city" id="cityBtn" aria-label="Change location">${loc?.city || 'you'}</button></h1>
       <p class="tagline">By artists, for artists.</p>
       <p class="hero-sub" id="heroSub"></p>
-      <a class="btn tonightbtn" href="#/out"><span aria-hidden="true">✦</span> What to do tonight</a>
       <form class="locbar" id="locForm" ${loc ? 'hidden' : ''}>
         <input name="q" placeholder="City or neighborhood" aria-label="City or neighborhood" value="${loc?.city && loc.city !== 'Your location' ? loc.city : ''}">
         <button class="btn">Search here</button>
@@ -137,6 +136,7 @@ export async function home(ctx, params) {
       </form>
     </header>
     ${rmpBanner(shows)}
+    <a class="btn tonightbtn" href="#/out"><span aria-hidden="true">✦</span> What to do tonight</a>
     <div id="forYou"></div>
     <div class="filters" role="group" aria-label="Filter shows">
       <div class="seg" role="radiogroup" aria-label="When">

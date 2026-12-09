@@ -2000,7 +2000,7 @@ td.acts [data-cancel] { color: var(--bad); margin-left: 10px; padding-left: 12px
 .feedimg { display: block; width: 160px; max-width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; margin: 6px 0; }
 
 /* What to do tonight */
-.tonightbtn { margin-top: 14px; position: relative; z-index: 2; }
+.tonightbtn { margin: 4px 0 18px; position: relative; z-index: 2; }
 .outpage { max-width: 760px; }
 .outhead { margin-bottom: 18px; }
 .outhead .lede { margin: 6px 0 14px; }
