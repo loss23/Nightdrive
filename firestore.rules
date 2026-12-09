@@ -658,6 +658,22 @@ service cloud.firestore {
     }
     // Show reviews (written by the payment server, which checks for a ticket). The host can reply once;
     // the author or an admin can delete.
+    // Hype wall posts (written by the payment server). Public; the poster, the show's host or an admin can delete.
+    match /hype/{id} {
+      allow read: if true;
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || resource.data.artistId == request.auth.uid || isAdmin());
+      allow create, update: if false;
+    }
+    // Meetup plans (written by the payment server): seen by their members and the friends invited to them.
+    // The chat (msgs) is for members only.
+    match /plans/{planId} {
+      allow read: if signedIn() && (request.auth.uid in resource.data.members || request.auth.uid in resource.data.invited);
+      allow write: if false;
+      match /msgs/{msgId} {
+        allow read: if signedIn() && request.auth.uid in get(/databases/$(database)/documents/plans/$(planId)).data.members;
+        allow write: if false;
+      }
+    }
     match /reviews/{id} {
       allow read: if true;
       allow update: if signedIn() && resource.data.artistId == request.auth.uid && onlyChanged(['reply', 'repliedAt'])

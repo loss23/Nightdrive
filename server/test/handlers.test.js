@@ -1527,3 +1527,53 @@ test('fan pictures: ticket holders submit after the show starts, host approves o
   clock.t = NOW + 32 * 86400e3;
   await assert.rejects(h.submitShowPhoto(fan, { showId: 'g1', photo: pic }), /closed 30 days/);
 });
+
+test('hype wall: ticket holders and the host post, anyone reacts, limits', async () => {
+  const { db, h, clock } = setup();
+  await assert.rejects(h.postHype(fan, { showId: 's1', text: 'hi' }), /Get a ticket/);
+  db.put('tickets/T1', { code: 'T1', showId: 's1', fanId: 'fan1', status: 'valid' });
+  await assert.rejects(h.postHype(fan, { showId: 's1', text: '   ' }), /Write something/);
+  await assert.rejects(h.postHype(fan, { showId: 's1', text: 'x'.repeat(201) }), /200 characters/);
+  const a = await h.postHype(fan, { showId: 's1', text: '  Who   else is  coming? ' });
+  assert.equal(db.read(`hype/${a.id}`).text, 'Who else is coming?');
+  await assert.rejects(h.postHype(fan, { showId: 's1', text: 'again' }), /few seconds/);
+  const host = await h.postHype(artist, { showId: 's1', text: 'See you there' });
+  assert.equal(db.read(`hype/${host.id}`).host, true);
+  assert.deepEqual(await h.reactHype(owner, { id: a.id, react: 'fire' }), { on: true, count: 1 });
+  assert.deepEqual(await h.reactHype(owner, { id: a.id, react: 'fire' }), { on: false, count: 0 });
+  await assert.rejects(h.reactHype(owner, { id: a.id, react: 'poop' }), /Pick a reaction/);
+  for (let i = 0; i < 9; i++) { clock.t += 60e3; await h.postHype(fan, { showId: 's1', text: `post ${i}` }); }
+  clock.t += 60e3;
+  await assert.rejects(h.postHype(fan, { showId: 's1', text: 'one more' }), /up to 10/);
+  clock.t = NOW + 6 * 86400e3;
+  await assert.rejects(h.postHype(artist, { showId: 's1', text: 'late' }), /closed/);
+});
+
+test('meetup plans: friends only, join, chat for members, leave hands over and ends', async () => {
+  const { db, h } = setup();
+  const pal = { uid: 'pal1', name: 'Rae', email: 'rae@test.dev' };
+  db.put('friendships/fan1_pal1', { members: ['fan1', 'pal1'], names: { fan1: 'Jay', pal1: 'Rae' }, status: 'accepted' });
+  db.put('friendships/fan1_stu1', { members: ['fan1', 'stu1'], names: { fan1: 'Jay', stu1: 'Owner' }, status: 'pending' });
+  await assert.rejects(h.createPlan(fan, { showId: 's1', invite: [] }), /at least one friend/);
+  await assert.rejects(h.createPlan(fan, { showId: 's1', invite: ['stu1'] }), /only invite your friends/);
+  const { id } = await h.createPlan(fan, { showId: 's1', invite: ['pal1'], place: '  Out   front ', meetAt: NOW + 5 * 86400e3 - 3600e3 });
+  let p = db.read(`plans/${id}`);
+  assert.equal(p.place, 'Out front'); assert.deepEqual(p.members, ['fan1']); assert.deepEqual(p.invited, ['pal1']); assert.equal(p.names.pal1, 'Rae');
+  await assert.rejects(h.planMsg(pal, { id, text: 'hi' }), /Join the plan/);
+  await assert.rejects(h.updatePlan(pal, { id, place: 'x' }), /Only Jay/);
+  await assert.rejects(h.answerPlan(owner, { id, join: true }), /doesn’t exist/);
+  await h.answerPlan(pal, { id, join: true });
+  p = db.read(`plans/${id}`);
+  assert.deepEqual(p.members, ['fan1', 'pal1']); assert.deepEqual(p.invited, []);
+  await h.planMsg(pal, { id, text: 'Running late' });
+  assert.equal([...db.store.keys()].filter(k => k.startsWith(`plans/${id}/msgs/`)).length, 1);
+  assert.match(db.read(`plans/${id}`).lastMsg, /Rae: Running late/);
+  await h.updatePlan(fan, { id, place: 'Taco place' });
+  assert.equal(db.read(`plans/${id}`).place, 'Taco place');
+  // the creator leaves: Rae takes over; Rae leaves: the plan and its chat are gone
+  await h.answerPlan(fan, { id, join: false });
+  assert.equal(db.read(`plans/${id}`).ownerId, 'pal1');
+  assert.deepEqual(await h.answerPlan(pal, { id, join: false }), { ended: true });
+  assert.equal(db.read(`plans/${id}`), undefined);
+  assert.equal([...db.store.keys()].filter(k => k.startsWith(`plans/${id}/`)).length, 0);
+});

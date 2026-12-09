@@ -1953,3 +1953,48 @@ td.acts [data-cancel] { color: var(--bad); margin-left: 10px; padding-left: 12px
 .galby { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
 .galacts { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .galacts .btn { flex: 1; }
+
+/* Hype wall, plans, friends feed */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.hypebox:empty, #plans:empty { display: none; }
+.hype { margin: 22px 0; display: grid; gap: 12px; }
+.hypeform { display: flex; gap: 8px; }
+.hypeform input { flex: 1; min-width: 0; }
+.hypeform + .hint { margin-top: -6px; }
+.hypelist { display: grid; gap: 10px; }
+.hypelist li { padding: 12px 14px; border: 1px solid var(--edge); border-radius: 14px; background: var(--surface); }
+.hypelist li.host { border-color: var(--gold); }
+.hypehead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hypehead .hypedel { margin-left: auto; }
+.hypetext { margin: 8px 0 10px; overflow-wrap: anywhere; line-height: 1.45; }
+.reacts { display: flex; gap: 6px; flex-wrap: wrap; }
+.react { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--edge); background: var(--well); color: var(--text); font: 600 14px/1 var(--body); cursor: pointer; }
+.react.on { border-color: var(--magenta); background: rgba(255, 79, 163, .16); }
+.react:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.plansbox { margin: 14px 0; padding: 16px 18px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); display: grid; gap: 10px; }
+.plansbox p { margin: 0; }
+.planlist { display: grid; gap: 10px; }
+.planlist li { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 12px; }
+.planlist li.inv { border-color: var(--gold); }
+.planlink { display: grid; gap: 2px; color: inherit; text-decoration: none; min-width: 0; flex: 1; }
+.planlink b { overflow-wrap: anywhere; }
+.planfacts { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 6px 0 18px; }
+.planfacts dt { font-size: 13px; color: var(--muted); }
+.planfacts dd { margin: 2px 0 0; font-weight: 700; }
+.planwho { margin-bottom: 16px; }
+.avrow { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 6px 0 12px; }
+.avrow li { display: flex; align-items: center; gap: 8px; }
+.planchat { margin-top: 26px; }
+.msgs { display: grid; gap: 8px; max-height: 52vh; overflow-y: auto; padding: 4px 2px 8px; }
+.msgs li { max-width: 82%; padding: 8px 12px; border-radius: 14px; background: var(--well); border: 1px solid var(--edge); }
+.msgs li.me { justify-self: end; background: rgba(168, 117, 255, .18); border-color: rgba(168, 117, 255, .4); }
+.msgs li.none { max-width: none; background: none; border: 0; }
+.msgs p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.chatform { display: flex; gap: 8px; margin-top: 10px; }
+.chatform input { flex: 1; min-width: 0; }
+.feed { display: grid; gap: 4px; }
+.feed li { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--edge); }
+.feedbody { min-width: 0; flex: 1; }
+.feedbody p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.feedquote { color: var(--text); opacity: .85; font-style: italic; }
+.feedimg { display: block; width: 160px; max-width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; margin: 6px 0; }

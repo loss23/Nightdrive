@@ -252,6 +252,37 @@ export const api = {
   markInvite: guard((id, status) => updateDoc(doc(db, 'friendInvites', id), { status })),
   dismissInvite: guard(id => deleteDoc(doc(db, 'friendInvites', id))),
   friendsGoingAll: async () => current ? many(query(collection(db, 'going'), where('viewers', 'array-contains', current.uid), limit(300))) : [],
+  // friends feed: what friends posted in public (reviews, approved pictures, hype posts); going markers come from friendsGoingAll
+  friendsFeed: async ids => {
+    const out = { reviews: [], photos: [], hype: [] };
+    for (let i = 0; i < ids.length && i < 120; i += 30) {
+      const part = ids.slice(i, i + 30);
+      const [r, p, h] = await Promise.all([
+        many(query(collection(db, 'reviews'), where('uid', 'in', part), limit(40))).catch(() => []),
+        many(query(collection(db, 'showPhotos'), where('fanId', 'in', part), limit(20))).catch(() => []),
+        many(query(collection(db, 'hype'), where('uid', 'in', part), limit(60))).catch(() => []),
+      ]);
+      out.reviews.push(...r); out.photos.push(...p); out.hype.push(...h);
+    }
+    return out;
+  },
+  // hype wall
+  hypeFor: async showId => (await many(query(collection(db, 'hype'), where('showId', '==', showId), limit(300)))).sort((a, b) => b.at - a.at),
+  postHype: (showId, text) => call('postHype')({ showId, text }),
+  reactHype: (id, react) => call('reactHype')({ id, react }),
+  deleteHype: guard(id => deleteDoc(doc(db, 'hype', id))),
+  // meetup plans
+  myPlans: async () => {
+    if (!current) return [];
+    const [a, b] = await Promise.all(['members', 'invited'].map(f => many(query(collection(db, 'plans'), where(f, 'array-contains', current.uid), limit(100))).catch(() => [])));
+    return [...a, ...b].sort((x, y) => x.startsAt - y.startsAt);
+  },
+  getPlan: async id => { try { return await one(`plans/${id}`); } catch { return null; } },
+  planMsgs: async id => (await many(query(collection(db, 'plans', id, 'msgs'), limit(300)))).sort((a, b) => a.at - b.at),
+  createPlan: data => call('createPlan')(data),
+  updatePlan: data => call('updatePlan')(data),
+  answerPlan: (id, join) => call('answerPlan')({ id, join }),
+  planMsg: (id, text) => call('planMsg')({ id, text }),
 
 
   // ---------- find an opener ----------

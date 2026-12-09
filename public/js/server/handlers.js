@@ -1622,11 +1622,134 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (approve) {
       const count = (await db.collection('showPhotos').where('showId', '==', q.showId).get()).size;
       if (count >= PHOTO_MAX) fail('resource-exhausted', `The show page holds ${PHOTO_MAX} pictures. Delete one to make room.`);
-      await db.collection('showPhotos').doc(id).set({ showId: q.showId, artistId: show?.artistId || user.uid, photo: q.photo, caption: q.caption || '', fanId: q.uid, fanName: q.name || '', at: ts() });
+      await db.collection('showPhotos').doc(id).set({ showId: q.showId, artistId: show?.artistId || user.uid, photo: q.photo, caption: q.caption || '', fanId: q.uid, fanName: q.name || '', showTitle: q.showTitle || '', at: ts() });
     }
     await db.doc(`photoQueue/${id}`).delete();
     if (approve) await notify([q.uid], { title: 'Your picture is up', body: `Your picture from ${q.showTitle || 'the show'} is on the show page now.`, url: `/#/show/${q.showId}?pics=1`, kind: 'photos', tag: `photo_ok_${q.showId}` });
     return { ok: true, approved: !!approve };
+  }
+
+  // ---------- hype wall ----------
+  // Short posts on a show's page from people with a ticket (and the host), from announcement until 12 hours after
+  // the start. Anyone signed in can react. Posts are public; the poster, the host or an admin can delete them.
+  const HYPE_REACTS = ['fire', 'heart', 'hands', 'lol'], HYPE_MAX = 10;
+  const holdsTicket = async (uid, showId) => (await db.collection('tickets').where('fanId', '==', uid).get()).docs.some(d => d.data().showId === showId && d.data().status !== 'refunded');
+  async function postHype(user, { showId, text } = {}) {
+    text = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!text) fail('invalid-argument', 'Write something first.');
+    if (text.length > 200) fail('invalid-argument', 'Keep it to 200 characters.');
+    const show = showId && await get(`shows/${showId}`);
+    if (!show || !L.isAnnounced(show, now())) fail('not-found', 'That show doesn’t exist.');
+    if (show.status === 'cancelled') fail('failed-precondition', 'This show was cancelled.');
+    if (now() > L.toMs(show.startsAt) + 12 * 3600e3) fail('failed-precondition', 'The hype wall for this show is closed.');
+    const host = show.artistId === user.uid;
+    if (!host && !await holdsTicket(user.uid, showId)) fail('permission-denied', 'Get a ticket to post on the hype wall.');
+    const mine = (await db.collection('hype').where('uid', '==', user.uid).get()).docs.filter(d => d.data().showId === showId);
+    if (mine.length >= HYPE_MAX) fail('resource-exhausted', `You can post up to ${HYPE_MAX} times on a show’s hype wall.`);
+    if (mine.some(d => (d.data().at || 0) > now() - 30e3)) fail('resource-exhausted', 'Give it a few seconds between posts.');
+    const ref = db.collection('hype').doc();
+    await ref.set({ showId, artistId: show.artistId, showTitle: String(show.title || '').slice(0, 120), uid: user.uid, name: String(user.name || 'A fan').slice(0, 80), host, text, reacts: {}, at: now() });
+    return { id: ref.id };
+  }
+  async function reactHype(user, { id, react } = {}) {
+    if (!HYPE_REACTS.includes(react)) fail('invalid-argument', 'Pick a reaction.');
+    if (!/^[A-Za-z0-9_-]{3,40}$/.test(String(id || ''))) fail('not-found', 'That post was deleted.');
+    const ref = db.doc(`hype/${id}`);
+    return db.runTransaction(async tx => {
+      const s = await tx.get(ref);
+      if (!s.exists) fail('not-found', 'That post was deleted.');
+      const reacts = { ...(s.data().reacts || {}) }, list = reacts[react] || [];
+      const on = !list.includes(user.uid);
+      reacts[react] = on ? [...list, user.uid].slice(-1000) : list.filter(u => u !== user.uid);
+      tx.update(ref, { reacts });
+      return { on, count: reacts[react].length };
+    });
+  }
+
+  // ---------- meetup plans ----------
+  // A plan is a few friends meeting up for one show: where, when, who's in, and a small chat (plans/{id}/msgs).
+  // Only its members and the friends invited to it can see it. The creator invites friends; invited friends join
+  // or pass; anyone can leave (if the creator leaves, the next member takes over; the last one out ends it).
+  const PLAN_INVITES = 20;
+  const friendOf = async (a, b) => { const f = await get(`friendships/${[a, b].sort().join('_')}`); return f?.status === 'accepted' ? f : null; };
+  function planFields(d) {
+    const out = {};
+    if ('place' in d) out.place = String(d.place || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if ('note' in d) out.note = String(d.note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if ('meetAt' in d) {
+      const t = d.meetAt === '' || d.meetAt == null ? null : Number(d.meetAt);
+      if (t != null && !Number.isFinite(t)) fail('invalid-argument', 'Pick a time to meet.');
+      out.meetAt = t;
+    }
+    return out;
+  }
+  async function addInvites(user, plan, uids) {
+    const ids = [...new Set((Array.isArray(uids) ? uids : []).map(String))].filter(u => u && u !== user.uid && !plan.members.includes(u) && !plan.invited.includes(u));
+    if (plan.invited.length + plan.members.length + ids.length > PLAN_INVITES + 1) fail('invalid-argument', `A plan can have up to ${PLAN_INVITES + 1} people.`);
+    const names = {}, ok = [];
+    for (const u of ids) { const f = await friendOf(user.uid, u); if (!f) fail('permission-denied', 'You can only invite your friends.'); names[u] = String(f.names?.[u] || 'Friend').slice(0, 80); ok.push(u); }
+    return { ok, names };
+  }
+  async function createPlan(user, data = {}) {
+    const show = data.showId && await get(`shows/${data.showId}`);
+    if (!show || !L.isAnnounced(show, now())) fail('not-found', 'That show doesn’t exist.');
+    if (show.status === 'cancelled' || now() > L.toMs(show.startsAt) + 3 * 3600e3) fail('failed-precondition', 'This show isn’t coming up.');
+    const mine = (await db.collection('plans').where('ownerId', '==', user.uid).get()).docs.filter(d => d.data().showId === data.showId).length;
+    if (mine >= 5) fail('resource-exhausted', 'You already made 5 plans for this show.');
+    const base = { members: [user.uid], invited: [] };
+    const { ok, names } = await addInvites(user, base, data.invite);
+    if (!ok.length) fail('invalid-argument', 'Invite at least one friend.');
+    const ref = db.collection('plans').doc();
+    const plan = { showId: data.showId, showTitle: String(show.title || '').slice(0, 120), venue: String(show.venue || '').slice(0, 80), startsAt: L.toMs(show.startsAt),
+      ownerId: user.uid, ownerName: String(user.name || 'A friend').slice(0, 80), place: '', note: '', meetAt: null, ...planFields(data),
+      members: [user.uid], invited: ok, names: { [user.uid]: String(user.name || 'A friend').slice(0, 80), ...names }, at: now(), updatedAt: now() };
+    await ref.set(plan);
+    await notify(ok, { title: `${plan.ownerName} made a plan`, body: `For ${plan.showTitle}${plan.place ? `, meeting at ${plan.place}` : ''}. Are you in?`, url: `/#/plan/${ref.id}`, kind: 'plan', tag: `plan_${ref.id}` });
+    return { id: ref.id };
+  }
+  async function planFor(user, id) {
+    if (!/^[A-Za-z0-9_-]{3,40}$/.test(String(id || ''))) fail('not-found', 'That plan doesn’t exist anymore.');
+    const p = await get(`plans/${id}`);
+    if (!p || (!p.members.includes(user.uid) && !p.invited.includes(user.uid))) fail('not-found', 'That plan doesn’t exist anymore.');
+    return p;
+  }
+  async function updatePlan(user, data = {}) {
+    const p = await planFor(user, data.id);
+    if (p.ownerId !== user.uid) fail('permission-denied', `Only ${p.ownerName} can change the plan.`);
+    const patch = planFields(data);
+    let added = [];
+    if (data.invite) { const { ok, names } = await addInvites(user, p, data.invite); added = ok; patch.invited = [...p.invited, ...ok]; patch.names = { ...p.names, ...names }; }
+    await db.doc(`plans/${data.id}`).update({ ...patch, updatedAt: now() });
+    if (added.length) await notify(added, { title: `${p.ownerName} made a plan`, body: `For ${p.showTitle}. Are you in?`, url: `/#/plan/${data.id}`, kind: 'plan', tag: `plan_${data.id}` });
+    const changed = ['place', 'meetAt'].some(k => k in patch && patch[k] !== p[k]);
+    if (changed) await notify(p.members.filter(u => u !== user.uid), { title: 'The plan changed', body: `${p.showTitle}: ${patch.place ?? p.place ?? ''}`.trim(), url: `/#/plan/${data.id}`, kind: 'plan', tag: `plan_${data.id}` });
+    return { ok: true };
+  }
+  async function answerPlan(user, { id, join } = {}) {
+    const p = await planFor(user, id), ref = db.doc(`plans/${id}`);
+    if (join) {
+      if (p.members.includes(user.uid)) return { ok: true };
+      await ref.update({ members: [...p.members, user.uid], invited: p.invited.filter(u => u !== user.uid), names: { ...p.names, [user.uid]: String(user.name || p.names?.[user.uid] || 'Friend').slice(0, 80) }, updatedAt: now() });
+      await notify(p.members, { title: `${user.name || 'A friend'} is in`, body: `For ${p.showTitle}.`, url: `/#/plan/${id}`, kind: 'plan', tag: `plan_${id}` });
+      return { ok: true };
+    }
+    const members = p.members.filter(u => u !== user.uid), invited = p.invited.filter(u => u !== user.uid);
+    if (!members.length) { await ref.delete(); for (const m of (await db.collection(`plans/${id}/msgs`).get()).docs) await m.ref.delete(); return { ended: true }; }
+    const owner = p.ownerId === user.uid ? members[0] : p.ownerId;
+    await ref.update({ members, invited, ownerId: owner, ownerName: owner === p.ownerId ? p.ownerName : p.names?.[owner] || 'Friend', updatedAt: now() });
+    return { ok: true };
+  }
+  async function planMsg(user, { id, text } = {}) {
+    const p = await planFor(user, id);
+    if (!p.members.includes(user.uid)) fail('permission-denied', 'Join the plan to chat.');
+    text = String(text || '').trim();
+    if (!text) fail('invalid-argument', 'Write a message.');
+    if (text.length > 500) fail('invalid-argument', 'Keep messages to 500 characters.');
+    const ref = db.collection(`plans/${id}/msgs`).doc();
+    await ref.set({ uid: user.uid, name: String(user.name || 'Friend').slice(0, 80), text, at: now() });
+    await db.doc(`plans/${id}`).update({ lastMsgAt: now(), lastMsg: `${String(user.name || 'Friend').split(' ')[0]}: ${text.slice(0, 80)}` });
+    await notify(p.members.filter(u => u !== user.uid), { title: `${user.name || 'A friend'} in your plan`, body: text.slice(0, 140), url: `/#/plan/${id}`, kind: 'plan', tag: `planmsg_${id}` });
+    return { id: ref.id };
   }
 
   // ---------- reviews ----------
@@ -2327,7 +2450,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     await drop('follows', 'fanId'); await drop('follows', 'artistId');
     await drop('doorStaff', 'uid'); await drop('doorStaff', 'artistId');
     await drop('doorInvites', 'artistId'); await drop('invites', 'artistId');
-    await drop('rooms', 'studioId'); await drop('showPhotos', 'artistId'); await drop('showPhotos', 'fanId'); await drop('photoQueue', 'uid');
+    await drop('rooms', 'studioId'); await drop('showPhotos', 'artistId'); await drop('showPhotos', 'fanId'); await drop('photoQueue', 'uid'); await drop('hype', 'uid');
+    for (const field of ['members', 'invited']) for (const d of (await db.collection('plans').where(field, 'array-contains', uid).get()).docs) await answerPlan({ uid, name: '' }, { id: d.id, join: false }).catch(() => {});
     await drop('mediaRequests', 'fromId'); await drop('mediaRequests', 'toId'); await drop('creatorWork', 'creatorId');
     for (const d of await all('giveaways', 'hostId', uid)) if (d.data().status === 'open') await d.ref.update({ status: 'cancelled' });
     try { for (const d of (await db.collectionGroup('entries').where('uid', '==', uid).get()).docs) await d.ref.delete(); } catch (e) { console.error('entries cleanup', e.message); }
@@ -2346,5 +2470,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v29', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v30', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -173,6 +173,18 @@ export const api = {
   markInvite: s(async (id, status) => { const i = db.read(`friendInvites/${id}`); if (i?.to === need()) db.put(`friendInvites/${id}`, { ...i, status }); }),
   dismissInvite: s(async id => { db.store.delete(`friendInvites/${id}`); }),
   friendsGoingAll: async () => uid ? all('going', g => (g.viewers || []).includes(uid)) : [],
+  friendsFeed: async ids => ({ reviews: all('reviews', r => ids.includes(r.uid)), photos: all('showPhotos', p => ids.includes(p.fanId)), hype: all('hype', h => ids.includes(h.uid)) }),
+  hypeFor: async showId => all('hype', h => h.showId === showId).sort((a, b) => b.at - a.at),
+  postHype: s(async (showId, text) => server.postHype(user(), { showId, text })),
+  reactHype: s(async (id, react) => server.reactHype(user(), { id, react })),
+  deleteHype: s(async id => { const h = db.read(`hype/${id}`); if (h && h.uid !== need() && h.artistId !== uid && !db.read(`admins/${uid}`)) throw new Error('Not yours to delete.'); db.store.delete(`hype/${id}`); }),
+  myPlans: async () => uid ? all('plans', p => (p.members || []).includes(uid) || (p.invited || []).includes(uid)).sort((a, b) => a.startsAt - b.startsAt) : [],
+  getPlan: async id => { const p = one(`plans/${id}`); return p && uid && ((p.members || []).includes(uid) || (p.invited || []).includes(uid)) ? p : null; },
+  planMsgs: async id => { const p = db.read(`plans/${id}`); if (!p?.members?.includes(uid)) return []; return [...db.store.entries()].filter(([k]) => k.startsWith(`plans/${id}/msgs/`)).map(([k, d]) => ({ id: k.split('/').pop(), ...structuredClone(d) })).sort((a, b) => a.at - b.at); },
+  createPlan: s(async data => server.createPlan(user(), data)),
+  updatePlan: s(async data => server.updatePlan(user(), data)),
+  answerPlan: s(async (id, join) => server.answerPlan(user(), { id, join })),
+  planMsg: s(async (id, text) => server.planMsg(user(), { id, text })),
   openSlots: async () => all('slots', x => x.status === 'open' && x.startsAt > Date.now()).sort((a, b) => a.startsAt - b.startsAt),
   mySlots: async () => all('slots', x => x.hostId === need()).sort((a, b) => b.startsAt - a.startsAt),
   getSlot: async id => one(`slots/${id}`),
@@ -576,7 +588,7 @@ function seed() {
     [['#ff8a3d', '#ff4fa3', 'Static Bloom opener'], ['#a875ff', '#3b1d8f', 'The keys solo'], ['#ff4fa3', '#a875ff', 'Front row'], ['#ffc46b', '#ff8a3d', 'Encore'], ['#3dffb0', '#1b6b5a', 'Lights down'], ['#ff4fa3', '#ff8a3d', '']].forEach(([a, b, c], i) =>
       put(`showPhotos/sp-past-${i}`, { showId: 'sh-past', artistId: 'demo-artist', photo: pic(a, b, 7 + i * 13), caption: c, at: Date.now() - 10 * 86400e3 + i * 60e3 }));
     // fans' pictures: one approved with a credit, two waiting for Nova to approve
-    put('showPhotos/sp-past-fan', { showId: 'sh-past', artistId: 'demo-artist', photo: pic('#7fe7ff', '#a875ff', 61), caption: 'From the balcony', fanId: 'demo-media', fanName: 'Rae Okafor', at: Date.now() - 9 * 86400e3 });
+    put('showPhotos/sp-past-fan', { showId: 'sh-past', artistId: 'demo-artist', photo: pic('#7fe7ff', '#a875ff', 61), caption: 'From the balcony', fanId: 'demo-media', fanName: 'Rae Okafor', showTitle: 'Winter warm-up', at: Date.now() - 9 * 86400e3 });
     [['pq-1', 'demo-media', 'Rae Okafor', '#ff4fa3', '#ffc46b', 'Second encore', 83], ['pq-2', 'demo-fan', 'Jay Park', '#3dffb0', '#a875ff', 'Me and the crew', 97]].forEach(([id, u, n, a, b, cap, sd]) =>
       put(`photoQueue/${id}`, { showId: 'sh-past', artistId: 'demo-artist', showTitle: 'Winter warm-up', uid: u, name: n, photo: pic(a, b, sd), caption: cap, at: Date.now() - 8 * 86400e3 }));
     const s2 = db.read('shows/sh2');
@@ -671,4 +683,16 @@ function seed() {
   const ac = db.read('shows/sh2');
   if (ac) put('friendInvites/sh2_demo-fan', { showId: 'sh2', from: 'demo-media', fromName: 'Rae Okafor', to: 'demo-fan', note: 'I’m shooting this one. Come hang!', showTitle: ac.title, venue: ac.venue, startsAt: ac.startsAt, status: 'new', at: Date.now() - 2 * 3600e3 });
   if (rel) put('going/sh1_demo-media', { showId: 'sh1', uid: 'demo-media', name: 'Rae Okafor', viewers: ['demo-fan'], showTitle: rel.title, venue: rel.venue, startsAt: toMs(rel.startsAt), at: Date.now() - 86400e3 });
+  // hype wall on Nova's release night, and a plan Rae made with Jay for it
+  if (rel) {
+    const H = (id, u, n, text, ago, reacts = {}, host = false) => put(`hype/${id}`, { showId: 'sh1', artistId: 'demo-artist', showTitle: rel.title, uid: u, name: n, host, text, reacts, at: Date.now() - ago * 60e3 });
+    H('hy1', 'demo-artist', 'Nova Reyes', 'Two days. We’re playing the whole record front to back, plus one we’ve never played live.', 30, { fire: ['demo-fan', 'demo-media', 'x1', 'x2', 'x3'], heart: ['x4', 'x5'] }, true);
+    H('hy2', 'demo-media', 'Rae Okafor', 'Shooting this one. Find me by the sound booth if you want a picture.', 95, { hands: ['demo-fan', 'x1'], heart: ['x2'] });
+    H('hy3', 'x-ty', 'Tyler M.', 'Driving down from Nashville for this. Please play Static Bloom last.', 240, { lol: ['x3'], fire: ['x4', 'x6'] });
+    H('hy4', 'x-dee', 'Dee', 'First show of the year for me. Who else is going solo?', 600, { hands: ['x1', 'x5', 'x7'] });
+    put('plans/pl-rel', { showId: 'sh1', showTitle: rel.title, venue: rel.venue, startsAt: toMs(rel.startsAt), ownerId: 'demo-media', ownerName: 'Rae Okafor', place: 'Taco place next door', note: 'Grab food first, then head in together.',
+      meetAt: toMs(rel.startsAt) - 90 * 60e3, members: ['demo-media'], invited: ['demo-fan'], names: { 'demo-media': 'Rae Okafor', 'demo-fan': 'Jay Park' }, at: Date.now() - 3 * 3600e3, updatedAt: Date.now() - 3 * 3600e3, lastMsgAt: Date.now() - 2 * 3600e3, lastMsg: 'Rae: I’ll grab a table' });
+    put('plans/pl-rel/msgs/m1', { uid: 'demo-media', name: 'Rae Okafor', text: 'I’ll grab a table. Text me when you’re parking.', at: Date.now() - 2 * 3600e3 });
+  }
+  put('reviews/sh-past_demo-media', { showId: 'sh-past', showTitle: 'Winter warm-up', artistId: 'demo-artist', hostGroup: '', uid: 'demo-media', name: 'Rae Okafor', rating: 5, text: 'Best sound I’ve heard in that room. The encore was worth the cold.', at: Date.now() - 6 * 86400e3 });
 }

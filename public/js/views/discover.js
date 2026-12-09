@@ -8,6 +8,7 @@ import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostNa
 import { band as spotBand } from './spotlight.js';
 import { refFor } from '../refs.js';
 import { rideBox } from './rides.js';
+import { hypeWall, plansBox } from './social.js';
 import { linkVenue } from './places.js';
 import { placeSlug } from '../logic.js';
 import { showReviews } from './reviews.js';
@@ -274,7 +275,9 @@ export async function show(ctx, params, id) {
         <section class="lineup" id="lineup" aria-label="Artists performing"></section>
         ${past ? '' : html`<div id="venueInfo"></div>`}
         ${sponsorStrip({ ...s, id })}
+        <div id="plans"></div>
         <div id="rides"></div>
+        <section class="hypebox" id="hypewall" aria-label="Hype wall"></section>
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
         <div class="row actrow">
@@ -346,6 +349,8 @@ export async function show(ctx, params, id) {
   if ($('#wait')) waitBox(ctx, $('#wait'), { ...s, id });
   goingBox(ctx, $('#going'), { ...s, id }, myT.length > 0);
   rideBox(ctx, $('#rides'), { ...s, id }, { hasTickets: myT.length > 0 });
+  plansBox(ctx, $('#plans'), { ...s, id }, { hasTickets: myT.length > 0 });
+  hypeWall(ctx, $('#hypewall'), { ...s, id }, { canPost: myT.length > 0, own });
   linkVenue(ctx, $('#venueLink'), s, $('#venueInfo'));
   trackSponsorView({ ...s, id });
   inviteBanner(ctx, $('#invBanner'), { ...s, id });

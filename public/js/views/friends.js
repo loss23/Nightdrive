@@ -3,6 +3,7 @@
 import { html, $, $$, fmt, toast, busy, confirmBox, avatar, modal } from '../ui.js';
 import { toMs } from '../logic.js';
 import { empty, appLink } from './parts.js';
+import { feedSection, plansSection } from './social.js';
 
 export const friendLink = token => appLink(`friend/${token}`);
 const other = (f, me) => f.members.find(m => m !== me);
@@ -37,7 +38,8 @@ async function shareFriendLink(ctx) {
 // My stuff → Friends
 export async function friendsTab(ctx) {
   const me = ctx.user.uid;
-  const [list, going, invAll] = await Promise.all([ctx.api.friendships(), ctx.api.friendsGoingAll().catch(() => []), ctx.api.myInvites().catch(() => [])]);
+  const [list, going, invAll, plans] = await Promise.all([ctx.api.friendships(), ctx.api.friendsGoingAll().catch(() => []), ctx.api.myInvites().catch(() => []), ctx.api.myPlans().catch(() => [])]);
+  const feed = await feedSection(ctx, acceptedIds(list, me), going);
   const invites = invAll.filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3);
   const friends = list.filter(f => f.status === 'accepted').sort((a, b) => nameOf(a, other(a, me)).localeCompare(nameOf(b, other(b, me))));
   const incoming = list.filter(f => f.status === 'pending' && f.from !== me), sent = list.filter(f => f.status === 'pending' && f.from === me);
@@ -54,6 +56,8 @@ export async function friendsTab(ctx) {
         <span class="row"><a class="btn sm" href="#/show/${i.showId}">See the show</a><button class="btn ghost sm" data-dismiss="${i.id}">Dismiss</button></span></li>`)}</ul></section>` : ''}
       ${incoming.length ? html`<section><h2 class="h2">Friend requests</h2><ul class="plain friendlist">${incoming.map(f => html`<li>${avatar(nameOf(f, f.from))}<span class="grow"><b>${nameOf(f, f.from)}</b><span class="small muted"> wants to be friends</span></span>
         <span class="row"><button class="btn sm" data-accept="${f.id}">Accept</button><button class="btn ghost sm" data-drop="${f.id}" data-what="decline">Decline</button></span></li>`)}</ul></section>` : ''}
+      ${plansSection(plans, me)}
+      ${feed}
       ${byShow.length ? html`<section><h2 class="h2">Friends going</h2><ul class="plain friendgoing">${byShow.map(r => html`<li><a href="#/show/${r.showId}"><b>${r.showTitle}</b></a><span class="small muted">${fmt.date(r.startsAt)}${r.venue ? ` at ${r.venue}` : ''}</span><span class="small">${r.who.slice(0, 3).join(', ')}${r.who.length > 3 ? ` and ${r.who.length - 3} more` : ''} ${r.who.length === 1 ? 'is' : 'are'} going</span></li>`)}</ul></section>` : ''}
       <section><h2 class="h2">Friends${friends.length ? ` (${friends.length})` : ''}</h2>
         ${friends.length ? html`<ul class="plain friendlist">${friends.map(f => { const u = other(f, me), n = nextFor(u); return html`<li>${avatar(nameOf(f, u))}<span class="grow"><b>${nameOf(f, u)}</b>${n ? html`<span class="small muted"> going to <a href="#/show/${n.showId}">${n.showTitle}</a>, ${fmt.date(n.startsAt)}</span>` : ''}</span>

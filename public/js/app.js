@@ -27,6 +27,7 @@ import * as gives from './views/giveaways.js';
 import * as epk from './views/epk.js';
 import * as tour from './views/tour.js';
 import * as friends from './views/friends.js';
+import * as social from './views/social.js';
 import * as openers from './views/openers.js';
 import * as team from './views/team.js';
 import * as spotlight from './views/spotlight.js';
@@ -104,6 +105,7 @@ const routes = [
   [/^\/epk\/([^/]+)$/, epk.page],
   [/^\/tour\/([^/]+)$/, tour.page],
   [/^\/friend\/([A-Za-z0-9_-]+)$/, friends.page],
+  [/^\/plan\/([A-Za-z0-9_-]+)$/, social.planPage],
   [/^\/openers$/, openers.page],
   [/^\/helping$/, team.page],
   [/^\/community$/, community.page],
