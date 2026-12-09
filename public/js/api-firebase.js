@@ -162,6 +162,7 @@ export const api = {
   crewRemove: (showId, uid) => call('crewRemove')({ showId, uid }),
   // venue pages
   getVenue: async id => { try { return await one(`venues/${id}`); } catch { return null; } },
+  listVenues: async () => (await many(query(collection(db, 'venues'), limit(500)))).filter(v => !v.hidden),
   venuesInCity: async slug => (await many(query(collection(db, 'venues'), where('citySlug', '==', slug)))).filter(v => !v.hidden).sort((a, b) => a.name.localeCompare(b.name)),
   myVenues: async () => many(query(collection(db, 'venues'), where('ownerId', '==', need()))),
   saveVenue: guard(async ({ id, isNew, ...v }) => {

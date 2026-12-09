@@ -130,6 +130,7 @@ export const api = {
   crewSignup: s(async (showId, shiftId, join, phone = '') => server.crewSignup(user(), { showId, shiftId, join, phone })),
   crewRemove: s(async (showId, id) => server.crewRemove(user(), { showId, uid: id })),
   getVenue: async id => one(`venues/${id}`),
+  listVenues: async () => all('venues', v => !v.hidden),
   venuesInCity: async slug => all('venues', v => v.citySlug === slug && !v.hidden).sort((a, b) => a.name.localeCompare(b.name)),
   myVenues: async () => all('venues', v => v.ownerId === uid),
   saveVenue: s(async ({ id, isNew, ...v }) => { const cur = db.read(`venues/${id}`); if (isNew && cur) throw new Error('That venue already has a page.'); db.put(`venues/${id}`, isNew ? { ...v, ownerId: uid, createdAt: Date.now() } : { ...cur, ...v, name: cur.name, city: cur.city, citySlug: cur.citySlug }); return id; }),

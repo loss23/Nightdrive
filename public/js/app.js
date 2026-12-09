@@ -29,6 +29,7 @@ import * as tour from './views/tour.js';
 import * as friends from './views/friends.js';
 import * as social from './views/social.js';
 import * as out from './views/out.js';
+import * as search from './views/search.js';
 import * as openers from './views/openers.js';
 import * as team from './views/team.js';
 import * as spotlight from './views/spotlight.js';
@@ -147,6 +148,7 @@ const routes = [
   [/^\/admin$/, admin.page],
   [/^\/tonight$/, tonight.page],
   [/^\/out$/, out.page],
+  [/^\/search$/, search.page],
   [/^\/terms$/, legal.terms],
   [/^\/privacy$/, legal.privacy],
   [/^\/about$/, about],
@@ -317,6 +319,12 @@ async function route() {
   main.innerHTML = html`<section class="page"><h1 class="h1">Page not found</h1><a class="btn" href="#/">Go to shows</a></section>`;
 }
 
+// press / anywhere (outside a text box) to search
+document.addEventListener('keydown', e => {
+  if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  if (location.hash.startsWith('#/search')) document.getElementById('sq')?.focus(); else location.hash = '#/search';
+});
 $('.menu-btn').addEventListener('click', e => {
   const open = document.body.classList.toggle('nav-open');
   e.currentTarget.setAttribute('aria-expanded', String(open));

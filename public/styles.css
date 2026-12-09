@@ -2127,3 +2127,46 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
   .ndl-msg span { animation: none; opacity: 0; }
   .ndl-msg span:first-child { opacity: 1; }
 }
+
+/* ---------- Search ---------- */
+.searchbtn { order: 5; flex: none; display: inline-grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--edge); color: var(--text); background: var(--well); }
+.searchbtn svg, .sicon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.searchbtn:hover, .searchbtn:focus-visible { border-color: var(--magenta); color: var(--magenta); }
+#nav { order: 4; }
+.menu-btn { order: 6; }
+@media (max-width: 820px) {
+  .searchbtn { margin-left: auto; }
+  .top .menu-btn { margin-left: 0; }
+}
+.searchpage { max-width: 760px; }
+.searchbar { position: sticky; top: 74px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; margin: 4px 0 18px; border: 1px solid var(--edge); border-radius: 999px; background: var(--surface); box-shadow: 0 8px 30px rgba(0, 0, 0, .35); }
+.searchbar:focus-within { border-color: var(--magenta); box-shadow: 0 0 0 3px color-mix(in srgb, var(--magenta) 25%, transparent), 0 8px 30px rgba(0, 0, 0, .35); }
+.searchbar input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 18px; padding: 10px 4px; min-height: 46px; outline: none; }
+.searchbar input::-webkit-search-cancel-button { display: none; }
+.sicon { color: var(--muted); display: inline-grid; }
+.sclear { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--well); color: var(--text); font-size: 22px; line-height: 1; cursor: pointer; }
+.sgroup { margin: 0 0 22px; }
+.sgroup .lbl { margin: 0 0 8px; }
+.scount { margin: -6px 0 14px; }
+.slist { display: grid; gap: 2px; }
+.slist li { padding: 0; border: 0; }
+.sitem { display: flex; align-items: center; gap: 12px; padding: 10px 10px; border-radius: 12px; color: var(--text); text-decoration: none; min-height: 52px; }
+.sitem:hover, .sitem:focus-visible { background: var(--well); }
+.sav { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex: none; }
+.sglyph { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-size: 17px; background: var(--well); border: 1px solid var(--edge); color: var(--magenta); }
+.sglyph.t-show { color: var(--gold); }
+.sglyph.t-venue, .sglyph.t-city { color: var(--cyan); }
+.stext { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.stext b { overflow-wrap: anywhere; }
+.stext .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sside { flex: none; font-weight: 700; font-size: 14px; color: var(--gold); text-align: right; }
+.schips { display: flex; flex-wrap: wrap; gap: 8px; }
+.schip { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--edge); background: var(--well); color: var(--text); font: 600 14px/1 var(--body); text-decoration: none; cursor: pointer; }
+.schip:hover { border-color: var(--magenta); }
+.sempty { padding: 20px 0; }
+@media (max-width: 720px) {
+  .searchbtn { width: 40px; height: 40px; }
+  .searchbar { top: 64px; }
+  .sside { font-size: 13px; max-width: 34%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+.searchbar input, .searchbar input:focus, .searchbar input:focus-visible { border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important; }
