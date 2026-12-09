@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v27', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v28', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -355,7 +355,9 @@ export const api = {
   async deleteAccount(confirm) { const r = await server.deleteAccount(user(), { confirm }); save(); await this.signOut(); return r; },
   myIntegrations: async () => one(`integrations/${need()}`),
   saveIntegrations: s(async data => server.saveIntegrations(user(), data)),
-  testIntegration: s(async () => server.testIntegration(user())),
+  testIntegration: s(async type => server.testIntegration(user(), { type })),
+  hookLog: s(async () => server.hookLog(user())),
+  resendHook: s(async id => server.resendHook(user(), { id })),
   listBans: async () => all('bans').sort((a, b) => toMs(b.at) - toMs(a.at)),
   myBan: async id => one(`bans/${id}`),
 
@@ -521,6 +523,15 @@ function seed() {
     }
     put('shows/sh1', { ...db.read('shows/sh1'), earlyPrice: 1500, earlyQty: 75, earlyUntil: Date.now() + 2 * 86400e3, earlySold: { ga: 60 } });
     put('showSecrets/sh1', { artistId: 'demo-artist', promos: [{ code: 'NOVA20', type: 'pct', amount: 20, max: 50, until: 0 }, { code: 'CREW', type: 'pct', amount: 100, max: 6, until: 0 }], promoUsed: { NOVA20: 9 } });
+    // the demo coordinator's webhook, with a few recent updates (one that failed and is waiting to be tried again)
+    put('integrations/demo-coord', { webhookUrl: 'https://hooks.zapier.com/hooks/catch/123/abc', webhookEvents: ['ticket.purchased', 'ticket.checked_in', 'event.sold_out'], webhookFields: ['buyer_name', 'buyer_id', 'ticket_details', 'source', 'event_totals'], webhookSecret: 'ndsec_demo0000000000000000000000000000', metaPixelId: '', hasMetaToken: false, lastDelivery: { type: 'ticket.purchased', status: 200, ok: true, at: new Date(Date.now() - 600e3).toISOString() } });
+    const hk = (id, type, ago, ok, status, data, extra = {}) => ({ id, type, created: new Date(Date.now() - ago).toISOString(), at: Date.now() - ago, ok, status, tries: 1, next: 0, data, ...extra });
+    const ev = { id: 'sh-co', title: 'Lakeside Showcase: December', starts_at: new Date(Date.now() + 9 * 86400e3).toISOString(), venue: 'The Hideaway', city: 'Chicago', url: 'https://nightdrive.life/#/show/sh-co' };
+    put('hookLog/demo-coord', { pending: true, items: [
+      hk('evt_demo3', 'ticket.purchased', 600e3, true, 200, { event: ev, order: { quantity: 2, amount: 30, currency: 'usd', channel: 'online', ticket_codes: ['K7Q2-9XPD', 'M3TR-6HVB'] }, buyer: { id: 'byr_8c1d0e2f4a6b8c0d2e4f', name: 'Jay Park' }, source: { channel: 'online', ref: 'qr', ref_name: 'QR code' } }),
+      hk('evt_demo2', 'ticket.purchased', 5400e3, false, 503, { event: ev, order: { quantity: 1, amount: 0, currency: 'usd', channel: 'free', ticket_codes: ['P4LS-2KDN'] }, buyer: { id: 'byr_1a2b3c4d5e6f7a8b9c0d', name: 'Rae Okafor' }, source: { channel: 'free', ref: '', ref_name: '' } }, { tries: 2, next: Date.now() + 2 * 3600e3 }),
+      hk('evt_demo1', 'ticket.checked_in', 86400e3, true, 200, { event: ev, ticket_code: 'H8WX-3QJT', guest_list: false }),
+    ] });
     // sponsors on the next show, with some views and clicks
     const svgLogo = (txt, sub, bg, fg) => 'data:image/svg+xml;base64,' + btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80"><rect width="240" height="80" rx="12" fill="${bg}"/><text x="120" y="44" text-anchor="middle" font-family="Arial Black, Arial" font-weight="900" font-size="26" fill="${fg}">${txt}</text><text x="120" y="64" text-anchor="middle" font-family="Arial" font-size="13" letter-spacing="3" fill="${fg}">${sub}</text></svg>`);
     put('shows/sh1', { ...db.read('shows/sh1'), sponsors: [{ name: 'Lakeside Cold Brew', credit: 'Presented by', url: 'https://example.com/coldbrew', logo: svgLogo('LAKESIDE', 'COLD BREW', '#0f3d3a', '#ffd447') }, { name: 'Sideways Records', credit: 'Presented by', url: 'https://example.com/sideways', logo: svgLogo('SIDEWAYS', 'RECORDS', '#ffffff', '#120826') }] });

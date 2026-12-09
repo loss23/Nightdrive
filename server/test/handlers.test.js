@@ -1383,3 +1383,69 @@ test('sponsors: views and clicks are counted, and only the host sees them', asyn
   assert.deepEqual(st, { views: 2, clicks: [{ name: 'Brew', clicks: 1 }, { name: 'No link', clicks: 0 }] });
   await assert.rejects(h.sponsorStats({ uid: 'someone' }, { showId: 's1' }), /host/);
 });
+
+test('webhooks: every kind of sale, new events, optional parts, retries and resend', async () => {
+  const db = makeDb(), stripe = makeStripe(), calls = [];
+  let t = NOW, up = true;
+  const fx = async (url, init) => { calls.push({ url, init, body: JSON.parse(init.body) }); return up ? { ok: true, status: 200 } : { ok: false, status: 503 }; };
+  const h = makeHandlers({ db, stripe, FieldValue, appUrl: 'https://app.test', now: () => t, fetch: fx });
+  db.put('artists/co1', { name: 'Lakeside Nights', kind: 'organizer' });
+  db.put('shows/s1', { artistId: 'co1', artistName: 'Lakeside Nights', hostKind: 'organizer', title: 'Showcase', venue: 'Hall', address: '1 Main', startsAt: NOW + 5 * 86400e3, price: 0, capacity: 3, sold: 0,
+    setTimes: [{ name: 'Opener', at: NOW + 5 * 86400e3 }], sponsors: [{ name: 'Brew', credit: 'Drinks by' }], otherArtists: ['Wren'] });
+  db.put('lineup/s1_k', { showId: 's1', artistId: 'k', artistName: 'Kilo', status: 'accepted' });
+  const co = { uid: 'co1' };
+  await h.saveIntegrations(co, { webhookUrl: 'https://hooks.example.com/x', webhookEvents: ['ticket.purchased', 'event.sold_out', 'ticket.transferred', 'waitlist.joined', 'review.posted', 'ticket.checked_in'],
+    webhookFields: ['buyer_name', 'buyer_email', 'buyer_id', 'ticket_details', 'source', 'event_details', 'event_totals'] });
+  // a free RSVP now sends ticket.purchased, with the chosen parts
+  await h.checkout({ uid: 'f1', name: 'Jay', email: 'jay@x.com' }, { kind: 'ticket', showId: 's1', qty: 2 });
+  const sale = calls.find(c => c.body.type === 'ticket.purchased').body;
+  assert.equal(sale.data.order.channel, 'free');
+  assert.equal(sale.data.tickets.length, 2);
+  assert.equal(sale.data.tickets[0].tier, 'General admission');
+  assert.equal(sale.data.source.channel, 'free');
+  assert.equal(sale.data.buyer.email, 'jay@x.com');
+  assert.match(sale.data.buyer.id, /^byr_[0-9a-f]{20}$/);
+  assert.deepEqual(sale.data.event.details.lineup, ['Lakeside Nights', 'Kilo', 'Wren']);
+  assert.equal(sale.data.event.details.sponsors[0].name, 'Brew');
+  assert.equal(sale.data.totals.tickets_sold, 2);
+  assert.equal(sale.attempt, 1);
+  // the same fan gets the same buyer id next time
+  await h.checkout({ uid: 'f1', name: 'Jay', email: 'jay@x.com' }, { kind: 'ticket', showId: 's1', qty: 1 });
+  const sales = calls.filter(c => c.body.type === 'ticket.purchased');
+  assert.equal(sales[1].body.data.buyer.id, sale.data.buyer.id);
+  // that filled the room: one sold-out update, only once
+  assert.equal(calls.filter(c => c.body.type === 'event.sold_out').length, 1);
+  // waitlist, transfer, review
+  await h.joinWaitlist({ uid: 'f9', name: 'Ann' }, { showId: 's1', qty: 2 });
+  assert.equal(calls.find(c => c.body.type === 'waitlist.joined').body.data.quantity, 2);
+  const code = (await db.collection('tickets').where('showId', '==', 's1').get()).docs[0].id;
+  await h.transferTicket({ uid: 'f1', name: 'Jay' }, { code });
+  const tr = [...db.store.entries()].find(([p]) => p.startsWith('transfers/'));
+  await h.claimTransfer({ uid: 'f2', name: 'Bo', email: 'bo@x.com' }, { id: tr[0].split('/')[1] });
+  const moved = calls.find(c => c.body.type === 'ticket.transferred').body.data;
+  assert.equal(moved.previous_code, code);
+  assert.equal(moved.buyer.name, 'Bo');
+  assert.equal(moved.from.name, 'Jay');
+  // a failure is kept and tried again later; a resend reuses the same id
+  up = false;
+  await h.checkIn(co, { code: moved.ticket_code, showId: 's1' });
+  let log = (await h.hookLog(co)).items;
+  const failed = log.find(x => x.type === 'ticket.checked_in');
+  assert.equal(failed.ok, false);
+  assert.ok(failed.next > t);
+  up = true; t = failed.next + 1;
+  const n = calls.length;
+  await h.scheduled();
+  const retry = calls.slice(n).find(c => c.body.id === failed.id);
+  assert.ok(retry);
+  assert.equal(retry.body.attempt, 2);
+  assert.equal(retry.init.headers['X-Nightdrive-Attempt'], '2');
+  log = (await h.hookLog(co)).items;
+  assert.equal(log.find(x => x.id === failed.id).ok, true);
+  assert.equal((await h.resendHook(co, { id: failed.id })).ok, true);
+  assert.equal(calls.at(-1).body.id, failed.id);
+  // a test of any kind of update
+  assert.equal((await h.testIntegration(co, { type: 'merch.purchased' })).ok, true);
+  assert.equal(calls.at(-1).body.data.order.items[0].name, 'Tour shirt');
+  await assert.rejects(h.hookLog({ uid: 'f1' }), /coordinators/);
+});

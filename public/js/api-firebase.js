@@ -424,7 +424,9 @@ export const api = {
   // event coordinators' sales tracking
   myIntegrations: async () => { try { return await one(`integrations/${need()}`); } catch { return null; } },
   saveIntegrations: data => call('saveIntegrations')(data),
-  testIntegration: () => call('testIntegration')({}),
+  testIntegration: type => call('testIntegration')({ type }),
+  hookLog: () => call('hookLog')({}),
+  resendHook: id => call('resendHook')({ id }),
   listBans: async () => (await many(collection(db, 'bans'))).sort((a, b) => toMs(b.at) - toMs(a.at)),
   myBan: async uid => { try { return await one(`bans/${uid}`); } catch { return null; } },
 

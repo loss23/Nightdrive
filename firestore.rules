@@ -469,6 +469,10 @@ service cloud.firestore {
     match /sponsorStats/{id} {
       allow read, write: if false;
     }
+    // recent webhook updates (with what was sent, which can include buyer details): the Worker only; coordinators read them through the API
+    match /hookLog/{uid} {
+      allow read, write: if false;
+    }
     // private calendar feed keys: only the Worker reads and writes them
     match /calendars/{uid} {
       allow read, write: if false;

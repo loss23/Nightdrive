@@ -611,12 +611,24 @@ async function sessions(ctx) {
 
 // ---------- sales data (event coordinators) ----------
 // Their own Meta Pixel + Conversions API, a webhook to send each sale wherever they want, and a CSV download.
-const HOOK_EVENTS = [['ticket.purchased', 'A ticket is sold'], ['ticket.checked_in', 'A ticket is scanned at the door'], ['event.cancelled', 'An event is cancelled']];
-const HOOK_FIELDS = [['buyer_name', 'Buyer’s name'], ['buyer_email', 'Buyer’s email'], ['event_totals', 'Running event totals (sold, capacity, sales, checked in)']];
-const SAMPLE = JSON.stringify({ id: 'evt_3f9c1a…', type: 'ticket.purchased', created: '2026-12-12T02:14:09.000Z', data: {
-  event: { id: 'sh9', title: 'Lakeside Showcase: December', starts_at: '2026-12-13T02:00:00.000Z', venue: 'Thalia Hall', city: 'Chicago', url: 'https://nightdrive.life/#/show/sh9' },
-  order: { session_id: 'cs_live_…', quantity: 2, amount: 30, currency: 'usd', ticket_codes: ['K7Q2-9XPD', 'M3TR-6HVB'] },
-  buyer: { name: 'Jay Park', email: 'jay@example.com' }, totals: { tickets_sold: 63, capacity: 220, gross: 945, checked_in: 0 } } }, null, 2);
+const HOOK_EVENTS = [['ticket.purchased', 'Tickets are sold or claimed', 'Online, free RSVPs, pay-at-the-door reservations, door sales and giveaway wins'],
+  ['ticket.checked_in', 'A ticket is scanned at the door'], ['ticket.transferred', 'A fan sends a ticket to a friend', 'With the old and new ticket codes'],
+  ['event.sold_out', 'An event sells out', 'Once per event'], ['event.cancelled', 'An event is cancelled'], ['waitlist.joined', 'Someone joins a waitlist'],
+  ['review.posted', 'Someone reviews an event'], ['merch.purchased', 'Merch is bought', 'Items, sizes and amount']];
+const HOOK_FIELDS = [['buyer_name', 'Buyer’s name'], ['buyer_email', 'Buyer’s email', 'When they gave one at checkout'],
+  ['buyer_id', 'Buyer ID', 'The same ID every time the same fan buys from you, so you can spot repeat buyers without their email'],
+  ['ticket_details', 'Each ticket', 'Code, ticket type, price paid, early bird, promo code, guest list'],
+  ['source', 'Where the sale came from', 'Online, door cash or card, free, giveaway; plus the street team link, QR code, flyer or ticket widget'],
+  ['event_details', 'Event details', 'Address, ages, prices, ticket types, lineup, set times and sponsors'],
+  ['event_totals', 'Running event totals', 'Sold, capacity, sales, door cash, checked in, waitlist']];
+const SAMPLE = JSON.stringify({ id: 'evt_3f9c1a…', type: 'ticket.purchased', created: '2026-12-12T02:14:09.000Z', attempt: 1, data: {
+  event: { id: 'sh9', title: 'Lakeside Showcase: December', starts_at: '2026-12-13T02:00:00.000Z', venue: 'Thalia Hall', city: 'Chicago', url: 'https://nightdrive.life/#/show/sh9',
+    details: { host: 'Lakeside Nights', address: '1807 S Allport St', ages: '21+', price: 15, door_price: 20, capacity: 220, ticket_types: [], lineup: ['Lakeside Nights', 'Kilo Varsity'], set_times: [{ name: 'Kilo Varsity', starts_at: '2026-12-13T03:00:00.000Z', ends_at: null }], sponsors: [{ name: 'Lakeside Cold Brew', credit: 'Presented by' }] } },
+  order: { session_id: 'cs_live_…', quantity: 2, amount: 30, currency: 'usd', channel: 'online', ticket_codes: ['K7Q2-9XPD', 'M3TR-6HVB'] },
+  buyer: { id: 'byr_8c1d0e2f4a6b8c0d2e4f', name: 'Jay Park', email: 'jay@example.com' },
+  tickets: [{ code: 'K7Q2-9XPD', type: 'paid', tier: 'General admission', price: 15, early_bird: false, promo_code: '', status: 'valid' }, { code: 'M3TR-6HVB', type: 'paid', tier: 'General admission', price: 15, early_bird: false, promo_code: '', status: 'valid' }],
+  source: { channel: 'online', ref: 'qr', ref_name: 'QR code' },
+  totals: { tickets_sold: 63, capacity: 220, gross: 945, door_cash: 0, checked_in: 0, waitlist: 0 } } }, null, 2);
 
 async function salesData(ctx) {
   if (!isCoordinator(ctx.artist)) return { html: empty('Sales tracking is for event coordinators.') };
@@ -638,27 +650,44 @@ async function salesData(ctx) {
       <h2 class="h2 flush">Send sales data to your own tools</h2>
       <p class="muted">Nightdrive posts each update to a web address you choose, as it happens: a Zapier or Make “Catch hook”, Google Sheets through Apps Script, or your own server.</p>
       ${field('Web address', html`<input name="webhookUrl" type="url" inputmode="url" maxlength="500" value="${i.webhookUrl || ''}" placeholder="https://hooks.zapier.com/hooks/catch/…">`, 'Must start with https://. Leave empty to turn this off.')}
-      <fieldset class="checks"><legend>Send an update when</legend>${HOOK_EVENTS.map(([k, l]) => html`<label class="check"><input type="checkbox" name="ev" value="${k}" ${evOn.has(k) ? 'checked' : ''}> ${l}</label>`)}</fieldset>
-      <fieldset class="checks"><legend>Include</legend>${HOOK_FIELDS.map(([k, l]) => html`<label class="check"><input type="checkbox" name="fi" value="${k}" ${fiOn.has(k) ? 'checked' : ''}> ${l}</label>`)}
+      <fieldset class="checks hookopts"><legend>Send an update when</legend>${HOOK_EVENTS.map(([k, l, d]) => html`<label class="check"><input type="checkbox" name="ev" value="${k}" ${evOn.has(k) ? 'checked' : ''}> <span>${l} <code class="small">${k}</code>${d ? html`<br><span class="small muted">${d}</span>` : ''}</span></label>`)}</fieldset>
+      <fieldset class="checks hookopts"><legend>Include</legend>${HOOK_FIELDS.map(([k, l, d]) => html`<label class="check"><input type="checkbox" name="fi" value="${k}" ${fiOn.has(k) ? 'checked' : ''}> <span>${l}${d ? html`<br><span class="small muted">${d}</span>` : ''}</span></label>`)}
         <p class="hint">Buyer details are personal information: include them only if you need them, and look after them under your own privacy policy.</p></fieldset>
       ${i.webhookSecret ? html`<div class="field"><span class="lbl">Signing secret</span><div class="row tight"><code class="secret" id="secret">${i.webhookSecret}</code><button type="button" class="btn ghost sm" id="copySecret">Copy</button></div>
         <p class="hint">Each update carries an X-Nightdrive-Signature header. Use this secret to check that it came from Nightdrive (details below).</p>
         <label class="check"><input type="checkbox" name="rotate"> Make a new secret when I save</label></div>` : ''}
       ${last ? html`<p class="small ${last.ok ? 'muted' : 'bad'}">Last update: ${last.type}, ${fmt.date(last.at)} ${fmt.time(last.at)}, ${last.ok ? `delivered (${last.status})` : last.status ? `your address answered ${last.status}` : 'couldn’t reach your address'}.</p>` : ''}
-      <div class="row end"><button type="button" class="btn ghost" id="testHook" ${i.webhookUrl ? '' : 'disabled'}>Send a test</button><button class="btn">Save</button></div>
+      <div class="row end wrap"><label class="field sm grow"><span class="lbl">Test update</span><select id="testType">${HOOK_EVENTS.map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select></label>
+        <button type="button" class="btn ghost" id="testHook" ${i.webhookUrl ? '' : 'disabled'}>Send a test</button><button class="btn">Save</button></div>
       </section>
     </form>
+    ${i.webhookUrl ? html`<section class="card" id="hookLogBox"><h2 class="h2 flush">Recent updates</h2><p class="muted small">Loading…</p></section>` : ''}
     <details class="card howto"><summary>What an update looks like</summary>
       <p>Each update is a POST with a JSON body like this (fields you didn’t choose are left out):</p>
       <pre class="code">${SAMPLE}</pre>
       <p>To check it’s from Nightdrive: the X-Nightdrive-Signature header looks like <code>t=1765505649,v1=…</code>. Compute an HMAC-SHA256 of <code>t</code>, a dot and the raw body, using your signing secret. It should match <code>v1</code>. Ignore updates whose <code>t</code> is more than a few minutes old.</p>
-      <p>Answer with any 2xx status. Nightdrive tries each update once.</p>
+      <p>Headers also carry <code>X-Nightdrive-Event</code>, <code>X-Nightdrive-Delivery</code> (the update’s id) and <code>X-Nightdrive-Attempt</code>.</p>
+      <p>Answer with any 2xx status within 4 seconds. If your address is down or answers with an error, Nightdrive tries again after 5 minutes, 30 minutes, 2 hours and 12 hours, with the same <code>id</code>, so you can ignore repeats. You can also resend any recent update by hand.</p>
     </details>
     <div class="card howto"><h2 class="h2 flush">Download your sales</h2>
       <p class="muted">Every ticket for your events as a spreadsheet file (CSV): event, date, ticket code, buyer, price, status and when it was bought.</p>
       <button type="button" class="btn ghost" id="csv">Download sales (CSV)</button></div>`,
     wire(root) {
       const f = $('#intForm', root);
+      const box = $('#hookLogBox', root);
+      const loadLog = () => box && ctx.api.hookLog().then(({ items }) => {
+        box.innerHTML = String(html`<h2 class="h2 flush">Recent updates</h2>
+          ${items.length ? html`<div class="tblwrap"><table class="tbl hooklog"><thead><tr><th>When</th><th>Update</th><th>Result</th><th></th></tr></thead><tbody>
+            ${items.map(x => html`<tr><td>${fmt.date(x.at)} ${fmt.time(x.at)}</td><td><code>${x.type}</code>${x.data?.test ? ' (test)' : ''}${x.data?.event?.title ? html`<br><span class="small muted">${x.data.event.title}</span>` : ''}</td>
+              <td class="${x.ok ? '' : 'bad'}">${x.ok ? `Delivered (${x.status})` : x.status ? `Answered ${x.status}` : 'Couldn’t reach'}${x.tries > 1 ? html`<br><span class="small muted">${x.tries} tries</span>` : ''}${!x.ok && x.next ? html`<br><span class="small muted">Trying again ${fmt.time(x.next)}</span>` : ''}</td>
+              <td class="acts"><button type="button" class="linkish" data-view="${x.id}">View</button> <button type="button" class="linkish" data-resend="${x.id}">Resend</button></td></tr>`)}</tbody></table></div>
+            <pre class="code" id="hookView" hidden></pre>
+            <p class="hint">The last 25 updates. Buyer details in them are kept only as long as they’re in this list.</p>`
+          : html`<p class="muted">Nothing sent yet. Send a test, or wait for a sale.</p>`}`);
+        $$('[data-view]', box).forEach(b => b.onclick = () => { const it = items.find(x => x.id === b.dataset.view), v = $('#hookView', box); v.hidden = false; v.textContent = JSON.stringify({ id: it.id, type: it.type, created: it.created, data: it.data }, null, 2); });
+        $$('[data-resend]', box).forEach(b => b.onclick = () => busy(b, async () => { const r = await ctx.api.resendHook(b.dataset.resend); toast(r.ok ? `Resent. Your address answered ${r.status}.` : r.status ? `Your address answered ${r.status}.` : 'Couldn’t reach your address.', r.ok ? 'good' : 'bad'); loadLog(); }));
+      }).catch(() => { box.innerHTML = String(html`<h2 class="h2 flush">Recent updates</h2><p class="muted">Couldn’t load them right now.</p>`); });
+      loadLog();
       $('#copySecret', root)?.addEventListener('click', async () => { try { await navigator.clipboard.writeText($('#secret', root).textContent); toast('Secret copied.', 'good'); } catch { /* ignore */ } });
       f.onsubmit = e => {
         e.preventDefault();
@@ -674,7 +703,8 @@ async function salesData(ctx) {
         });
       };
       $('#testHook', root).onclick = e => busy(e.currentTarget, async () => {
-        const r = await ctx.api.testIntegration();
+        const r = await ctx.api.testIntegration($('#testType', root).value);
+        loadLog();
         toast(r.ok ? `Test delivered. Your address answered ${r.status}.` : r.status ? `Your address answered ${r.status}. Check it’s set to accept POST requests.` : 'Couldn’t reach that address. Check it’s right and public.', r.ok ? 'good' : 'bad');
       });
       $('#csv', root).onclick = e => busy(e.currentTarget, async () => {

@@ -388,7 +388,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // due: owed at the door (pay-at-door reservations). door: sold at the door ({ by, method }), so already checked in.
   // tier: the ticket type ({ id, name, qty }); none for guest list and giveaway tickets. extra: more ticket fields.
   // early: sold at the early-bird price. promo: the promo code used. listUnit: the price before the promo.
-  async function issueTickets({ showId, qty, unit, user, paymentIntent, sessionId, stripeAccount, due = 0, door = null, tier = null, extra = null, noCap = false, early = false, promo = '', listUnit = null }) {
+  async function issueTickets({ showId, qty, unit, user, paymentIntent, sessionId, stripeAccount, due = 0, door = null, tier = null, extra = null, noCap = false, early = false, promo = '', listUnit = null, hook = true }) {
     const showRef = db.doc(`shows/${showId}`), secRef = db.doc(`showSecrets/${showId}`);
     const codes = [];
     const ok = await db.runTransaction(async tx => {
@@ -432,6 +432,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       return true;
     });
     if (!ok) { if (unit === 0) fail('failed-precondition', 'Sold out.'); return null; }
+    if (hook) await hookSale(showId, codes, { buyer: user?.uid ? { uid: user.uid, name: user.name || '', email: user.email || '' } : null }).catch(e => console.warn('hook:', e.message));
     return codes;
   }
 
@@ -537,17 +538,16 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   async function ticketsPaid(o, account) {
     const qty = Number(o.metadata.qty);
     const unit = Math.round(o.amount_total / qty);
-    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : null });
+    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : null, hook: false });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     await db.doc(`checkoutStarts/${o.metadata.uid}_${o.metadata.showId}`).delete().catch(() => {});
     const show = await get(`shows/${o.metadata.showId}`);
     if (show?.hostKind === 'organizer') {
       const m = o.metadata || {}, email = o.customer_details?.email || o.customer_email || '';
-      await deliver(show.artistId, 'ticket.purchased', async f => ({
-        event: eventInfo(show), order: { session_id: o.id, quantity: qty, amount: o.amount_total / 100, currency: o.currency || 'usd', ticket_codes: codes },
-        ...(f.has('buyer_name') || f.has('buyer_email') ? { buyer: { ...(f.has('buyer_name') ? { name: m.name || '' } : {}), ...(f.has('buyer_email') ? { email } : {}) } } : {}),
-        ...(f.has('event_totals') ? { totals: totals(show) } : {}),
-      }), m.m_no === '1' ? null : { eventId: `purchase_${o.id}`, email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc, url: m.m_url, value: o.amount_total, contentIds: [show.id], numItems: qty });
+      await hookSale(o.metadata.showId, codes, { buyer: { uid: m.uid, name: m.name || '', email },
+        order: { session_id: o.id, quantity: qty, amount: o.amount_total / 100, currency: o.currency || 'usd', channel: 'online', ticket_codes: codes } });
+      // Meta: the purchase, once (the browser sends the same event id)
+      if (m.m_no !== '1') await deliver(show.artistId, 'meta.only', null, { eventId: `purchase_${o.id}`, email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc, url: m.m_url, value: o.amount_total, contentIds: [show.id], numItems: qty });
     }
     return codes;
   }
@@ -571,6 +571,14 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         shipping: ship ? { name: ship.name || '', address: ship.address || {} } : null,
       });
     });
+    const ord = await get(`orders/${o.metadata.orderId}`);
+    if (ord?.artistId) {
+      const email = o.customer_details?.email || '';
+      await deliver(ord.artistId, 'merch.purchased', async f => ({
+        order: { id: o.metadata.orderId, amount: (o.amount_total ?? ord.total ?? 0) / 100, currency: o.currency || 'usd', items: (ord.lines || []).map(l => ({ name: l.name, ...(l.size ? { size: l.size } : {}), quantity: l.qty, price: (l.unit || 0) / 100 })), shipping: !!ship },
+        ...(f.has('buyer_name') || f.has('buyer_email') || f.has('buyer_id') ? { buyer: { ...(f.has('buyer_id') && ord.fanId ? { id: await buyerId(ord.fanId, ord.artistId) } : {}), ...(f.has('buyer_name') ? { name: ord.fanName || '' } : {}), ...(f.has('buyer_email') && email ? { email } : {}) } } : {}),
+      }));
+    }
   }
 
   async function sessionExpired(o) {
@@ -620,10 +628,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1), ...(owes ? { doorCash: inc(tk.due) } : {}) });
       return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', checkedIn: (show.checkedIn || 0) + 1 };
     });
-    if (res.ok && show.hostKind === 'organizer') await deliver(show.artistId, 'ticket.checked_in', async f => ({
-      event: eventInfo({ ...show, id: showId }), ticket_code: code, guest_list: !!res.vip,
-      ...(f.has('buyer_name') ? { buyer: { name: res.fanName || '' } } : {}), ...(f.has('event_totals') ? { totals: { ...totals(show), checked_in: res.checkedIn } } : {}),
-    }));
+    if (res.ok && show.hostKind === 'organizer') {
+      const tk = await get(`tickets/${code}`);
+      await deliver(show.artistId, 'ticket.checked_in', f => hookData({ ...show, id: showId }, f, { buyer: tk ? { uid: tk.fanId, name: tk.fanName } : { name: res.fanName }, tickets: tk ? [tk] : null,
+        extra: { ticket_code: code, guest_list: !!res.vip, checked_in_at: new Date(now()).toISOString() } }));
+    }
     return res;
   }
 
@@ -729,7 +738,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       await d.ref.update({ status: 'refunded' });
     }
     await notify(tickets.docs.map(d => d.data().fanId), { title: `Cancelled: ${show.title}`, body: 'The host cancelled this show. Paid tickets are being refunded to your card.', url: '/#/me', kind: 'cancel' });
-    if (show.hostKind === 'organizer') await deliver(show.artistId, 'event.cancelled', async () => ({ event: eventInfo({ ...show, id: showId }), refunded_payments: refunded.size, tickets_refunded: tickets.size }));
+    if (show.hostKind === 'organizer') await deliver(show.artistId, 'event.cancelled', f => hookData({ ...show, id: showId, status: 'cancelled' }, f, { extra: { refunded_payments: refunded.size, tickets_refunded: tickets.size } }));
     return { refundedPayments: refunded.size, tickets: tickets.size };
   }
 
@@ -1002,8 +1011,12 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // A coordinator can send their own events' sales to their own Meta Pixel / Conversions API, and to a webhook
   // (Zapier, Make, Google Sheets, their own server). Settings: integrations/{uid} (they can read it);
   // the Meta token: integrationSecrets/{uid} (server only). Deliveries never block or break a sale.
-  const HOOK_EVENTS = ['ticket.purchased', 'ticket.checked_in', 'event.cancelled'];
-  const HOOK_FIELDS = ['buyer_name', 'buyer_email', 'event_totals'];
+  // what can be sent: kinds of update, and optional parts of each (see hookData)
+  const HOOK_EVENTS = ['ticket.purchased', 'ticket.checked_in', 'ticket.transferred', 'event.sold_out', 'event.cancelled', 'waitlist.joined', 'review.posted', 'merch.purchased'];
+  const HOOK_FIELDS = ['buyer_name', 'buyer_email', 'buyer_id', 'ticket_details', 'source', 'event_details', 'event_totals'];
+  // a failed update is tried again after 5 minutes, 30 minutes, 2 hours and 12 hours
+  const HOOK_RETRY = [5, 30, 120, 720].map(m => m * 60e3);
+  const HOOK_LOG = 25;
   const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
   const newSecret = () => 'ndsec_' + hex(crypto.getRandomValues(new Uint8Array(24)));
   const hmac = async (secret, msg) => {
@@ -1053,21 +1066,96 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { ok: true, webhookSecret: secret };
   }
 
-  async function postHook(uid, integ, type, data) {
-    const body = JSON.stringify({ id: `evt_${hex(crypto.getRandomValues(new Uint8Array(10)))}`, type, created: new Date(now()).toISOString(), data });
+  // one attempt at one update. The body (and its id) stays the same on every retry, so receivers can ignore repeats.
+  async function sendHook(integ, item) {
+    const body = JSON.stringify({ id: item.id, type: item.type, created: item.created, attempt: (item.tries || 0) + 1, data: item.data });
     const t = Math.floor(now() / 1000);
-    let status = 0, ok = false;
     try {
-      const r = await withTimeout(fx(integ.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'Nightdrive-Webhooks/1',
-        'X-Nightdrive-Event': type, 'X-Nightdrive-Signature': `t=${t},v1=${await hmac(integ.webhookSecret, `${t}.${body}`)}` }, body }));
-      status = r.status; ok = r.ok;
-    } catch (e) { status = 0; }
-    await db.doc(`integrations/${uid}`).update({ lastDelivery: { type, status, ok, at: new Date(now()).toISOString() } }).catch(() => {});
-    return { ok, status };
+      const r = await withTimeout(fx(integ.webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'Nightdrive-Webhooks/2',
+        'X-Nightdrive-Event': item.type, 'X-Nightdrive-Delivery': item.id, 'X-Nightdrive-Attempt': String((item.tries || 0) + 1),
+        'X-Nightdrive-Signature': `t=${t},v1=${await hmac(integ.webhookSecret, `${t}.${body}`)}` }, body }));
+      return { ok: r.ok, status: r.status };
+    } catch { return { ok: false, status: 0 }; }
+  }
+  // keep the last HOOK_LOG updates per coordinator (server only), with what was sent, so failures can be retried and resent
+  async function logHook(uid, item, res) {
+    const ref = db.doc(`hookLog/${uid}`), cur = (await get(`hookLog/${uid}`)) || {};
+    const tries = (item.tries || 0) + 1, wait = HOOK_RETRY[tries - 1];
+    const next = res.ok || item.manual || wait == null ? 0 : now() + wait;
+    const entry = { id: item.id, type: item.type, created: item.created, data: item.data, status: res.status, ok: res.ok, tries, next, at: now() };
+    const items = [entry, ...(cur.items || []).filter(x => x.id !== item.id)].sort((a, b) => b.at - a.at).slice(0, HOOK_LOG);
+    await ref.set({ items, pending: items.some(x => !x.ok && x.next), artistId: uid }, { merge: true });
+    await db.doc(`integrations/${uid}`).update({ lastDelivery: { type: item.type, status: res.status, ok: res.ok, at: new Date(now()).toISOString() } }).catch(() => {});
+    return entry;
+  }
+  async function postHook(uid, integ, type, data) {
+    const item = { id: `evt_${hex(crypto.getRandomValues(new Uint8Array(10)))}`, type, created: new Date(now()).toISOString(), data, tries: 0 };
+    const res = await sendHook(integ, item);
+    await logHook(uid, item, res).catch(e => console.warn('hook log:', e.message));
+    return res;
+  }
+  // the scheduled job: try failed updates again when they're due
+  async function retryHooks() {
+    let n = 0;
+    for (const d of (await db.collection('hookLog').where('pending', '==', true).get()).docs.slice(0, 20)) {
+      const uid = d.id, integ = await get(`integrations/${uid}`);
+      const due = (d.data().items || []).filter(x => !x.ok && x.next && x.next <= now()).slice(0, 5);
+      if (!integ?.webhookUrl || !integ.webhookSecret) { await d.ref.set({ pending: false }, { merge: true }); continue; }
+      for (const x of due) { await logHook(uid, x, await sendHook(integ, x)); n++; }
+    }
+    return n;
   }
 
+  // a stable, anonymous id for a buyer, the same across this coordinator's events (not across coordinators)
+  const buyerId = async (uid, artistId) => uid ? 'byr_' + (await hmac(`nightdrive-buyer:${artistId}`, uid)).slice(0, 20) : '';
   const eventInfo = show => ({ id: show.id, title: show.title, starts_at: new Date(L.toMs(show.startsAt)).toISOString(), venue: show.venue || '', city: show.city || '', url: `${appUrl}/#/show/${show.id}` });
-  const totals = show => ({ tickets_sold: show.sold || 0, capacity: show.capacity || 0, gross: (show.gross || 0) / 100, checked_in: show.checkedIn || 0 });
+  const totals = show => ({ tickets_sold: show.sold || 0, capacity: show.capacity || 0, gross: (show.gross || 0) / 100, door_cash: (show.doorCash || 0) / 100, checked_in: show.checkedIn || 0, waitlist: show.waitCount || 0 });
+  const iso = v => (L.toMs(v) ? new Date(L.toMs(v)).toISOString() : null);
+  async function eventDetails(show) {
+    const acts = (await db.collection('lineup').where('showId', '==', show.id).get()).docs.map(d => d.data()).filter(l => l.status === 'accepted').map(l => l.artistName);
+    return {
+      host: show.hostName || show.artistName || '', address: show.address || '', ages: show.ages || 'all ages', genre: show.genre || '',
+      price: (show.price || 0) / 100, door_price: (show.doorPrice || 0) / 100, capacity: show.capacity || 0,
+      ticket_types: (show.tiers || []).map(t => ({ id: t.id, name: t.name, price: (t.price || 0) / 100, quantity: t.qty || 0 })),
+      lineup: [...new Set([show.hostName || show.artistName, ...acts, ...(show.otherArtists || []).map(x => x?.name || x)].filter(Boolean))],
+      set_times: (show.setTimes || []).map(x => ({ name: x.name, starts_at: iso(x.at), ends_at: iso(x.end) })),
+      sponsors: (show.sponsors || []).map(x => ({ name: x.name, credit: x.credit || 'Presented by' })),
+    };
+  }
+  const ticketRow = t => ({ code: t.code, type: t.type === 'vip' ? 'guest_list' : t.type === 'giveaway' ? 'giveaway' : 'paid', tier: t.tierName || 'General admission', price: (t.price || 0) / 100,
+    ...(t.due && !t.paidAt ? { due_at_door: t.due / 100 } : {}), early_bird: !!t.early, promo_code: t.promo || '', status: t.status });
+  const channelOf = t => t.door ? (t.paidMethod === 'cash' ? 'door_cash' : t.paidMethod === 'card' ? 'door_card' : 'door') : t.type === 'giveaway' ? 'giveaway' : t.type === 'vip' ? 'guest_list' : t.payAtDoor ? 'reserved' : t.paymentIntent ? 'online' : 'free';
+  const sourceOf = t => ({ channel: channelOf(t), ref: t.ref || '', ref_name: t.refName || (t.ref ? t.ref : '') });
+  // the data for one update. f: the parts the coordinator chose; buyer: { uid, name, email }
+  async function hookData(show, f, { buyer = null, tickets = null, extra = {} } = {}) {
+    const out = { event: eventInfo(show), ...extra };
+    if (f.has('event_details')) out.event.details = await eventDetails(show);
+    if (buyer && (f.has('buyer_name') || f.has('buyer_email') || f.has('buyer_id'))) {
+      out.buyer = { ...(f.has('buyer_id') && buyer.uid ? { id: await buyerId(buyer.uid, show.artistId) } : {}), ...(f.has('buyer_name') ? { name: buyer.name || '' } : {}), ...(f.has('buyer_email') && buyer.email ? { email: buyer.email } : {}) };
+    }
+    if (tickets?.length && f.has('ticket_details')) out.tickets = tickets.map(ticketRow);
+    if (tickets?.length && f.has('source')) out.source = sourceOf(tickets[0]);
+    if (f.has('event_totals')) out.totals = totals((await get(`shows/${show.id}`)) || show);
+    return out;
+  }
+  const ticketsByCode = async codes => (await Promise.all((codes || []).map(c => get(`tickets/${c}`)))).filter(Boolean);
+  // a sale of any kind (online, free RSVP, reservation, door, giveaway) and, if it filled the room, a sold-out update
+  async function hookSale(showId, codes, { buyer = null, order = null } = {}) {
+    const show = await get(`shows/${showId}`);
+    if (show?.hostKind !== 'organizer' || !codes?.length) return;
+    show.id = showId;
+    const tickets = await ticketsByCode(codes);
+    const first = tickets[0] || {};
+    await deliver(show.artistId, 'ticket.purchased', f => hookData(show, f, { buyer: buyer || { uid: first.fanId, name: first.fanName }, tickets,
+      extra: { order: order || { quantity: codes.length, amount: tickets.reduce((a, t) => a + (t.price || 0), 0) / 100, currency: 'usd', channel: channelOf(first), ticket_codes: codes } } }));
+    if (show.capacity && (show.sold || 0) >= show.capacity) {
+      const log = (await get(`hookLog/${show.artistId}`)) || {};
+      if (!(log.soldOut || {})[showId]) {
+        await db.doc(`hookLog/${show.artistId}`).set({ soldOut: { ...(log.soldOut || {}), [showId]: now() } }, { merge: true });
+        await deliver(show.artistId, 'event.sold_out', f => hookData(show, f, { extra: { sold_out_at: new Date(now()).toISOString() } }));
+      }
+    }
+  }
 
   // send one update for a coordinator's event, to their webhook and (for sales) their Meta Pixel
   async function deliver(artistId, type, build, metaPurchase) {
@@ -1084,13 +1172,41 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     } catch (e) { console.warn('coordinator delivery:', e.message); }
   }
 
-  async function testIntegration(user) {
+  const SAMPLE_SHOW = () => ({ id: 'example', title: 'Example event', startsAt: now() + 7 * 86400e3, venue: 'Example venue', city: 'Huntsville', address: '100 Example St', hostName: 'You', price: 1500, capacity: 200, sold: 42, gross: 63000, checkedIn: 0,
+    setTimes: [{ name: 'Opener', at: now() + 7 * 86400e3 + 3600e3 }], sponsors: [{ name: 'Example Sponsor', credit: 'Presented by' }] });
+  async function testIntegration(user, { type = 'ticket.purchased' } = {}) {
     const integ = await get(`integrations/${user.uid}`);
     if (!integ?.webhookUrl) fail('failed-precondition', 'Add a web address and save first.');
-    const r = await postHook(user.uid, integ, 'test', { message: 'Test from Nightdrive. Real updates look like this.', event: { id: 'example', title: 'Example event', starts_at: new Date(now() + 7 * 86400e3).toISOString(), venue: 'Example venue', city: '', url: appUrl },
-      order: { session_id: 'cs_test', quantity: 2, amount: 30, currency: 'usd' }, ...(integ.webhookFields?.includes('buyer_name') ? { buyer: { name: 'Sample Buyer', ...(integ.webhookFields.includes('buyer_email') ? { email: 'buyer@example.com' } : {}) } } : integ.webhookFields?.includes('buyer_email') ? { buyer: { email: 'buyer@example.com' } } : {}),
-      ...(integ.webhookFields?.includes('event_totals') ? { totals: { tickets_sold: 42, capacity: 200, gross: 630, checked_in: 0 } } : {}) });
-    return r;
+    if (!HOOK_EVENTS.includes(type)) type = 'ticket.purchased';
+    const f = new Set(integ.webhookFields || []), show = SAMPLE_SHOW();
+    const tk = [{ code: 'TEST-0001', fanId: 'sample', fanName: 'Sample Buyer', price: 1500, status: 'valid', paymentIntent: 'pi_test', ref: 'qr', refName: 'QR code' }, { code: 'TEST-0002', fanId: 'sample', fanName: 'Sample Buyer', price: 1500, status: 'valid', paymentIntent: 'pi_test', ref: 'qr', refName: 'QR code' }];
+    const buyer = { uid: 'sample', name: 'Sample Buyer', email: 'buyer@example.com' };
+    const extra = { 'ticket.purchased': { order: { session_id: 'cs_test', quantity: 2, amount: 30, currency: 'usd', channel: 'online', ticket_codes: tk.map(t => t.code) } },
+      'ticket.checked_in': { ticket_code: 'TEST-0001', guest_list: false }, 'ticket.transferred': { ticket_code: 'TEST-0003', previous_code: 'TEST-0001' },
+      'event.sold_out': { sold_out_at: new Date(now()).toISOString() }, 'event.cancelled': { refunded_payments: 12, tickets_refunded: 20 },
+      'waitlist.joined': { quantity: 2, waiting: 9 }, 'review.posted': { rating: 5, text: 'Great night.' },
+      'merch.purchased': { order: { id: 'ord_test', amount: 35, currency: 'usd', items: [{ name: 'Tour shirt', size: 'L', quantity: 1, price: 25 }, { name: 'Poster', quantity: 1, price: 10 }], pickup: true } } }[type];
+    const data = await hookData(show, f, { buyer: ['event.sold_out', 'event.cancelled'].includes(type) ? null : buyer, tickets: ['ticket.purchased', 'ticket.checked_in'].includes(type) ? tk : null, extra: { test: true, ...extra } });
+    if (f.has('event_details')) data.event.details = { ...data.event.details, lineup: ['You', 'Opener'] };
+    const item = { id: `evt_test_${hex(crypto.getRandomValues(new Uint8Array(6)))}`, type, created: new Date(now()).toISOString(), data, tries: 0, manual: true };
+    const res = await sendHook(integ, item);
+    await logHook(user.uid, item, res);
+    return res;
+  }
+  // the coordinator's recent updates, and sending one again by hand
+  async function hookLog(user) {
+    const a = await get(`artists/${user.uid}`);
+    if (!a || a.kind !== 'organizer') fail('permission-denied', 'Sales tracking is for event coordinators.');
+    return { items: ((await get(`hookLog/${user.uid}`))?.items || []).map(x => ({ ...x, next: x.next || 0 })) };
+  }
+  async function resendHook(user, { id } = {}) {
+    const integ = await get(`integrations/${user.uid}`);
+    if (!integ?.webhookUrl || !integ.webhookSecret) fail('failed-precondition', 'Add a web address and save first.');
+    const item = ((await get(`hookLog/${user.uid}`))?.items || []).find(x => x.id === id);
+    if (!item) fail('not-found', 'That update isn’t in your recent list any more.');
+    const res = await sendHook(integ, item);
+    await logHook(user.uid, { ...item, manual: true }, res);
+    return res;
   }
 
   // ---------- price breaks (admins) ----------
@@ -1340,6 +1456,12 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       return true;
     });
     if (!ok) fail('failed-precondition', 'This ticket can’t be claimed anymore. It may have been used or refunded.');
+    if (show.hostKind === 'organizer') await deliver(show.artistId, 'ticket.transferred', async f => {
+      const tk = await get(`tickets/${newCode}`);
+      const d = await hookData({ ...show, id: tr.showId }, f, { buyer: { uid: user.uid, name: user.name || '', email: user.email || '' }, tickets: tk ? [tk] : null, extra: { ticket_code: newCode, previous_code: tr.code } });
+      if (f.has('buyer_name') || f.has('buyer_id')) d.from = { ...(f.has('buyer_id') ? { id: await buyerId(tr.fromUid, show.artistId) } : {}), ...(f.has('buyer_name') ? { name: tr.fromName || '' } : {}) };
+      return d;
+    });
     await notify([tr.fromUid], { title: 'Your ticket was claimed', body: `${user.name || 'Your friend'} claimed the ticket you sent for ${tr.showTitle || 'the show'}.`, url: '/#/me', kind: 'transfer' });
     return { code: newCode, showId: tr.showId };
   }
@@ -1449,6 +1571,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const ref = db.doc(`reviews/${showId}_${user.uid}`);
     const prev = await get(`reviews/${showId}_${user.uid}`);
     await ref.set({ showId, showTitle: show.title || '', artistId: show.artistId, hostGroup: show.hostGroup || '', uid: user.uid, name: (user.name || 'Fan').slice(0, 80), rating, text, at: now(), ...(prev ? { createdAt: prev.createdAt || ts(), editedAt: ts(), reply: prev.reply || '' } : { createdAt: ts() }) });
+    if (show.hostKind === 'organizer') await deliver(show.artistId, 'review.posted', f => hookData({ ...show, id: showId }, f, { buyer: { uid: user.uid, name: user.name || '' }, extra: { rating, text, edited: !!prev } }));
     return { ok: true };
   }
 
@@ -1599,6 +1722,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       }
     }
     // 1b. the day after: people who were checked in get the recap (pictures, who played, a rating)
+    // failed webhook updates that are due another try
+    out.hooks = await retryHooks().catch(e => (console.warn('hook retry:', e.message), 0));
     out.recaps = 0;
     const lastNight = (await db.collection('shows').where('startsAt', '>=', new Date(t - 40 * 3600e3)).where('startsAt', '<=', new Date(t - 14 * 3600e3)).get()).docs;
     for (const d of lastNight.filter(x => !x.data().recapped).slice(0, 5)) {
@@ -2037,6 +2162,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (had.exists && ['waiting', 'offered'].includes(had.data().status)) return { status: had.data().status };
     await ref.set({ showId, uid: user.uid, name: user.name || '', artistId: show.artistId, showTitle: show.title || '', qty, status: 'waiting', at: now(), createdAt: ts() });
     await db.doc(`shows/${showId}`).update({ waitCount: inc(1) });
+    if (show.hostKind === 'organizer') await deliver(show.artistId, 'waitlist.joined', f => hookData({ ...show, id: showId }, f, { buyer: { uid: user.uid, name: user.name || '', email: user.email || '' }, extra: { quantity: qty, waiting: (show.waitCount || 0) + 1 } }));
     return { status: 'waiting' };
   }
   async function leaveWaitlist(user, { showId } = {}) {
@@ -2144,5 +2270,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

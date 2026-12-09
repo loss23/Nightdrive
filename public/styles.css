@@ -1920,3 +1920,9 @@ a.spchip:hover, a.spchip:focus-visible { outline: 2px solid var(--gold); outline
 .spfields .field { margin-bottom: 8px; }
 @media (max-width: 560px) { .sprowtop { flex-direction: column; } }
 #addSp { width: fit-content; }
+/* webhook settings */
+.hookopts .check { align-items: flex-start; margin: 6px 0; }
+.hookopts code { opacity: .7; margin-left: 4px; }
+.hooklog td.bad { color: var(--gold); }
+.hooklog code { font-size: .85em; }
+#hookView { max-height: 360px; overflow: auto; margin-top: 12px; }
