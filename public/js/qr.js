@@ -149,17 +149,48 @@ export function qrMatrix(text, { ecc = 'M' } = {}) {
   return grid;
 }
 
-// SVG with a 4-module quiet zone. Dark modules use currentColor-free fixed colors so scanners read it.
-// logo: true puts the Nightdrive mark in the middle (and uses level H so it still scans).
-export function qrSvg(text, { dark = '#120826', light = '#FFFFFF', label = 'Ticket QR code', logo = false } = {}) {
-  const g = qrMatrix(text, { ecc: logo ? 'H' : 'M' }), n = g.length + 8;
-  // the logo tile covers about 22% of the width (5% of the area), well inside what level H recovers
-  const box = logo ? Math.round(g.length * 0.22) | 1 : 0, lo = (n - box) / 2;
-  const covered = (x, y) => logo && x + 4 >= lo - 0.5 && x + 4 < lo + box + 0.5 && y + 4 >= lo - 0.5 && y + 4 < lo + box + 0.5;
+// The Nightdrive QR look: soft, rounded modules that flow into each other, rounded "eyes" in the corners
+// with a sunset-coloured pupil, and the N in the middle for links. Every colour stays very dark on white
+// (scanners read lightness, not hue), the quiet zone stays 4 modules wide and the grid stays whole, so it
+// reads as reliably as a plain code. style: 'brand' (links, flyers) or 'ticket' (door scans: no gradient
+// on the data, nothing in the middle). logo: true puts the Nightdrive mark in the middle (level H).
+let qrSeq = 0;
+export function qrSvg(text, { dark = '#120826', light = '#FFFFFF', label = 'Ticket QR code', logo = false, style = logo ? 'brand' : 'ticket' } = {}) {
+  const g = qrMatrix(text, { ecc: logo ? 'H' : 'M' }), size = g.length, Q = 4, n = size + Q * 2, id = `ndq${++qrSeq}`;
+  const box = logo ? Math.round(size * 0.22) | 1 : 0, lo = (n - box) / 2;
+  const covered = (x, y) => logo && x + Q >= lo - 0.5 && x + Q < lo + box + 0.5 && y + Q >= lo - 0.5 && y + Q < lo + box + 0.5;
+  const eye = (x, y) => (x < 7 && y < 7) || (x >= size - 7 && y < 7) || (x < 7 && y >= size - 7);
+  const on = (x, y) => x >= 0 && y >= 0 && x < size && y < size && g[y][x] && !eye(x, y) && !covered(x, y);
+  // each dark module is a square whose outer corners round off where it has no neighbour on either side,
+  // so runs of modules join into smooth strokes and lone ones become dots
+  const r = 0.5;
   let d = '';
-  g.forEach((row, y) => row.forEach((on, x) => { if (on && !covered(x, y)) d += `M${x + 4} ${y + 4}h1v1h-1z`; }));
-  const mark = logo ? `<g transform="translate(${lo} ${lo})"><rect x="-0.6" y="-0.6" width="${box + 1.2}" height="${box + 1.2}" rx="${box * 0.24}" fill="${light}"/><rect width="${box}" height="${box}" rx="${box * 0.2}" fill="#04030a"/><g transform="translate(${box * 0.16} ${box * 0.16}) scale(${box * 0.0068})">${MARK}</g></g>` : '';
-  return `<svg class="qr" viewBox="0 0 ${n} ${n}" role="img" aria-label="${String(label).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`)}" xmlns="http://www.w3.org/2000/svg"><defs>${logo ? MARK_DEFS : ''}</defs><rect width="${n}" height="${n}" fill="${light}"/><path d="${d}" fill="${dark}" shape-rendering="crispEdges"/>${mark}</svg>`;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    if (!on(x, y)) continue;
+    const X = x + Q, Y = y + Q, up = on(x, y - 1), dn = on(x, y + 1), lf = on(x - 1, y), rt = on(x + 1, y);
+    const tl = !up && !lf ? r : 0, tr = !up && !rt ? r : 0, br = !dn && !rt ? r : 0, bl = !dn && !lf ? r : 0;
+    d += `M${X + tl} ${Y}H${X + 1 - tr}${tr ? `a${tr} ${tr} 0 0 1 ${tr} ${tr}` : ''}V${Y + 1 - br}${br ? `a${br} ${br} 0 0 1 -${br} ${br}` : ''}H${X + bl}${bl ? `a${bl} ${bl} 0 0 1 -${bl} -${bl}` : ''}V${Y + tl}${tl ? `a${tl} ${tl} 0 0 1 ${tl} -${tl}` : ''}Z`;
+  }
+  // the three corner eyes: a rounded ring (7×7, one module thick) and a rounded 3×3 pupil
+  const rr = (x, y, w, h, rad) => `M${x + rad} ${y}H${x + w - rad}a${rad} ${rad} 0 0 1 ${rad} ${rad}V${y + h - rad}a${rad} ${rad} 0 0 1 -${rad} ${rad}H${x + rad}a${rad} ${rad} 0 0 1 -${rad} -${rad}V${y + rad}a${rad} ${rad} 0 0 1 ${rad} -${rad}Z`;
+  const rrIn = (x, y, w, h, rad) => `M${x + rad} ${y}a${rad} ${rad} 0 0 0 -${rad} ${rad}V${y + h - rad}a${rad} ${rad} 0 0 0 ${rad} ${rad}H${x + w - rad}a${rad} ${rad} 0 0 0 ${rad} -${rad}V${y + rad}a${rad} ${rad} 0 0 0 -${rad} -${rad}Z`;
+  let rings = '', pupils = '';
+  for (const [ex, ey] of [[0, 0], [size - 7, 0], [0, size - 7]]) {
+    const X = ex + Q, Y = ey + Q;
+    const er = style === 'brand' ? 1.8 : 1.2, pr = style === 'brand' ? 0.8 : 0.6;
+    rings += rr(X, Y, 7, 7, er) + rrIn(X + 1, Y + 1, 5, 5, Math.max(0.01, er - 0.8));
+    pupils += rr(X + 2, Y + 2, 3, 3, pr);
+  }
+  const brand = style === 'brand';
+  const ink = brand ? `url(#${id}d)` : dark;
+  const eyeInk = `url(#${id}e)`;
+  const defs = `<linearGradient id="${id}d" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${n}" y2="${n}"><stop offset="0" stop-color="#1c0733"/><stop offset=".55" stop-color="#2a0b4a"/><stop offset="1" stop-color="#3a0f5e"/></linearGradient>`
+    + `<linearGradient id="${id}e" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a3123f"/><stop offset=".5" stop-color="#8a0f63"/><stop offset="1" stop-color="#4b1a9e"/></linearGradient>`
+    + (logo ? MARK_DEFS : '');
+  const mark = logo ? `<g transform="translate(${lo} ${lo})"><rect x="-0.7" y="-0.7" width="${box + 1.4}" height="${box + 1.4}" rx="${box * 0.3}" fill="${light}"/><rect width="${box}" height="${box}" rx="${box * 0.26}" fill="#04030a"/><rect x=".25" y=".25" width="${box - 0.5}" height="${box - 0.5}" rx="${box * 0.24}" fill="none" stroke="url(#${id}e)" stroke-width=".5"/><g transform="translate(${box * 0.16} ${box * 0.16}) scale(${box * 0.0068})">${MARK}</g></g>` : '';
+  return `<svg class="qr" viewBox="0 0 ${n} ${n}" role="img" aria-label="${String(label).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`)}" xmlns="http://www.w3.org/2000/svg"><defs>${defs}</defs>`
+    + `<rect width="${n}" height="${n}" rx="${brand ? 3 : 1.5}" fill="${light}"/><path d="${d}" fill="${ink}"/>`
+    + `<path d="${rings}" fill="${brand ? ink : dark}" fill-rule="evenodd"/><path d="${pupils}" fill="${eyeInk}"/>${mark}</svg>`;
 }
 // the Nightdrive N (same drawing as icons/nightdrive.svg), in a 100×100 box
 const MARK_DEFS = '<linearGradient id="ndqg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc46b"/><stop offset=".34" stop-color="#ff8a3d"/><stop offset=".68" stop-color="#ff4fa3"/><stop offset="1" stop-color="#a875ff"/></linearGradient>'
