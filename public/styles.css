@@ -2170,3 +2170,19 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
   .sside { font-size: 13px; max-width: 34%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 .searchbar input, .searchbar input:focus, .searchbar input:focus-visible { border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important; }
+
+/* Venue desk */
+.vdstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 6px 0 18px; }
+.vdstat { display: grid; gap: 4px; padding: 16px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--text); text-decoration: none; }
+.vdstat b { font: 400 40px/1 var(--display); color: var(--gold); }
+.vdstat span { font-size: 14px; color: var(--muted); }
+.vdstat.hot { border-color: var(--magenta); }
+.vdstat.hot b { color: var(--magenta); }
+.vdstat:hover { border-color: var(--cyan); }
+.vdacts { margin-bottom: 8px; }
+.vdgigs { display: grid; gap: 8px; }
+.vdgigs li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--edge); border-radius: 12px; }
+.vdgigs a { display: grid; gap: 2px; color: inherit; text-decoration: none; min-width: 0; }
+.vdpick { min-width: 200px; margin: 0; }
+.venuegigs { margin: 18px 0; }
+@media (max-width: 720px) { .vdstats { grid-template-columns: 1fr 1fr; } .vdstat b { font-size: 32px; } }

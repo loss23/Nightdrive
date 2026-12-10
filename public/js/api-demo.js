@@ -4,7 +4,7 @@ import { makeDb, FieldValue } from './server/mockdb.js';
 import { makeHandlers } from './server/handlers.js';
 import { toMs, ticketCode, isAnnounced } from './logic.js';
 
-const KEY = 'nightdrive_demo_v31', UKEY = 'nightdrive_demo_uid';
+const KEY = 'nightdrive_demo_v33', UKEY = 'nightdrive_demo_uid';
 const db = makeDb();
 const load = () => { try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) { for (const [k, v] of j) db.store.set(k, v); return true; } } catch {} return false; };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...db.store])); } catch {} };
@@ -67,6 +67,7 @@ export const api = {
     { uid: 'demo-studio', label: 'Gold Room Studios', note: 'Studio owner: rooms and bookings' },
     { uid: 'demo-coord', label: 'Lakeside Nights', note: 'Event coordinator: puts on shows with other artists' },
     { uid: 'demo-media', label: 'Lens & Loud', note: 'Media creator: shoots shows, gets coverage requests' },
+    { uid: 'demo-venue', label: 'The Hideaway', note: 'Venue: posts gigs, answers date requests' },
   ],
   async signInAs(id) { uid = id; localStorage.setItem(UKEY, id); this._emit(); },
   async signUpEmail(email, pass, name) {
@@ -130,6 +131,7 @@ export const api = {
   crewSignup: s(async (showId, shiftId, join, phone = '') => server.crewSignup(user(), { showId, shiftId, join, phone })),
   crewRemove: s(async (showId, id) => server.crewRemove(user(), { showId, uid: id })),
   getVenue: async id => one(`venues/${id}`),
+  myVenues: async u => all('venues', v => v.ownerId === (u || uid) && !v.hidden),
   listVenues: async () => all('venues', v => !v.hidden),
   venuesInCity: async slug => all('venues', v => v.citySlug === slug && !v.hidden).sort((a, b) => a.name.localeCompare(b.name)),
   myVenues: async () => all('venues', v => v.ownerId === uid),
@@ -448,7 +450,7 @@ function seed() {
   const at = (days, hour) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
   const put = (p, d) => db.put(p, d);
   const people = [
-    ['demo-fan', 'Jay Park', ['fan']], ['demo-artist', 'Nova Reyes', ['fan', 'artist']], ['demo-studio', 'Marisol Gold', ['studio']], ['demo-coord', 'Dana Brooks', ['fan', 'organizer']], ['demo-media', 'Rae Okafor', ['fan', 'media']],
+    ['demo-fan', 'Jay Park', ['fan']], ['demo-artist', 'Nova Reyes', ['fan', 'artist']], ['demo-studio', 'Marisol Gold', ['studio']], ['demo-coord', 'Dana Brooks', ['fan', 'organizer']], ['demo-media', 'Rae Okafor', ['fan', 'media']], ['demo-venue', 'Marcus Hale', ['venue']],
   ];
   for (const [id, name, roles] of people) put(`users/${id}`, { name, email: id + '@demo.nightdrive', roles, city: 'Chicago', lat: C.lat, lng: C.lng });
 
@@ -572,12 +574,23 @@ function seed() {
         put('crew/sh1', { artistId: 'demo-artist', showTitle: sh1.title, venue: sh1.venue, startsAt: sh1.startsAt, open: true, filled: { door1: 1 },
           shifts: [{ id: 'load', role: 'Load-in', start: st - 3 * 3600e3, end: st - 3600e3, slots: 3, note: 'Help carry gear in. Free entry for the night.' }, { id: 'door1', role: 'Door', start: st - 1800e3, end: st + 2 * 3600e3, slots: 2, note: 'Scan tickets on your phone. Ask for Dana.' }, { id: 'merch', role: 'Merch table', start: st, end: st + 4 * 3600e3, slots: 1, note: 'Cash box and card reader provided.' }] });
         put('crew/sh1/signups/demo-media', { uid: 'demo-media', name: 'Rae Okafor', email: 'rae@demo.nightdrive', phone: '312-555-0144', shiftIds: ['door1'], at: Date.now() - 86400e3 }); } }
-    // venue pages: The Hideaway is Dana's room, and Kilo asked for a date there
+    // venue pages: The Hideaway is Marcus's room, and Kilo asked for a date there
     { const sh1 = db.read('shows/sh1'), sh2 = db.read('shows/sh2');
       const vk = (n, c) => [n, c].map(x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).join('-');
-      if (sh1) put(`venues/${vk(sh1.venue, sh1.city)}`, { ownerId: 'demo-coord', name: sh1.venue, city: sh1.city || 'Chicago', citySlug: String(sh1.city || 'Chicago').toLowerCase().replace(/[^a-z0-9]+/g, '-'), address: sh1.address || '', lat: sh1.lat, lng: sh1.lng, capacity: 180, ages: '21+', about: 'A listening room with a big heart. Two bars, a real stage, and a crowd that shows up for new music.', backline: 'Full PA with 4 monitors, Shure mics, house drum kit (bring your own cymbals), DJ booth with two CDJ-3000s.', rules: 'Load-in at 6. Curfew 1 AM. Merch: you keep 100%.', contact: '@thehideaway', parking: 'Free lot behind the building after 6. Street parking on Elm is free after 7.', entrance: 'Side door on Elm St. The line forms under the red light.', access: 'Step-free entrance and an accessible restroom. Ask the door for a seat near the stage.', bags: 'Small bags only. Cards and cash at both bars.', bookable: true, photoURL: '', createdAt: Date.now() - 40 * 86400e3 });
+      if (sh1) put(`venues/${vk(sh1.venue, sh1.city)}`, { ownerId: 'demo-venue', name: sh1.venue, city: sh1.city || 'Chicago', citySlug: String(sh1.city || 'Chicago').toLowerCase().replace(/[^a-z0-9]+/g, '-'), address: sh1.address || '', lat: sh1.lat, lng: sh1.lng, capacity: 180, ages: '21+', about: 'A listening room with a big heart. Two bars, a real stage, and a crowd that shows up for new music.', backline: 'Full PA with 4 monitors, Shure mics, house drum kit (bring your own cymbals), DJ booth with two CDJ-3000s.', rules: 'Load-in at 6. Curfew 1 AM. Merch: you keep 100%.', contact: '@thehideaway', parking: 'Free lot behind the building after 6. Street parking on Elm is free after 7.', entrance: 'Side door on Elm St. The line forms under the red light.', access: 'Step-free entrance and an accessible restroom. Ask the door for a seat near the stage.', bags: 'Small bags only. Cards and cash at both bars.', bookable: true, photoURL: '', createdAt: Date.now() - 40 * 86400e3 });
       if (sh2) put(`venues/${vk(sh2.venue, sh2.city)}`, { ownerId: 'nobody', name: sh2.venue, city: sh2.city || 'Chicago', citySlug: String(sh2.city || 'Chicago').toLowerCase().replace(/[^a-z0-9]+/g, '-'), address: sh2.address || '', lat: sh2.lat, lng: sh2.lng, capacity: 400, ages: '21+', about: 'Neighborhood bar and venue with shows most nights.', backline: 'PA, mics and monitors. Bring your own instruments.', rules: '', contact: '', bookable: true, photoURL: '', createdAt: Date.now() - 80 * 86400e3 });
-      if (sh1) put('venueRequests/vr-demo', { venueId: vk(sh1.venue, sh1.city), venueName: sh1.venue, ownerId: 'demo-coord', fromUid: 'a-kilo', fromName: 'Kilo Varsity', fromKind: 'artist', date: Date.now() + 30 * 86400e3, note: 'Crate Tape anniversary show with two openers. Usually draw 120 to 150.', status: 'pending', at: Date.now() - 7200e3 }); }
+      if (sh1) put('venueRequests/vr-demo', { venueId: vk(sh1.venue, sh1.city), venueName: sh1.venue, ownerId: 'demo-venue', fromUid: 'a-kilo', fromName: 'Kilo Varsity', fromKind: 'artist', date: Date.now() + 30 * 86400e3, note: 'Crate Tape anniversary show with two openers. Usually draw 120 to 150.', status: 'pending', at: Date.now() - 7200e3 }); }
+    // The Hideaway posts gigs; Kilo already applied for the Friday one
+    { const sh1 = db.read('shows/sh1'), vk = (n, c) => [n, c].map(x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).join('-');
+    if (sh1) {
+      const vid = vk(sh1.venue, sh1.city), day = n => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(21, 0, 0, 0); return d.getTime(); };
+      const fri = (() => { const d = new Date(); d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7 || 7) + 7); d.setHours(21, 0, 0, 0); return d.getTime(); })();
+      const g = { hostId: 'demo-venue', hostName: sh1.venue, hostKind: 'venue', venueId: vid, showId: '', venue: sh1.venue, city: sh1.city || 'Chicago', lat: sh1.lat, lng: sh1.lng, status: 'open', createdAt: Date.now() - 2 * 86400e3 };
+      put('slots/sl-v1', { ...g, title: 'Friday night headliner', startsAt: fri, slotLength: 75, pay: 25000, payNote: '$50 bar tab, 6 guest list spots', genres: 'R&B, soul, hip-hop with a live band', details: 'Full PA and a house engineer. Load-in at 7. Bring your own backline except drums.', apps: 1 });
+      put('slots/sl-v2', { ...g, title: 'Sunday DJ residency (4 weeks)', startsAt: day(11), slotLength: 180, pay: 15000, payNote: 'per night', genres: 'House, disco, soul', details: 'Chill early, dancing by 11. Pioneer CDJs and a DJM mixer in the booth.', apps: 0 });
+      put('slots/sl-v1/apps/a-kilo', { uid: 'a-kilo', artistName: 'Kilo Varsity', genre: 'Hip-hop', city: 'Bronzeville', message: 'We play with a live drummer and keys now. Last show at the Empty Bottle sold out. Happy to send a video.', status: 'pending', at: Date.now() - 86400e3 });
+    }
+    }
     // Rae is driving to Crate Tape live and can take two friends
     put('rides/ride-rae', { showId: 'sh2', showTitle: db.read('shows/sh2')?.title || 'Crate Tape live', startsAt: db.read('shows/sh2')?.startsAt, uid: 'demo-media', name: 'Rae Okafor', kind: 'offer', seats: 3, from: 'Logan Square', note: 'Leaving around 8:15. Text me and I’ll swing by.', viewers: ['demo-fan', 'demo-coord'], riders: { 'demo-coord': { name: 'Dana Brooks', at: Date.now() - 3600e3 } }, riderIds: ['demo-coord'], at: Date.now() - 86400e3 });
     // street team links on Nova's release night, and the tickets they sold

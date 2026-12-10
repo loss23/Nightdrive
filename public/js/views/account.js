@@ -58,6 +58,7 @@ const ROLES = [
   ['organizer', 'Event coordinator', 'Promote and run events: post shows, sell tickets, build lineups and run the door.'],
   ['media', 'Media creator', 'Photographers, videographers and content creators: show your portfolio and get hired to cover shows.'],
   ['studio', 'Studio', 'Show off your rooms and gear, and take paid bookings from artists.'],
+  ['venue', 'Venue', 'List your room, post gigs that artists and DJs apply for, and take date requests.'],
 ];
 // artists, DJs and event coordinators share one profile (artists/{uid}); kind says which, and dj marks an artist who also DJs
 export const performs = r => r.includes('artist') || r.includes('dj') || r.includes('organizer');
@@ -139,6 +140,7 @@ function setupSteps(ctx, roles, stay = false) {
     const step = steps.shift();
     const n = roles.length;
     if (!step) {
+      if (roles.includes('venue') && !ctx.venues?.length) { toast('Now add your venue.', 'good'); ctx.go('#/venues/new?first=1'); return; }
       if (stay) { toast('Saved.', 'good'); ctx.go('#/me?tab=account&r=' + Date.now()); return; }
       toast('You’re all set.', 'good');
       ctx.go(after() || (ctx.studio && roles.includes('studio') ? '#/studio-dash?tab=rooms' : ctx.artist && performs(roles) ? '#/dash' : ctx.creator && roles.includes('media') ? '#/media-desk' : '#/'));

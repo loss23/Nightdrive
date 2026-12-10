@@ -118,6 +118,10 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/showTeams/$(showId))
         ? get(/databases/$(database)/documents/showTeams/$(showId)).data.members.get(request.auth.uid, {}).get('role', '') : '';
     }
+    function ownsVenue(id) {
+      return id is string && id.size() > 0 && id.size() <= 120 && exists(/databases/$(database)/documents/venues/$(id))
+        && get(/databases/$(database)/documents/venues/$(id)).data.ownerId == request.auth.uid;
+    }
     function validSlot() {
       return nonEmpty(incoming().title) && nonEmpty(incoming().venue) && optText('hostName', 80) && optText('city', 80) && optText('details', 1500)
         && optText('genres', 120) && optText('payNote', 120) && optText('showId', 40) && optNum('lat') && optNum('lng')
@@ -592,9 +596,11 @@ service cloud.firestore {
     // Find an opener: hosts post open slots; artists apply through the payment server (apps/{uid}).
     match /slots/{id} {
       allow read: if true;
-      allow create: if isArtist() && incoming().hostId == request.auth.uid && validSlot() && incoming().status == 'open' && lacks(['apps', 'filledBy']);
+      // artists and coordinators post slots on their shows; venue owners post gigs as their venue (hostKind 'venue')
+      allow create: if signedIn() && incoming().hostId == request.auth.uid && validSlot() && incoming().status == 'open' && lacks(['apps', 'filledBy'])
+        && (incoming().get('hostKind', '') == 'venue' ? ownsVenue(incoming().venueId) : isArtist());
       allow update: if signedIn() && resource.data.hostId == request.auth.uid && incoming().hostId == request.auth.uid && validSlot()
-        && untouched(['apps', 'filledBy']) && incoming().status in ['open', 'filled', 'closed'];
+        && untouched(['apps', 'filledBy', 'hostKind', 'venueId']) && incoming().status in ['open', 'filled', 'closed'];
       allow delete: if signedIn() && resource.data.hostId == request.auth.uid;
       match /apps/{uid} {
         allow read: if signedIn() && (request.auth.uid == uid || get(/databases/$(database)/documents/slots/$(id)).data.hostId == request.auth.uid);

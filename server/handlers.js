@@ -2324,7 +2324,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     await ref.set({ uid: user.uid, artistName: me.name || '', genre: me.genre || '', city: me.city || me.hood || '', message, status: 'pending', at: now() });
     if (!had.exists) {
       await db.doc(`slots/${slotId}`).update({ apps: inc(1) });
-      await notify([slot.hostId], { title: `${me.name} wants to open`, body: `${slot.title}, ${slotWhen(L.toMs(slot.startsAt))}.${message ? ` “${message.slice(0, 120)}”` : ''}`, url: `/#/dash?tab=openers&slot=${slotId}`, kind: 'opener', tag: `slot-${slotId}` });
+      await notify([slot.hostId], { title: slot.hostKind === 'venue' ? `${me.name} applied for a gig` : `${me.name} wants to open`, body: `${slot.title}, ${slotWhen(L.toMs(slot.startsAt))}.${message ? ` “${message.slice(0, 120)}”` : ''}`, url: slot.hostKind === 'venue' ? `/#/venue-desk?v=${slot.venueId}&tab=gigs&slot=${slotId}` : `/#/dash?tab=openers&slot=${slotId}`, kind: 'opener', tag: `slot-${slotId}` });
     }
     return { ok: true };
   }
@@ -2343,7 +2343,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (show && show.artistId === user.uid) await db.doc(`lineup/${slot.showId}_${uid}`).set({ showId: slot.showId, artistId: uid, artistName: a.artistName, hostId: user.uid, hostName: (show.hostName || show.artistName || '').slice(0, 80), showTitle: (show.title || '').slice(0, 80), startsAt: show.startsAt, status: 'accepted', invitedAt: ts(), respondedAt: ts(), via: 'opener' });
     }
     await notify([uid], accept
-      ? { title: `You got the slot: ${slot.title}`, body: `${slot.hostName || 'The host'} picked you for ${slotWhen(L.toMs(slot.startsAt))} at ${slot.venue}.`, url: slot.showId ? `/#/show/${slot.showId}` : '/#/openers', kind: 'opener' }
+      ? { title: `You got the slot: ${slot.title}`, body: `${slot.hostName || 'The host'} picked you for ${slotWhen(L.toMs(slot.startsAt))} at ${slot.venue}.`, url: slot.showId ? `/#/show/${slot.showId}` : slot.hostKind === 'venue' ? `/#/venue/${slot.venueId}` : '/#/openers', kind: 'opener' }
       : { title: `Update on ${slot.title}`, body: `${slot.hostName || 'The host'} went with another act this time. Thanks for applying.`, url: '/#/openers', kind: 'opener' });
     return { ok: true };
   }

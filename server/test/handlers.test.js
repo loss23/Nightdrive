@@ -1577,3 +1577,23 @@ test('meetup plans: friends only, join, chat for members, leave hands over and e
   assert.equal(db.read(`plans/${id}`), undefined);
   assert.equal([...db.store.keys()].filter(k => k.startsWith(`plans/${id}/`)).length, 0);
 });
+
+test('venue gigs: artists apply, the venue owner answers, links point at the venue desk and page', async () => {
+  const db = makeDb(), stripe = makeStripe(), sent = [];
+  const push = { publicKey: 'BPK', send: async (sub, msg) => { sent.push([sub.endpoint, msg]); return 201; } };
+  const h = makeHandlers({ push, db, stripe, FieldValue, appUrl: '', now: () => NOW });
+  const venue = { uid: 'ven1', name: 'Marcus', email: 'm@test.dev' }, nova = { uid: 'art1', name: 'Nova', email: 'n@test.dev' };
+  db.put('artists/art1', { name: 'Nova', genre: 'R&B', kind: 'artist' });
+  db.put('venues/hideaway-chicago', { ownerId: 'ven1', name: 'The Hideaway', city: 'Chicago' });
+  db.put('pushSubs/ven1', { subs: [{ endpoint: 'https://push.test/ven', keys: {} }] });
+  db.put('pushSubs/art1', { subs: [{ endpoint: 'https://push.test/art', keys: {} }] });
+  db.put('slots/g1', { hostId: 'ven1', hostKind: 'venue', venueId: 'hideaway-chicago', hostName: 'The Hideaway', title: 'Friday headliner', venue: 'The Hideaway', startsAt: NOW + 9 * 86400e3, pay: 25000, status: 'open', apps: 0 });
+  await assert.rejects(h.applyOpener(venue, { slotId: 'g1' }), /own slot/);
+  await h.applyOpener(nova, { slotId: 'g1', message: 'We have a live band' });
+  assert.equal(db.read('slots/g1').apps, 1);
+  const toVenue = sent.filter(([e]) => e.endsWith('/ven')).map(([, m]) => JSON.stringify(m)).join(' ');
+  assert.match(toVenue, /applied for a gig/); assert.match(toVenue, /venue-desk\?v=hideaway-chicago&tab=gigs&slot=g1/);
+  await h.answerOpener(venue, { slotId: 'g1', uid: 'art1', accept: true });
+  assert.equal(db.read('slots/g1').status, 'filled');
+  assert.match(sent.filter(([e]) => e.endsWith('/art')).map(([, m]) => JSON.stringify(m)).join(' '), /#\/venue\/hideaway-chicago/);
+});

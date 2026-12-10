@@ -30,6 +30,7 @@ import * as friends from './views/friends.js';
 import * as social from './views/social.js';
 import * as out from './views/out.js';
 import * as search from './views/search.js';
+import * as venuedesk from './views/venuedesk.js';
 import * as openers from './views/openers.js';
 import * as team from './views/team.js';
 import * as spotlight from './views/spotlight.js';
@@ -76,6 +77,7 @@ export const ctx = {
       this.artist = this.artistDoc && !this.artistDoc.retired ? this.artistDoc : null;
       this.studio = this.studioDoc && !this.studioDoc.retired ? this.studioDoc : null;
       this.creator = this.creatorDoc && !this.creatorDoc.retired ? this.creatorDoc : null;
+      this.venues = await api.myVenues(u.uid).catch(() => []);
       // show-day tickets (saved on the phone for bad signal) and door teams
       const [tix, teams, showTeams] = await Promise.all([
         api.myTickets().then(t => tonight.cacheTickets(u.uid, t)).catch(() => tonight.cachedTickets(u.uid)),
@@ -87,7 +89,7 @@ export const ctx = {
       this.showTeams = showTeams;
       this.feeBreak = this.artist || this.studio ? await api.feeBreak(u.uid).catch(() => null) : null;
       this.lineupInvites = this.artist && this.artist.kind !== 'organizer' ? (await api.myLineupInvites(u.uid).catch(() => [])).filter(i => toMs(i.startsAt) > Date.now() - 6 * 3600e3).length : 0;
-    } else { this.profile = this.artist = this.studio = this.artistDoc = this.studioDoc = this.creator = this.creatorDoc = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.showTeams = []; this.ban = null; this.feeBreak = null; }
+    } else { this.venues = []; this.profile = this.artist = this.studio = this.artistDoc = this.studioDoc = this.creator = this.creatorDoc = null; this.isAdmin = false; this.soonTickets = []; this.doorTeams = []; this.showTeams = []; this.ban = null; this.feeBreak = null; }
     try { this.groups = await api.listGroups(); } catch { this.groups = []; }
     // open giveaways, counted on the nav link
     try { this.openGives = (await api.openGiveaways()).length; } catch { this.openGives = 0; }
@@ -119,6 +121,7 @@ const routes = [
   [/^\/city\/([a-z0-9-]+)$/, places.city],
   [/^\/venue\/([A-Za-z0-9_-]+)$/, places.venue],
   [/^\/venues\/new$/, places.form],
+  [/^\/venue-desk$/, venuedesk.page],
   [/^\/crew\/([A-Za-z0-9_-]+)$/, crew.page],
   [/^\/bookings$/, booking.page],
   [/^\/team\/([A-Za-z0-9]+)$/, team.join],
@@ -174,7 +177,7 @@ function inSection(h, cur) {
 }
 function renderNav() {
   const co = coordOnly(ctx); // coordinators: events, not studios
-  const desk = ctx.artist ? '#/dash' : ctx.studio ? '#/studio-dash' : ctx.creator ? '#/media-desk' : '';
+  const desk = ctx.artist ? '#/dash' : ctx.studio ? '#/studio-dash' : ctx.creator ? '#/media-desk' : ctx.venues?.length ? '#/venue-desk' : '';
   const links = [['#/', 'Shows'], ['#/out', 'Tonight'], ['#/artists', 'Artists'], ...(co ? [] : [['#/studios', 'Studios']]), ['#/community', 'Community'], ...(desk ? [[desk, 'Desk']] : [])];
   const cur = '#' + (location.hash.slice(1).split('?')[0] || '/');
   const dot = h => h === '#/dash' && ctx.lineupInvites ? html`<span class="navdot" title="${ctx.lineupInvites} invitation${ctx.lineupInvites === 1 ? '' : 's'} to perform">${ctx.lineupInvites}</span>`
@@ -213,7 +216,7 @@ function renderTabbar(cur) {
   // replaced by their own ticket on a show day they're going to as a fan
   const items = coordOnly(ctx)
     ? [['#/artists', 'Artists', 'artists'], ctx.soonTickets.length ? ['#/tonight', 'Ticket', 'ticket'] : ['#/dash?tab=door', 'Door', 'scan'], ['#/', 'Shows', 'shows'], ['#/dash', 'Desk', 'desk'], ['#/me', 'My stuff', 'me']]
-    : [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ctx.artist ? ['#/dash', 'Desk', 'desk'] : ctx.studio ? ['#/studio-dash', 'Desk', 'desk'] : ctx.creator ? ['#/media-desk', 'Desk', 'desk'] : ['#/community', 'Community', 'community'],
+    : [['#/artists', 'Artists', 'artists'], second, ['#/', 'Shows', 'shows'], ctx.artist ? ['#/dash', 'Desk', 'desk'] : ctx.studio ? ['#/studio-dash', 'Desk', 'desk'] : ctx.creator ? ['#/media-desk', 'Desk', 'desk'] : ctx.venues?.length ? ['#/venue-desk', 'Desk', 'desk'] : ['#/community', 'Community', 'community'],
       ctx.user ? ['#/me', 'My stuff', 'me'] : ['#/signin', 'Sign in', 'signin']];
   const deskTab = new URLSearchParams(location.hash.split('?')[1] || '').get('tab') || '';
   const doorish = cur === '#/dash' && ['door', 'checkin', 'guests'].includes(deskTab);

@@ -6,6 +6,7 @@
 import { html, $, $$, fmt, toast, busy, confirmBox, modal, mapsLink, geocode } from '../ui.js';
 import { toMs, placeSlug, venueKey } from '../logic.js';
 import { stubList, empty, field, photoInput, wirePhotos, agesBadge } from './parts.js';
+import { slotCard, applyFlow } from './openers.js';
 
 const cityName = (slug, shows = [], venues = []) => shows.find(s => placeSlug(s.city) === slug)?.city || venues.find(v => v.citySlug === slug)?.city
   || slug.split('-').map(w => w ? w[0].toUpperCase() + w.slice(1) : '').join(' ');
@@ -71,6 +72,8 @@ export async function venue(ctx, params, id) {
   const own = ctx.user?.uid === v.ownerId;
   const reqs = own ? await ctx.api.venueRequests(id).catch(() => []) : [];
   const sent = ctx.user && !own ? (await ctx.api.myVenueRequests().catch(() => [])).filter(r => r.venueId === id) : [];
+  const gigs = (await ctx.api.openSlots().catch(() => [])).filter(s => s.hostKind === 'venue' && s.venueId === id);
+  const gigApps = ctx.user && !own ? Object.fromEntries(await Promise.all(gigs.map(async s => [s.id, await ctx.api.myApp(s.id).catch(() => null)]))) : {};
   if (ctx.stale()) return;
   const upcoming = shows.filter(s => atVenue(v, s)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
   const canAsk = !own && v.bookable && ctx.artist;
@@ -81,13 +84,11 @@ export async function venue(ctx, params, id) {
     <div class="venuehero">${v.photoURL ? html`<img src="${v.photoURL}" alt="${v.name}">` : ''}
       <div><h1 class="poster tight">${v.name}</h1>
         <p class="muted">${v.address ? html`<a href="${mapsLink({ venue: v.name, address: v.address, city: v.city })}" target="_blank" rel="noopener">${v.address}</a>` : v.city}${agesBadge(v.ages)}</p>
-        <div class="row wrap">${canAsk ? html`<button class="btn" id="askDate">Ask for a date</button>` : ''}${own ? html`<a class="btn ghost" href="#/venues/new?edit=${v.id}">Edit page</a>` : ''}</div>
+        <div class="row wrap">${canAsk ? html`<button class="btn" id="askDate">Ask for a date</button>` : ''}${own ? html`<a class="btn" href="#/venue-desk?v=${v.id}">Venue desk</a><a class="btn ghost" href="#/venues/new?edit=${v.id}">Edit page</a>` : ''}</div>
         ${v.bookable && !ctx.artist && !own ? html`<p class="small muted">Artists and event coordinators can ask for a date here.</p>` : ''}</div></div>
-    ${own && reqs.length ? html`<section class="card" id="reqs"><h2 class="h2 flush">Date requests${pending.length ? ` (${pending.length} new)` : ''}</h2>
-      <ul class="plain reqlist">${reqs.map(r => html`<li><div class="row between wrap"><span><b>${fmt.date(r.date)}</b>: <a href="#/${r.fromKind === 'organizer' ? 'coordinator' : 'artist'}/${r.fromUid}">${r.fromName}</a>
-        <a class="small" href="#/epk/${r.fromUid}">Press kit</a></span>
-        ${r.status === 'pending' ? html`<span class="row"><button class="btn sm" data-yes="${r.id}">Interested</button><button class="btn ghost sm" data-no="${r.id}">Can’t do it</button></span>` : html`<span class="chip ${r.status === 'accepted' ? 'valid' : ''}">${r.status === 'accepted' ? 'You said yes' : 'Declined'}</span>`}</div>
-        ${r.note ? html`<p class="small prose">${r.note}</p>` : ''}</li>`)}</ul></section>` : ''}
+    ${own && reqs.length ? requestsHtml(reqs) : ''}
+    ${gigs.length ? html`<section class="venuegigs"><div class="row between wrap"><h2 class="h2 flush">Gigs open here</h2><a class="small" href="#/openers">All gigs</a></div>
+      <ul class="slotlist">${gigs.map(s => slotCard(s, { app: gigApps[s.id], own, canApply: !!ctx.artist && ctx.artist.kind !== 'organizer' }))}</ul></section>` : own ? html`<p class="note">Got a night to fill? <a href="#/venue-desk?v=${v.id}&tab=gigs&new=1">Post a gig</a> and artists and DJs can apply.</p>` : ''}
     ${sent.length ? html`<p class="note">You asked for ${sent.map(r => fmt.date(r.date)).join(', ')}. ${sent.some(r => r.status === 'accepted') ? 'They said yes to at least one, check your notifications.' : 'They’ll get back to you.'}</p>` : ''}
     <div class="venuegrid">
       <div>
@@ -106,13 +107,27 @@ export async function venue(ctx, params, id) {
     </div>
   </section>`);
   $('#askDate')?.addEventListener('click', () => askFlow(ctx, v));
-  $$('[data-yes],[data-no]').forEach(b => b.onclick = () => {
+  wireRequests(ctx, ctx.main, reqs, () => ctx.go(`#/venue/${v.id}?r=${Date.now()}`));
+  $$('[data-apply]').forEach(b => b.onclick = () => applyFlow(ctx, gigs.find(s => s.id === b.dataset.apply), gigApps[b.dataset.apply], `#/venue/${v.id}`));
+}
+
+// Date requests from artists and coordinators (venue page and venue desk)
+export const requestsHtml = (reqs, { title = true } = {}) => {
+  const pending = reqs.filter(r => r.status === 'pending');
+  return html`<section class="card" id="reqs">${title ? html`<h2 class="h2 flush">Date requests${pending.length ? ` (${pending.length} new)` : ''}</h2>` : ''}
+    <ul class="plain reqlist">${reqs.map(r => html`<li><div class="row between wrap"><span><b>${fmt.date(r.date)}</b>: <a href="#/${r.fromKind === 'organizer' ? 'coordinator' : 'artist'}/${r.fromUid}">${r.fromName}</a>
+      <a class="small" href="#/epk/${r.fromUid}">Press kit</a></span>
+      ${r.status === 'pending' ? html`<span class="row"><button class="btn sm" data-yes="${r.id}">Interested</button><button class="btn ghost sm" data-no="${r.id}">Can’t do it</button></span>` : html`<span class="chip ${r.status === 'accepted' ? 'valid' : ''}">${r.status === 'accepted' ? 'You said yes' : 'Declined'}</span>`}</div>
+      ${r.note ? html`<p class="small prose">${r.note}</p>` : ''}</li>`)}</ul></section>`;
+};
+export function wireRequests(ctx, root, reqs, reload) {
+  $$('[data-yes],[data-no]', root).forEach(b => b.onclick = () => {
     const yes = !!b.dataset.yes, r = reqs.find(x => x.id === (b.dataset.yes || b.dataset.no));
     const d = modal(html`<form class="form" id="ansF"><h2 class="h2 flush">${yes ? 'Tell them you’re interested' : 'Turn down this date'}</h2>
       <p class="muted">${r.fromName}, ${fmt.date(r.date)}. They get a notification.</p>
       ${field('Message (optional)', html`<textarea name="reply" rows="3" maxlength="400" placeholder="${yes ? 'Email us at … to lock it in.' : 'We’re booked that night. Try the 14th?'}"></textarea>`)}
       <div class="row end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn">${yes ? 'Send' : 'Decline'}</button></div></form>`);
-    $('#ansF', d).onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await ctx.api.answerVenueRequest(r.id, yes, e.target.reply.value.trim()); d.close(); toast('Sent.', 'good'); ctx.go(`#/venue/${v.id}?r=${Date.now()}`); }); };
+    $('#ansF', d).onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await ctx.api.answerVenueRequest(r.id, yes, e.target.reply.value.trim()); d.close(); toast('Sent.', 'good'); reload(); }); };
   });
 }
 
@@ -137,8 +152,8 @@ export async function form(ctx, params) {
   if (ctx.stale()) return;
   const x = v || { city: params.city || '', bookable: true };
   ctx.main.innerHTML = String(html`<section class="page narrow">
-    <h1 class="poster tight">${v ? 'Edit venue page' : 'Add a venue'}</h1>
-    <p class="lede">${v ? '' : 'A page for your room: details artists need, your upcoming shows, and a way for artists and coordinators to ask for dates.'}</p>
+    <h1 class="poster tight">${v ? 'Edit venue page' : params.first ? 'Your venue' : 'Add a venue'}</h1>
+    <p class="lede">${v ? '' : 'A page for your room: details artists need, your upcoming shows, gigs artists can apply for, and a way for artists and coordinators to ask for dates.'}</p>
     <form class="form card" id="vF">
       ${field('Venue name', html`<input name="name" required maxlength="80" value="${x.name || ''}" ${v ? 'readonly' : ''}>`, v ? 'To change the name, ask us through Contact.' : '')}
       <div class="grid2">${field('City', html`<input name="city" required maxlength="60" value="${x.city || ''}" ${v ? 'readonly' : ''}>`)}${field('Street address', html`<input name="address" maxlength="160" value="${x.address || ''}">`)}</div>
@@ -166,7 +181,8 @@ export async function form(ctx, params) {
     if (!geo) { const g = await geocode([f.address, f.city].filter(Boolean).join(', ')).catch(() => null) || await geocode(f.city).catch(() => null); if (g) geo = { lat: g.lat, lng: g.lng }; }
     await ctx.api.saveVenue({ id, isNew: !v, name: f.name.trim(), city: f.city.trim(), citySlug: placeSlug(f.city), address: f.address.trim(), photoURL: f.photoURL || '',
       capacity: parseInt(f.capacity) || 0, ages: f.ages, about: f.about.trim(), backline: f.backline.trim(), rules: f.rules.trim(), contact: f.contact.trim(), ...Object.fromEntries(FAN.map(([k]) => [k, f[k].trim()])), bookable: !!f.bookable, ...(geo || {}) });
-    toast(v ? 'Saved.' : 'Your venue page is up.', 'good'); ctx.go(`#/venue/${id}`);
+    if (!v) await ctx.refresh();
+    toast(v ? 'Saved.' : 'Your venue page is up. Post your first gig from your venue desk.', 'good'); ctx.go(v ? `#/venue/${id}` : `#/venue-desk?v=${id}`);
   }); };
   $('#vDel')?.addEventListener('click', async e => { if (!await confirmBox(`Delete the page for ${v.name}? Date requests go with it.`, 'Delete', true)) return; busy(e.target, async () => { await ctx.api.deleteVenue(v.id); ctx.go(`#/city/${v.citySlug}`); }); });
 }
