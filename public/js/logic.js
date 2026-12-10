@@ -359,7 +359,11 @@ export function fanStats(tickets = [], shows = [], now = Date.now()) {
 }
 
 // ---------- printed tickets ----------
-// Printing paper tickets costs the person printing 25 cents a ticket, paid by card. Stripe won't run a card
-// charge under 50 cents, so a print of one ticket costs 50 cents.
-export const PRINT_FEE = 25, PRINT_MIN = 50;
-export const printFee = qty => Math.max(PRINT_MIN, Math.max(0, Math.floor(qty)) * PRINT_FEE);
+// Printing paper tickets costs the standard ticket fee (feePct('ticket'), after any price break) on each ticket's
+// printed price, paid by card before they're made. Comps and free tickets print free. Stripe won't run a card
+// charge under 50 cents, so a print that costs anything costs at least that.
+export const PRINT_MIN = 50;
+export const printFee = (qty, price, pct) => {
+  const t = Math.max(0, Math.floor(qty)) * feeFor(price, pct);
+  return t > 0 ? Math.max(PRINT_MIN, t) : 0;
+};

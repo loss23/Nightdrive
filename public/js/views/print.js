@@ -1,10 +1,11 @@
 // Printed tickets (#/print/<showId>): the host, a co-host or the venue prints paper tickets to sell by hand,
 // leave at a shop, or give out as comps. Each one is a real ticket with its own code, so it holds a spot and
 // scans at the door like any other (the first scan wins). Unscanned ones can be voided to free their spots.
-// Printing costs printFee(qty), paid by card first; the tickets are made once the payment lands (?paid=<order>).
+// Printing costs the host's ticket fee rate on the printed price, paid by card first; the tickets are made once the
+// payment lands (?paid=<order>). Comps and free tickets print free, right away.
 import { html, raw, $, $$, fmt, money, toast, busy, confirmBox, dollarsToCents, centsToDollars } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
-import { printFee, PRINT_FEE, PRINT_MIN } from '../logic.js';
+import { printFee, feeFor, PRINT_MIN } from '../logic.js';
 
 const FORMATS = {
   sheet: { name: 'Letter paper, 10 per page', hint: 'Any home or office printer. Cut on the lines.', page: 'size: letter; margin: 0.25in;' },
@@ -76,7 +77,7 @@ export async function page(ctx, params, id) {
           <label class="field"><span class="lbl">Paper</span><select name="fmt">${Object.entries(FORMATS).map(([k, f]) => html`<option value="${k}" ${k === st.fmt ? 'selected' : ''}>${f.name}</option>`)}</select>
             <span class="hint" id="fmtHint">${FORMATS[st.fmt].hint}</span></label>
           <label class="check"><input type="checkbox" name="ink" ${st.ink ? 'checked' : ''}> Save ink (no color band)</label>
-          <p class="small muted" id="feeLine">Printing costs ${money(PRINT_FEE)} a ticket, comps included (${money(PRINT_MIN)} at least), paid by card. Printing the same tickets again is free.</p>
+          <p class="small muted" id="feeLine"></p>
           <button class="btn" type="submit" id="go">Print tickets</button>
         </form>
         <div class="printprev"><p class="lbl">Preview</p><div id="prev"></div>
@@ -108,7 +109,11 @@ export async function page(ctx, params, id) {
     $('#fmtHint').textContent = FORMATS[st.fmt].hint;
     $('#priceF').hidden = f.kind.value === 'comp';
     const qty = Math.max(1, Math.min(400, Number(f.qty.value) || 1));
-    $('#go').textContent = `Pay ${money(printFee(qty))} and print ${qty}`;
+    const b = curBatch(), pct = show.printPct, fee = printFee(qty, b.price, pct);
+    $('#go').textContent = fee ? `Pay ${money(fee)} and print ${qty}` : `Print ${qty} ticket${qty === 1 ? '' : 's'}`;
+    $('#feeLine').textContent = fee
+      ? `Printing costs ${pct}% of the printed price, the same as Nightdrive’s fee on ticket sales: ${money(feeFor(b.price, pct))} a ticket${qty * feeFor(b.price, pct) < PRINT_MIN ? `, or ${money(PRINT_MIN)} for this print because card payments have a minimum` : ''}. Paid by card. Printing the same tickets again is free.`
+      : `${b.kind === 'comp' ? 'Comps' : 'Free tickets'} print free.`;
     $('#prev').className = `prevbox prev-${st.fmt}`;
     $('#prev').innerHTML = String(ticket(show, curBatch(), { code: 'ND7K-4QXP', no: batches.reduce((m, b) => Math.max(m, b.items.at(-1).no), 0) + 1 }, st));
   };
@@ -142,14 +147,15 @@ export async function page(ctx, params, id) {
       if (!(qty >= 1 && qty <= 400)) throw new Error('Print between 1 and 400 tickets at a time.');
       if (b.kind === 'sell' && f.price.value.trim() && !(dollarsToCents(f.price.value) >= 0)) throw new Error('Enter the price, like 15.');
       const r = await ctx.api.printTickets({ showId: id, qty, tier: f.tier?.value || '', kind: b.kind, face: b.kind === 'comp' ? 0 : b.price, label: f.label.value.trim() });
-      location.href = r.url;
+      if (r.url) location.href = r.url;
+      else ctx.go(`#/print/${id}?paid=${r.orderId}`);
     });
   };
 
   // back from paying: wait for the payment to land, then offer to print
   if (params.paid) {
     const box = $('#paidBox'), oid = params.paid;
-    box.innerHTML = String(html`<p class="note">Payment received. Making your tickets…</p>`);
+    box.innerHTML = String(html`<p class="note">Making your tickets…</p>`);
     let o = null;
     for (let i = 0; i < 20 && !ctx.stale(); i++) {
       try { o = await ctx.api.paperOrder(oid); } catch (e) { box.innerHTML = String(html`<p class="note bad">${e.message}</p>`); return; }
@@ -158,7 +164,7 @@ export async function page(ctx, params, id) {
     }
     if (ctx.stale() || !o) return;
     if (o.status === 'done') {
-      box.innerHTML = String(html`<div class="note good paidnote"><span><b>${o.qty} ticket${o.qty === 1 ? ' is' : 's are'} ready.</b> You paid ${money(o.fee)}.</span><button class="btn sm" id="printNow">Print them now</button></div>`);
+      box.innerHTML = String(html`<div class="note good paidnote"><span><b>${o.qty} ticket${o.qty === 1 ? ' is' : 's are'} ready.</b>${o.fee ? ` You paid ${money(o.fee)}.` : ''}</span><button class="btn sm" id="printNow">Print them now</button></div>`);
       const b = (await ctx.api.paperBatches(id)).batches.find(x => x.id === oid);
       if (ctx.stale()) return;
       $('#printNow').onclick = () => { printOut(b, b.items); window.addEventListener('afterprint', () => ctx.go(`#/print/${id}`), { once: true }); };

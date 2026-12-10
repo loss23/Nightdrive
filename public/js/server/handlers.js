@@ -759,8 +759,14 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (!who) fail('permission-denied', 'Only the show’s host, its co-hosts and the venue can print tickets for it.');
     return { show: { ...show, id: showId }, who };
   }
-  // Printing is paid: the person printing pays L.printFee(qty) by card first (a charge on Nightdrive's own
-  // Stripe account, not the host's), and the tickets are made when Stripe confirms the payment (printPaid).
+  // Printing is paid: the person printing pays the standard ticket fee on the printed price, by card first (a charge
+  // on Nightdrive's own Stripe account, not the host's), and the tickets are made when Stripe confirms the payment
+  // (printPaid). Comps and free tickets cost nothing, so those are made right away.
+  // the host's ticket fee rate, after any price break (the same rate as their online ticket sales)
+  async function printPct(show) {
+    const key = show.hostGroup && await groupAccount(show.hostGroup) ? `group_${show.hostGroup}` : show.artistId;
+    return L.feePct('ticket', key ? await get(`fees/${key}`).catch(() => null) : null, now());
+  }
   async function printTickets(user, { showId, qty = 10, tier: tierId = '', kind = 'sell', face = null, label = '' } = {}) {
     const { show, who } = await paperShow(user, showId);
     if (show.status === 'cancelled') fail('failed-precondition', 'This show was cancelled.');
@@ -781,16 +787,24 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const left = show.capacity ? show.capacity - (show.sold || 0) - L.heldFor(show, now()) : Infinity;
     if (qty > left) fail('failed-precondition', `Only ${Math.max(0, left)} spots are left, so that many can’t be printed.`);
     if (t?.qty && ((show.tierSold || {})[t.id] || 0) + qty > t.qty) fail('failed-precondition', `Only ${Math.max(0, t.qty - ((show.tierSold || {})[t.id] || 0))} ${t.name} tickets are left.`);
-    const fee = L.printFee(qty);
+    const pct = await printPct(show), unit = L.feeFor(price, pct), fee = L.printFee(qty, price, pct);
     const ref = db.collection('paperOrders').doc();
-    await ref.set({ showId, artistId: show.artistId, by: user.uid, byName: who.name || user.name || '', byRole: who.role, venueId: who.venueId || '',
-      qty, kind, price, tier: t?.id || '', tierName: t?.name || '', label, fee, status: 'pending', createdAt: now() });
-    const each = qty * L.PRINT_FEE >= L.PRINT_MIN;
+    const order = { showId, artistId: show.artistId, by: user.uid, byName: who.name || user.name || '', byRole: who.role, venueId: who.venueId || '',
+      qty, kind, price, tier: t?.id || '', tierName: t?.name || '', label, pct, fee, status: 'pending', createdAt: now() };
+    await ref.set(order);
+    if (!fee) {
+      // nothing to pay (comps, free tickets): make them now
+      await makePaper(ref.id, order);
+      await ref.update({ status: 'done', paid: 0, paidAt: now() });
+      if (who.role !== 'host') await notify([show.artistId], { title: `${order.byName || 'Your co-host'} printed ${qty} ticket${qty === 1 ? '' : 's'}`, body: `${kind === 'comp' ? 'Comps' : 'Free tickets'} for ${show.title}. They hold ${qty === 1 ? 'a spot' : 'spots'} until they’re voided.`, url: `/#/print/${showId}`, kind: 'sales' });
+      return { orderId: ref.id, fee: 0, done: true };
+    }
+    const each = qty * unit >= L.PRINT_MIN;
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       line_items: [each
-        ? { quantity: qty, price_data: { currency: 'usd', unit_amount: L.PRINT_FEE, product_data: { name: 'Printed tickets', description: `${show.title}, ${show.venue}. ${L.money(L.PRINT_FEE)} a ticket.` } } }
-        : { quantity: 1, price_data: { currency: 'usd', unit_amount: fee, product_data: { name: 'Printed ticket', description: `${show.title}, ${show.venue}. Card payments have a ${L.money(L.PRINT_MIN)} minimum.` } } }],
+        ? { quantity: qty, price_data: { currency: 'usd', unit_amount: unit, product_data: { name: 'Printed tickets', description: `${show.title}, ${show.venue}. ${pct}% of the ${L.money(price)} ticket price.` } } }
+        : { quantity: 1, price_data: { currency: 'usd', unit_amount: fee, product_data: { name: `Printed ticket${qty === 1 ? '' : 's'}`, description: `${show.title}, ${show.venue}. Card payments have a ${L.money(L.PRINT_MIN)} minimum.` } } }],
       ...(user.email ? { customer_email: user.email } : {}),
       payment_intent_data: { description: `Nightdrive: ${qty} printed ticket${qty === 1 ? '' : 's'}, ${show.title}`, metadata: { kind: 'print', orderId: ref.id } },
       metadata: { kind: 'print', orderId: ref.id, uid: user.uid, m_no: '1' },
@@ -886,7 +900,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const st = Object.fromEntries(tickets.map(t => [t.code, t.status]));
     return { role: who.role, show: { id: showId, title: show.title, venue: show.venue, city: show.city || '', address: show.address || '', startsAt: L.toMs(show.startsAt), ages: show.ages || '',
         hostName: show.hostName || show.artistName || '', price: show.price || 0, tiers: (show.tiers || []).map(x => ({ id: x.id, name: x.name, price: x.price })), capacity: show.capacity || 0,
-        left: show.capacity ? Math.max(0, show.capacity - (show.sold || 0) - L.heldFor(show, now())) : null, status: show.status || '' },
+        left: show.capacity ? Math.max(0, show.capacity - (show.sold || 0) - L.heldFor(show, now())) : null, status: show.status || '', printPct: await printPct(show) },
       batches: batches.sort((a, b) => b.createdAt - a.createdAt).map(b => ({ ...b, items: b.items.map(i => ({ ...i, status: st[i.code] || 'void' })),
         scanned: b.items.filter(i => st[i.code] === 'used').length, voided: b.items.filter(i => st[i.code] === 'void').length })) };
   }
