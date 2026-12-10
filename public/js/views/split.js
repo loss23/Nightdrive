@@ -63,7 +63,7 @@ export async function page(ctx) {
   </section>`);
 
   // the estimate, for the chosen period
-  const KIND = { ticket: 'Tickets', door: 'Door sales (card)', merch: 'Merch', booking: 'Studio bookings' };
+  const KIND = { ticket: 'Tickets', door: 'Door sales (card)', merch: 'Merch', booking: 'Studio bookings', print: 'Printed tickets' };
   const startOf = k => { const n = new Date(); if (k === 'month') return new Date(n.getFullYear(), n.getMonth(), 1).getTime(); if (k === 'last') return new Date(n.getFullYear(), n.getMonth() - 1, 1).getTime(); if (k === '30') return Date.now() - 30 * 86400e3; if (k === 'year') return new Date(n.getFullYear(), 0, 1).getTime(); return 0; };
   const endOf = k => k === 'last' ? new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime() : Infinity;
   const sum = (list, f) => list.reduce((a, e) => a + f(e), 0);

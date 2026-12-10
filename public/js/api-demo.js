@@ -307,6 +307,7 @@ export const api = {
   teamSales: async showId => server.teamSales(user(), { showId }),
   printTickets: s(async data => server.printTickets(user(), data)),
   paperBatches: async showId => server.paperBatches(user(), { showId }),
+  paperOrder: async orderId => server.paperOrder(user(), { orderId }),
   voidPaper: s(async (batchId, codes = null) => server.voidPaper(user(), { batchId, codes })),
   updateShowDetails: s(async (showId, patch) => { const cur = db.read(`shows/${showId}`); db.put(`shows/${showId}`, { ...cur, ...patch }); }),
   myDoorTeams: async id => all('doorStaff', d => d.uid === id),

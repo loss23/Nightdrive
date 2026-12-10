@@ -2269,3 +2269,8 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
 }
 .vdprint { display: grid; gap: 8px; }
 .vdprint li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+#paidBox .note { margin: 14px 0 4px; color: var(--text); }
+#paidBox .note.good { border-left-color: var(--good); }
+#paidBox .note.bad { border-left-color: var(--bad); }
+.paidnote { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#feeLine { margin: 4px 0 0; }

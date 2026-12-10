@@ -385,6 +385,7 @@ export const api = {
   teamSales: showId => call('teamSales')({ showId }),
   printTickets: data => call('printTickets')(data),
   paperBatches: showId => call('paperBatches')({ showId }),
+  paperOrder: orderId => call('paperOrder')({ orderId }),
   voidPaper: (batchId, codes = null) => call('voidPaper')({ batchId, codes }),
   updateShowDetails: guard((showId, patch) => updateDoc(doc(db, 'shows', showId), patch)),
   myDoorTeams: async uid => { try { return await many(query(collection(db, 'doorStaff'), where('uid', '==', uid))); } catch { return []; } },

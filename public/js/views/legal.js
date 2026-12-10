@@ -1,9 +1,9 @@
 // Terms of Use and Privacy Policy. Plain-language terms that match how Nightdrive actually works (see server/logic.js for fees
 // and refund rules). Update EFFECTIVE when the text changes.
-import { html } from '../ui.js';
-import { FEES, STRIPE_PCT, STRIPE_FIXED, ARTIST_FREE_CANCEL_HOURS, HOLD_MINUTES, MAX_TICKETS_PER_ORDER } from '../logic.js';
+import { html, money } from '../ui.js';
+import { FEES, STRIPE_PCT, STRIPE_FIXED, ARTIST_FREE_CANCEL_HOURS, HOLD_MINUTES, MAX_TICKETS_PER_ORDER, PRINT_FEE, PRINT_MIN } from '../logic.js';
 
-export const EFFECTIVE = 'December 9, 2026';
+export const EFFECTIVE = 'December 10, 2026';
 const CONTACT = 'Remunerativerecords@gmail.com';
 
 export function terms(ctx) {
@@ -43,6 +43,7 @@ export function terms(ctx) {
       <li>Nightdrive keeps a fee from each sale: ${FEES.ticketPct}% of ticket sales, ${FEES.merchPct}% of merch sales and ${FEES.bookingPct}% of studio deposits. Stripe’s processing fees (usually ${STRIPE_PCT}% + ${STRIPE_FIXED}¢ per payment in the US, set by Stripe) are also taken from your share. Free tickets and guest list tickets have no fee. Card payments taken at the door through Nightdrive have the ticket fee; cash you collect at the door yourself has none, and refunding it is up to you. Your Payouts page shows your rates and what you get on an example sale.</li>
       <li>We may give a seller a lower fee (a price break), for example during a promotion, sometimes until a set date. A price break never raises a fee, and when it ends the standard rates above apply again. We’ll show any price break you have on your Payouts page.</li>
       <li>When you cancel a show, ticket buyers are refunded in full and our fee on those sales is returned too.</li>
+      <li><b>Printed tickets:</b> hosts, co-hosts and venues can print paper tickets for a show. Printing costs ${money(PRINT_FEE)} a ticket (${money(PRINT_MIN)} at least per print, because card payments have a minimum), paid by card before the tickets are made. The fee covers comps too. Printing the same tickets again is free. The fee isn’t refunded when you void printed tickets or cancel the show, but if the tickets can’t be made after you pay (for example, the show sold out while you were paying), you get it back. Whoever sells printed tickets collects that money directly; Nightdrive takes no other fee on it.</li>
       <li>You’re responsible for your shows, products and sessions: describing them accurately, delivering them, honoring age limits and venue rules, and any taxes on your sales.</li>
       <li>Shows and merch under a group’s name (like RMP) are paid only into the group’s own payout account, never to the member who posted them. Until the group’s payout account is ready, its paid shows and merch can’t be sold. Only the group’s owner, people the owner gives the payouts role, and Nightdrive’s admins can set up or change a group’s payout account. The fee rates are the same.</li>
       <li>If you connect a Shopify store, those sales happen on Shopify under your store’s terms, and Nightdrive takes no fee on them. Only connect a public Storefront access token, never a private or Admin token.</li>

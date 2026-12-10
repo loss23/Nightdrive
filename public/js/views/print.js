@@ -1,8 +1,10 @@
 // Printed tickets (#/print/<showId>): the host, a co-host or the venue prints paper tickets to sell by hand,
 // leave at a shop, or give out as comps. Each one is a real ticket with its own code, so it holds a spot and
 // scans at the door like any other (the first scan wins). Unscanned ones can be voided to free their spots.
+// Printing costs printFee(qty), paid by card first; the tickets are made once the payment lands (?paid=<order>).
 import { html, raw, $, $$, fmt, money, toast, busy, confirmBox, dollarsToCents, centsToDollars } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
+import { printFee, PRINT_FEE, PRINT_MIN } from '../logic.js';
 
 const FORMATS = {
   sheet: { name: 'Letter paper, 10 per page', hint: 'Any home or office printer. Cut on the lines.', page: 'size: letter; margin: 0.25in;' },
@@ -55,6 +57,7 @@ export async function page(ctx, params, id) {
       <a class="small" href="${back}">← Back</a>
       <h1 class="poster tight">Print tickets</h1>
       <p class="muted"><b>${show.title}</b>, ${fmt.date(show.startsAt)} at ${show.venue}</p>
+      <div id="paidBox" aria-live="polite"></div>
       ${off ? html`<p class="note">${show.status === 'cancelled' ? 'This show was cancelled.' : 'This show already happened.'} You can look back at what was printed, but not print more.</p>` : ''}
       <div class="printgrid">
         <form id="pf" class="card stack" ${off ? 'hidden' : ''}>
@@ -65,7 +68,7 @@ export async function page(ctx, params, id) {
             <label><input type="radio" name="kind" value="comp"><span>Comps, free</span></label></fieldset>
           <label class="field" id="priceF"><span class="lbl">Price printed on the ticket</span>
             <span class="pmoney"><span aria-hidden="true">$</span><input name="price" inputmode="decimal" aria-label="Price in dollars" value="${centsToDollars(tiers[0].price || 0)}"></span>
-            <span class="hint">Whoever sells them collects the money. Nightdrive doesn’t take a fee on printed tickets.</span></label>
+            <span class="hint">Whoever sells them keeps the money. Nightdrive takes no cut of those sales.</span></label>
           <label class="field"><span class="lbl">How many</span><input name="qty" type="number" min="1" max="400" value="${Math.min(20, show.left ?? 20) || 1}" required>
             <span class="hint">${show.left != null ? `${show.left} spot${show.left === 1 ? '' : 's'} left. ` : ''}Printed tickets hold spots right away. Void the ones you don’t sell.</span></label>
           <label class="field"><span class="lbl">Where they’re going <span class="muted">(optional)</span></span><input name="label" maxlength="60" placeholder="Like Vinyl Underground, or street team">
@@ -73,6 +76,7 @@ export async function page(ctx, params, id) {
           <label class="field"><span class="lbl">Paper</span><select name="fmt">${Object.entries(FORMATS).map(([k, f]) => html`<option value="${k}" ${k === st.fmt ? 'selected' : ''}>${f.name}</option>`)}</select>
             <span class="hint" id="fmtHint">${FORMATS[st.fmt].hint}</span></label>
           <label class="check"><input type="checkbox" name="ink" ${st.ink ? 'checked' : ''}> Save ink (no color band)</label>
+          <p class="small muted" id="feeLine">Printing costs ${money(PRINT_FEE)} a ticket, comps included (${money(PRINT_MIN)} at least), paid by card. Printing the same tickets again is free.</p>
           <button class="btn" type="submit" id="go">Print tickets</button>
         </form>
         <div class="printprev"><p class="lbl">Preview</p><div id="prev"></div>
@@ -104,7 +108,7 @@ export async function page(ctx, params, id) {
     $('#fmtHint').textContent = FORMATS[st.fmt].hint;
     $('#priceF').hidden = f.kind.value === 'comp';
     const qty = Math.max(1, Math.min(400, Number(f.qty.value) || 1));
-    $('#go').textContent = `Print ${qty} ticket${qty === 1 ? '' : 's'}`;
+    $('#go').textContent = `Pay ${money(printFee(qty))} and print ${qty}`;
     $('#prev').className = `prevbox prev-${st.fmt}`;
     $('#prev').innerHTML = String(ticket(show, curBatch(), { code: 'ND7K-4QXP', no: batches.reduce((m, b) => Math.max(m, b.items.at(-1).no), 0) + 1 }, st));
   };
@@ -138,11 +142,32 @@ export async function page(ctx, params, id) {
       if (!(qty >= 1 && qty <= 400)) throw new Error('Print between 1 and 400 tickets at a time.');
       if (b.kind === 'sell' && f.price.value.trim() && !(dollarsToCents(f.price.value) >= 0)) throw new Error('Enter the price, like 15.');
       const r = await ctx.api.printTickets({ showId: id, qty, tier: f.tier?.value || '', kind: b.kind, face: b.kind === 'comp' ? 0 : b.price, label: f.label.value.trim() });
-      toast(`${qty} ticket${qty === 1 ? '' : 's'} made. They hold spots until you void them.`, 'good');
-      printOut(b, r.items);
-      window.addEventListener('afterprint', () => ctx.go(`#/print/${id}?r=${Date.now()}`), { once: true });
+      location.href = r.url;
     });
   };
+
+  // back from paying: wait for the payment to land, then offer to print
+  if (params.paid) {
+    const box = $('#paidBox'), oid = params.paid;
+    box.innerHTML = String(html`<p class="note">Payment received. Making your tickets…</p>`);
+    let o = null;
+    for (let i = 0; i < 20 && !ctx.stale(); i++) {
+      try { o = await ctx.api.paperOrder(oid); } catch (e) { box.innerHTML = String(html`<p class="note bad">${e.message}</p>`); return; }
+      if (o.status !== 'pending' && o.status !== 'expired') break;
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    if (ctx.stale() || !o) return;
+    if (o.status === 'done') {
+      box.innerHTML = String(html`<div class="note good paidnote"><span><b>${o.qty} ticket${o.qty === 1 ? ' is' : 's are'} ready.</b> You paid ${money(o.fee)}.</span><button class="btn sm" id="printNow">Print them now</button></div>`);
+      const b = (await ctx.api.paperBatches(id)).batches.find(x => x.id === oid);
+      if (ctx.stale()) return;
+      $('#printNow').onclick = () => { printOut(b, b.items); window.addEventListener('afterprint', () => ctx.go(`#/print/${id}`), { once: true }); };
+    } else if (o.status === 'refunded' || o.status === 'failed') {
+      box.innerHTML = String(html`<p class="note bad">Your tickets weren’t made. ${o.reason} ${o.status === 'refunded' ? 'Your payment was refunded.' : 'Contact Nightdrive for a refund.'}</p>`);
+    } else {
+      box.innerHTML = String(html`<p class="note">Your payment is still going through. This page will show your tickets under “Printed so far” once it does. <a href="#/print/${id}?paid=${oid}&r=${Date.now()}">Check again</a></p>`);
+    }
+  }
   $$('[data-again]').forEach(btn => btn.onclick = () => {
     const b = batches.find(x => x.id === btn.dataset.again);
     printOut(b, b.items.filter(i => i.status !== 'void'));

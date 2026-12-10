@@ -1599,11 +1599,21 @@ test('venue gigs: artists apply, the venue owner answers, links point at the ven
 });
 
 test('printed tickets: hosts and venues print, the door scans them once, voiding frees spots, fans can’t', async () => {
-  const { db, h } = setup();
+  const { db, h, stripe } = setup();
+  // printing goes through a card checkout; the tickets are made when the payment comes in
+  const print = async (u, data) => {
+    const r = await h.printTickets(u, data);
+    const ses = stripe.calls.sessions.at(-1);
+    await h.handleEvent(paid(ses));
+    return { ...r, ses, ...(await h.paperOrder(u, { orderId: r.orderId })) };
+  };
   db.put('shows/p1', { artistId: 'art1', artistName: 'Nova', title: 'Paper Night', venue: 'The Hideaway', city: 'Huntsville', startsAt: NOW + 86400e3, price: 1200, capacity: 8, sold: 0 });
   await assert.rejects(h.printTickets(fan, { showId: 'p1', qty: 2 }), /host, its co-hosts and the venue/);
   await assert.rejects(h.printTickets(artist, { showId: 'p1', qty: 9 }), /Only 8 spots are left/);
-  const a = await h.printTickets(artist, { showId: 'p1', qty: 3, label: 'Vinyl shop' });
+  const a = await print(artist, { showId: 'p1', qty: 3, label: 'Vinyl shop' });
+  assert.equal(a.fee, 75); assert.equal(a.status, 'done');
+  assert.equal(a.ses._account, undefined, 'charged on Nightdrive’s own account');
+  assert.deepEqual(a.ses.line_items.map(l => [l.quantity, l.price_data.unit_amount]), [[3, 25]]);
   assert.equal(a.items.length, 3);
   assert.deepEqual(a.items.map(i => i.no), [1, 2, 3]);
   const t0 = db.read(`tickets/${a.items[0].code}`);
@@ -1612,7 +1622,8 @@ test('printed tickets: hosts and venues print, the door scans them once, voiding
   // the venue's owner can print comps for a show at their venue, and sees only their own batches
   db.put('venues/the-hideaway-huntsville', { ownerId: 'ven1', name: 'The Hideaway', city: 'Huntsville' });
   const venue = { uid: 'ven1', name: 'Marcus' };
-  const c = await h.printTickets(venue, { showId: 'p1', qty: 2, kind: 'comp' });
+  const c = await print(venue, { showId: 'p1', qty: 2, kind: 'comp' });
+  assert.equal(c.fee, 50);
   assert.deepEqual(c.items.map(i => i.no), [4, 5]);
   assert.equal(db.read(`tickets/${c.items[0].code}`).price, 0);
   assert.equal((await h.paperBatches(venue, { showId: 'p1' })).batches.length, 1);
@@ -1633,6 +1644,30 @@ test('printed tickets: hosts and venues print, the door scans them once, voiding
   assert.equal(mine.scanned, 1); assert.equal(mine.voided, 2);
   assert.equal((await h.voidPaper(artist, { batchId: bid })).voided, 0);
   // numbering keeps counting after voids
-  const d = await h.printTickets(artist, { showId: 'p1', qty: 1, kind: 'comp' });
+  const d = await print(artist, { showId: 'p1', qty: 1, kind: 'comp' });
   assert.equal(d.items[0].no, 6);
+  // one ticket still costs Stripe's 50 cent minimum
+  assert.deepEqual(d.ses.line_items.map(l => [l.quantity, l.price_data.unit_amount]), [[1, 50]]);
+  // the same payment arriving twice doesn't make tickets twice
+  await h.handleEvent(paid(d.ses));
+  assert.equal(db.read('shows/p1').paper, 4);
+  // paid but nothing made until the payment lands; an abandoned checkout makes nothing
+  const before = db.read('shows/p1').sold;
+  const e = await h.printTickets(artist, { showId: 'p1', qty: 2 });
+  assert.equal((await h.paperOrder(artist, { orderId: e.orderId })).status, 'pending');
+  await h.handleEvent({ type: 'checkout.session.expired', data: { object: stripe.calls.sessions.at(-1) } });
+  assert.equal((await h.paperOrder(artist, { orderId: e.orderId })).status, 'expired');
+  assert.equal(db.read('shows/p1').sold, before);
+  await assert.rejects(h.paperOrder(fan, { orderId: e.orderId }), /doesn’t exist/);
+  // the show fills up while someone is paying: their money goes back
+  const f = await h.printTickets(artist, { showId: 'p1', qty: 2 });
+  db.put('shows/p1', { ...db.read('shows/p1'), sold: 8 });
+  await h.handleEvent(paid(stripe.calls.sessions.at(-1)));
+  const fo = await h.paperOrder(artist, { orderId: f.orderId });
+  assert.equal(fo.status, 'refunded'); assert.match(fo.reason, /filled up/);
+  assert.equal(stripe.calls.refunds.at(-1).payment_intent, 'pi_' + stripe.calls.sessions.at(-1).id);
+  // print fees go in the site earnings ledger, less Stripe's cut
+  const led = Object.entries(Object.values(Object.fromEntries([...db.store].filter(([k]) => k.startsWith('siteFees/'))))[0].fees).filter(([k]) => k.startsWith('print_'));
+  assert.equal(led.length, 3);
+  assert.ok(led.every(([, x]) => x.k === 'print' && x.a > 0 && x.a < 75));
 });

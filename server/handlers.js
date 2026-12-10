@@ -502,6 +502,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (kind === 'ticket') return ticketsPaid(o, event.account);
       if (kind === 'door') return doorPaid(o, event.account);
       if (kind === 'merch') return merchPaid(o, event.account);
+      if (kind === 'print') return printPaid(o);
     }
   }
 
@@ -592,6 +593,10 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (k === 'booking') {
       const b = await get(`bookings/${o.metadata.bookingId}`);
       if (b?.status === 'held') await releaseSlot(b.id, b.roomId, b.date, 'expired');
+    }
+    if (k === 'print') {
+      const po = await get(`paperOrders/${o.metadata.orderId}`);
+      if (po?.status === 'pending') await db.doc(`paperOrders/${o.metadata.orderId}`).update({ status: 'expired' });
     }
     if (k === 'merch') {
       const ord = await get(`orders/${o.metadata.orderId}`);
@@ -754,6 +759,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (!who) fail('permission-denied', 'Only the show’s host, its co-hosts and the venue can print tickets for it.');
     return { show: { ...show, id: showId }, who };
   }
+  // Printing is paid: the person printing pays L.printFee(qty) by card first (a charge on Nightdrive's own
+  // Stripe account, not the host's), and the tickets are made when Stripe confirms the payment (printPaid).
   async function printTickets(user, { showId, qty = 10, tier: tierId = '', kind = 'sell', face = null, label = '' } = {}) {
     const { show, who } = await paperShow(user, showId);
     if (show.status === 'cancelled') fail('failed-precondition', 'This show was cancelled.');
@@ -770,34 +777,105 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (!(price >= 0 && price <= 100000)) fail('invalid-argument', 'The printed price has to be between $0 and $1,000.');
     }
     label = String(label || '').trim().slice(0, 60);
-    const batchRef = db.collection('paperBatches').doc();
-    const showRef = db.doc(`shows/${showId}`);
-    const items = [];
+    // check for room now, so nobody pays for tickets that can't be made (it's checked again once they've paid)
+    const left = show.capacity ? show.capacity - (show.sold || 0) - L.heldFor(show, now()) : Infinity;
+    if (qty > left) fail('failed-precondition', `Only ${Math.max(0, left)} spots are left, so that many can’t be printed.`);
+    if (t?.qty && ((show.tierSold || {})[t.id] || 0) + qty > t.qty) fail('failed-precondition', `Only ${Math.max(0, t.qty - ((show.tierSold || {})[t.id] || 0))} ${t.name} tickets are left.`);
+    const fee = L.printFee(qty);
+    const ref = db.collection('paperOrders').doc();
+    await ref.set({ showId, artistId: show.artistId, by: user.uid, byName: who.name || user.name || '', byRole: who.role, venueId: who.venueId || '',
+      qty, kind, price, tier: t?.id || '', tierName: t?.name || '', label, fee, status: 'pending', createdAt: now() });
+    const each = qty * L.PRINT_FEE >= L.PRINT_MIN;
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [each
+        ? { quantity: qty, price_data: { currency: 'usd', unit_amount: L.PRINT_FEE, product_data: { name: 'Printed tickets', description: `${show.title}, ${show.venue}. ${L.money(L.PRINT_FEE)} a ticket.` } } }
+        : { quantity: 1, price_data: { currency: 'usd', unit_amount: fee, product_data: { name: 'Printed ticket', description: `${show.title}, ${show.venue}. Card payments have a ${L.money(L.PRINT_MIN)} minimum.` } } }],
+      ...(user.email ? { customer_email: user.email } : {}),
+      payment_intent_data: { description: `Nightdrive: ${qty} printed ticket${qty === 1 ? '' : 's'}, ${show.title}`, metadata: { kind: 'print', orderId: ref.id } },
+      metadata: { kind: 'print', orderId: ref.id, uid: user.uid, m_no: '1' },
+      success_url: `${appUrl}/#/print/${showId}?paid=${ref.id}`,
+      cancel_url: `${appUrl}/#/print/${showId}`,
+      expires_at: Math.floor(now() / 1000) + 30 * 60,
+    });
+    await ref.update({ sessionId: session.id });
+    return { url: session.url, orderId: ref.id, fee };
+  }
+  // make a paid order's tickets (paperBatches/{orderId}, so running it twice makes them once)
+  async function makePaper(orderId, o) {
+    const show = await get(`shows/${o.showId}`);
+    if (!show || show.status === 'cancelled') fail('failed-precondition', 'The show was cancelled.');
+    const t = o.tier ? L.findTier(show, o.tier) : null;
+    const batchRef = db.doc(`paperBatches/${orderId}`), showRef = db.doc(`shows/${o.showId}`);
+    const qty = o.qty, items = [];
     await db.runTransaction(async tx => {
-      const s = await tx.get(showRef);
+      const s = await tx.get(showRef), b = await tx.get(batchRef);
+      if (b.exists) { items.push(...b.data().items); return; }
       const cur = s.data();
-      if (cur.capacity && (cur.sold || 0) + qty + L.heldFor(cur, now()) > cur.capacity)
-        fail('failed-precondition', `Only ${Math.max(0, cur.capacity - (cur.sold || 0) - L.heldFor(cur, now()))} spots are left, so that many can’t be printed.`);
-      if (t && t.qty && ((cur.tierSold || {})[t.id] || 0) + qty > t.qty) fail('failed-precondition', `Only ${Math.max(0, t.qty - ((cur.tierSold || {})[t.id] || 0))} ${t.name} tickets are left.`);
+      if (cur.capacity && (cur.sold || 0) + qty + L.heldFor(cur, now()) > cur.capacity) fail('failed-precondition', 'The show filled up before the payment went through.');
+      if (t?.qty && ((cur.tierSold || {})[t.id] || 0) + qty > t.qty) fail('failed-precondition', `${t.name} tickets sold out before the payment went through.`);
       const start = (cur.paper || 0) + (cur.paperVoid || 0);
       for (let i = 0; i < qty; i++) {
         const code = L.ticketCode(rand), no = start + i + 1;
         items.push({ code, no });
         tx.create(db.doc(`tickets/${code}`), {
-          code, showId, artistId: show.artistId, fanId: '', fanName: label ? `Printed: ${label}` : 'Printed ticket',
+          code, showId: o.showId, artistId: show.artistId, fanId: '', fanName: o.label ? `Printed: ${o.label}` : 'Printed ticket',
           showTitle: show.title, artistName: show.hostName || show.artistName, venue: show.venue, startsAt: show.startsAt, ages: show.ages || '',
-          price, status: 'valid', type: 'paper', paper: true, paperBatch: batchRef.id, paperNo: no, paidMethod: kind === 'comp' ? 'comp' : 'cash',
-          paymentIntent: null, sessionId: null, stripeAccount: null, createdAt: ts(), printedBy: user.uid,
+          price: o.price, status: 'valid', type: 'paper', paper: true, paperBatch: orderId, paperNo: no, paidMethod: o.kind === 'comp' ? 'comp' : 'cash',
+          paymentIntent: null, sessionId: null, stripeAccount: null, createdAt: ts(), printedBy: o.by,
           ...(t ? { tier: t.id, tierName: t.name } : {}),
         });
       }
-      tx.update(showRef, { sold: inc(qty), paper: inc(qty), ...(kind === 'comp' ? { comps: inc(qty) } : {}),
+      tx.update(showRef, { sold: inc(qty), paper: inc(qty), ...(o.kind === 'comp' ? { comps: inc(qty) } : {}),
         ...(t ? { tierSold: { ...(cur.tierSold || {}), [t.id]: ((cur.tierSold || {})[t.id] || 0) + qty } } : {}) });
-      tx.set(batchRef, { showId, artistId: show.artistId, by: user.uid, byName: who.name || user.name || '', byRole: who.role, venueId: who.venueId || '',
-        qty, kind, price, tier: t?.id || '', tierName: t?.name || '', label, items, voided: 0, createdAt: now() });
+      tx.set(batchRef, { showId: o.showId, artistId: show.artistId, by: o.by, byName: o.byName, byRole: o.byRole, venueId: o.venueId,
+        qty, kind: o.kind, price: o.price, tier: t?.id || '', tierName: t?.name || '', label: o.label, items, voided: 0, fee: o.fee, createdAt: now() });
     });
-    if (who.role !== 'host') await notify([show.artistId], { title: `${who.name || 'Your co-host'} printed ${qty} ticket${qty === 1 ? '' : 's'}`, body: `${kind === 'comp' ? 'Comps' : `At ${L.money(price)} each`} for ${show.title}. They hold ${qty === 1 ? 'a spot' : 'spots'} until they’re voided.`, url: `/#/print/${showId}`, kind: 'sales' });
-    return { batchId: batchRef.id, items };
+    return { show, items };
+  }
+  async function printPaid(s) {
+    const id = s.metadata?.orderId;
+    const o = id && await get(`paperOrders/${id}`);
+    if (!o || !['pending', 'expired'].includes(o.status)) return;
+    const ref = db.doc(`paperOrders/${id}`);
+    try {
+      const { show } = await makePaper(id, o);
+      await ref.update({ status: 'done', paymentIntent: s.payment_intent || null, paid: s.amount_total ?? o.fee, paidAt: now() });
+      await recordPrintFee(id, s.payment_intent, s.amount_total ?? o.fee).catch(() => {});
+      if (o.byRole !== 'host') await notify([o.artistId], { title: `${o.byName || 'Your co-host'} printed ${o.qty} ticket${o.qty === 1 ? '' : 's'}`, body: `${o.kind === 'comp' ? 'Comps' : `At ${L.money(o.price)} each`} for ${show.title}. They hold ${o.qty === 1 ? 'a spot' : 'spots'} until they’re voided.`, url: `/#/print/${o.showId}`, kind: 'sales' });
+    } catch (e) {
+      // couldn't make them (the show filled up or was cancelled meanwhile): give the money back
+      const reason = e.message || 'The tickets couldn’t be made.';
+      let refunded = false;
+      try { if (s.payment_intent) { await stripe.refunds.create({ payment_intent: s.payment_intent }); refunded = true; } } catch {}
+      await ref.update({ status: refunded ? 'refunded' : 'failed', reason, paymentIntent: s.payment_intent || null });
+      await notify([o.by], { title: 'Your tickets weren’t printed', body: `${reason} ${refunded ? 'Your payment was refunded.' : 'Contact Nightdrive for a refund.'}`, url: `/#/print/${o.showId}`, kind: 'sales' });
+    }
+  }
+  // the person who started a print checks on it after paying (the payment can land a few seconds later)
+  async function paperOrder(user, { orderId } = {}) {
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(String(orderId || ''))) fail('invalid-argument', 'Unknown order.');
+    const o = await get(`paperOrders/${orderId}`);
+    if (!o || o.by !== user.uid) fail('not-found', 'That print order doesn’t exist.');
+    const b = o.status === 'done' ? await get(`paperBatches/${orderId}`) : null;
+    return { id: orderId, status: o.status, reason: o.reason || '', qty: o.qty, fee: o.fee, showId: o.showId, items: b?.items || [] };
+  }
+  // Print fees are Nightdrive's own earnings, so they go in the site earnings ledger (siteFees) next to the
+  // platform fees from sales, after Stripe's processing fee, and count toward RMP's share like those do.
+  async function recordPrintFee(orderId, pi, amount) {
+    let cost = null;
+    try { cost = (await stripe.paymentIntents.retrieve(pi, { expand: ['latest_charge.balance_transaction'] }))?.latest_charge?.balance_transaction?.fee ?? null; } catch {}
+    if (cost == null) cost = Math.round(amount * 0.029) + 30;
+    const net = Math.max(0, amount - cost), c = now(), m = monthOf(c);
+    const split = await get('splits/site');
+    const pct = c >= (Number(split?.history?.[0]?.from) || Infinity) ? L.sharePctAt(split, c) : 0;
+    const mref = db.doc(`siteFees/${m}`);
+    await db.runTransaction(async tx => {
+      const cur = await tx.get(mref);
+      const fees = { ...(cur.exists ? cur.data().fees || {} : {}) };
+      fees[`print_${orderId}`] = { a: net, r: 0, c, acct: '', k: 'print', p: pct, s: L.feeShare({ amount: net, amount_refunded: 0 }, pct) };
+      tx.set(mref, { fees });
+    });
   }
   // A show's printed batches, with how many have been scanned or voided. The venue sees only what it printed.
   async function paperBatches(user, { showId } = {}) {
@@ -1428,11 +1506,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // Rough earnings estimate for the page, from Nightdrive's own records (no Stripe calls): each card sale times the
   // site's fee for that kind of sale, after any price break. Cash at the door, comps, free tickets and refunds don't count.
   async function earningsEstimate() {
-    const [tix, orders, bookings, breaks] = await Promise.all([
+    const [tix, orders, bookings, breaks, prints] = await Promise.all([
       db.collection('tickets').select('price', 'status', 'door', 'paidMethod', 'createdAt', 'artistId', 'artistName').get(),
       db.collection('orders').select('total', 'status', 'createdAt', 'artistId', 'artistName', 'groupId').get(),
       db.collection('bookings').select('deposit', 'status', 'createdAt', 'studioId', 'studioName').get(),
-      db.collection('fees').get()]);
+      db.collection('fees').get(), db.collection('paperOrders').where('status', '==', 'done').get()]);
     const brk = Object.fromEntries(breaks.docs.map(d => [d.id, d.data()]));
     const fee = (kind, key, amount, at) => L.feeFor(amount, L.feePct(kind, brk[key], at));
     const out = [];
@@ -1450,6 +1528,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const b = d.data(), a = L.cents(b.deposit), c = L.toMs(b.createdAt);
       if (!a || !['confirmed', 'completed'].includes(b.status)) continue;
       out.push({ c, a, f: fee('booking', b.studioId, a, c), k: 'booking', who: b.studioName || 'Studio' });
+    }
+    // print fees: Nightdrive keeps the whole fee (less Stripe's cut, roughly)
+    for (const d of prints.docs) {
+      const p = d.data(), a = L.cents(p.paid ?? p.fee), c = L.toMs(p.paidAt || p.createdAt);
+      if (a) out.push({ c, a, f: Math.max(0, a - Math.round(a * 0.029) - 30), k: 'print', who: p.byName || 'Printer' });
     }
     return out.filter(e => e.c).sort((x, y) => y.c - x.c);
   }
@@ -2580,5 +2663,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

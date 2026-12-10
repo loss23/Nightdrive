@@ -38,6 +38,7 @@ const ACTIONS = {
   printTickets: (h, u, d) => h.printTickets(u, d),
   paperBatches: (h, u, d) => h.paperBatches(u, d),
   voidPaper: (h, u, d) => h.voidPaper(u, d),
+  paperOrder: (h, u, d) => h.paperOrder(u, d),
   answerOpener: (h, u, d) => h.answerOpener(u, d),
   cancelShow: (h, u, d) => h.cancelShow(u, d),
   claimVip: (h, u, d) => h.claimVip(u, d),
