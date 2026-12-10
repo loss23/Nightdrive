@@ -383,6 +383,9 @@ export const api = {
   leaveTeam: showId => call('leaveTeam')({ showId }),
   removeTeamMember: (showId, uid, role = '') => call('removeTeamMember')({ showId, uid, role }),
   teamSales: showId => call('teamSales')({ showId }),
+  printTickets: data => call('printTickets')(data),
+  paperBatches: showId => call('paperBatches')({ showId }),
+  voidPaper: (batchId, codes = null) => call('voidPaper')({ batchId, codes }),
   updateShowDetails: guard((showId, patch) => updateDoc(doc(db, 'shows', showId), patch)),
   myDoorTeams: async uid => { try { return await many(query(collection(db, 'doorStaff'), where('uid', '==', uid))); } catch { return []; } },
 

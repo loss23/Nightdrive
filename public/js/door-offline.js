@@ -35,11 +35,12 @@ export function checkOffline(showId, code, collect = '') {
   const t = l.tickets[code];
   if (!t) return { ok: false, offline: true, reason: `No ticket with that code in the saved list (saved ${ago(l.at)}). If they bought just now, check again when there’s signal.` };
   if (t.status === 'used') return { ok: false, offline: true, reason: 'Already checked in.', fanName: t.name, vip: t.vip };
+  if (t.status === 'void') return { ok: false, offline: true, reason: `This printed ticket was voided${t.paperNo ? ` (No. ${t.paperNo})` : ''}. Don’t let it in.` };
   if (t.due && collect !== 'cash') return { ok: false, offline: true, needsPay: true, due: t.due, code, fanName: t.name, reason: 'Pay at the door.' };
   t.status = 'used'; t.due = 0;
   write(LK(showId), l);
   write(QK(showId), [...queued(showId), { code, at: Date.now(), collect }]);
-  return { ok: true, offline: true, code, fanName: t.name, vip: t.vip, guestOf: t.guestOf, tierName: t.tier, giveaway: t.giveaway };
+  return { ok: true, offline: true, code, fanName: t.name, vip: t.vip, guestOf: t.guestOf, tierName: t.tier, giveaway: t.giveaway, paperNo: t.paperNo || 0 };
 }
 
 // Sends check-ins made offline. Returns { sent, conflicts: [{ code, name, reason }] }; anything that still

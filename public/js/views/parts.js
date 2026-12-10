@@ -105,7 +105,7 @@ export function tabs(list, active, base) {
 
 export const empty = (msg, action = '') => html`<div class="empty"><p>${msg}</p>${action}</div>`;
 
-export const statusChip = st => html`<span class="chip ${st}">${{ confirmed: 'Confirmed', cancelled: 'Cancelled', held: 'Awaiting payment', expired: 'Expired', paid: 'Paid', shipped: 'Shipped', valid: 'Valid', used: 'Checked in', refunded: 'Refunded', completed: 'Done' }[st] || st}</span>`;
+export const statusChip = st => html`<span class="chip ${st}">${{ confirmed: 'Confirmed', cancelled: 'Cancelled', held: 'Awaiting payment', expired: 'Expired', paid: 'Paid', shipped: 'Shipped', valid: 'Valid', used: 'Checked in', refunded: 'Refunded', void: 'Voided', completed: 'Done' }[st] || st}</span>`;
 
 // Upload a photo into a hidden input next to the preview; resolves to URL on change.
 export function photoInput(name, url) {

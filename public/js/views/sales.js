@@ -13,17 +13,19 @@ const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${Stri
 export function howSold(t) {
   if (t.type === 'vip') return 'Guest list';
   if (t.type === 'giveaway') return 'Giveaway';
+  if (t.paper) return t.paidMethod === 'comp' ? 'Printed comps' : t.status === 'used' ? 'Printed, scanned in' : 'Printed, not scanned yet';
   if (t.door) return t.paidMethod === 'cash' ? 'At the door, cash' : t.paidMethod === 'free' ? 'At the door, free' : 'At the door, card';
   if (t.payAtDoor) return !t.paidAt ? 'Reserved, not paid yet' : t.paidMethod === 'cash' ? 'Reserved, paid cash' : 'Reserved, paid by card';
   return t.price > 0 ? 'Online' : 'Free RSVP';
 }
 const isCash = t => t.paidMethod === 'cash';
 // what was actually collected for a ticket (an unpaid reservation has collected nothing yet)
-const paidAmt = t => t.payAtDoor && !t.paidAt ? 0 : (t.price || 0);
+// a printed ticket counts once it's scanned in (until then it may still be unsold at a shop or in someone's pocket)
+const paidAmt = t => (t.payAtDoor && !t.paidAt) || (t.paper && t.status !== 'used') ? 0 : (t.price || 0);
 
 // the money for one show: what came in, fees, costs, and what's left to split. Shared with the night-of sheet.
 export function tally(ctx, show, tickets, secrets = {}) {
-  const live = tickets.filter(t => t.status !== 'refunded');
+  const live = tickets.filter(t => t.status !== 'refunded' && t.status !== 'void');
   const card = live.filter(t => !isCash(t)).reduce((a, t) => a + paidAmt(t), 0);
   const cash = live.filter(isCash).reduce((a, t) => a + paidAmt(t), 0);
   const owed = live.filter(t => t.payAtDoor && !t.paidAt).reduce((a, t) => a + (t.due || 0), 0);
@@ -57,7 +59,7 @@ export async function salesTab(ctx, params) {
   const cur = list.find(s => s.id === params.show) || next || list[0];
   const [tickets, secrets, views, waiting] = await Promise.all([ctx.api.ticketsForShow(cur.id), ctx.api.getSecrets(cur.id), ctx.api.countViews(cur.id), ctx.api.waitlistFor(cur.id).catch(() => [])]);
   const T = tally(ctx, cur, tickets, secrets), { live, card, cash, owed, pct, ndFee, stripeFee, net } = T;
-  const refunded = tickets.length - live.length;
+  const refunded = tickets.filter(t => t.status === 'refunded').length;
   const checked = live.filter(t => t.status === 'used').length;
 
   // by ticket type
@@ -105,7 +107,7 @@ export async function salesTab(ctx, params) {
     html: html`<div class="salesdesk">
       <div class="row between wrap">
         <label class="field grow"><span class="lbl">Show</span><select id="spick">${list.map(s => html`<option value="${s.id}" ${s.id === cur.id ? 'selected' : ''}>${fmt.date(s.startsAt)}: ${s.title}${s.status === 'cancelled' ? ' (cancelled)' : ''}</option>`)}</select></label>
-        <span class="row"><a class="btn" href="#/sheet/${cur.id}">Night-of sheet</a><button class="btn ghost" id="csv" ${tickets.length ? '' : 'disabled'}>Download CSV</button></span>
+        <span class="row"><a class="btn" href="#/sheet/${cur.id}">Night-of sheet</a><a class="btn ghost" href="#/print/${cur.id}">Print tickets</a><button class="btn ghost" id="csv" ${tickets.length ? '' : 'disabled'}>Download CSV</button></span>
       </div>
       <dl class="kpis">
         <div><dt>Tickets</dt><dd>${live.length}${cur.capacity ? html`<small> / ${cur.capacity}</small>` : ''}</dd>${cur.capacity ? html`<span class="hint">${pctOf(live.length, cur.capacity)}% sold</span>` : ''}</div>

@@ -155,7 +155,7 @@ export function qrMatrix(text, { ecc = 'M' } = {}) {
 // reads as reliably as a plain code. style: 'brand' (links, flyers) or 'ticket' (door scans: no gradient
 // on the data, nothing in the middle). logo: true puts the Nightdrive mark in the middle (level H).
 let qrSeq = 0;
-export function qrSvg(text, { dark = '#120826', light = '#FFFFFF', label = 'Ticket QR code', logo = false, style = logo ? 'brand' : 'ticket' } = {}) {
+export function qrSvg(text, { dark = '#120826', light = '#FFFFFF', label = 'Ticket QR code', logo = false, style = logo ? 'brand' : 'ticket', mono = false } = {}) {
   const g = qrMatrix(text, { ecc: logo ? 'H' : 'M' }), size = g.length, Q = 4, n = size + Q * 2, id = `ndq${++qrSeq}`;
   const box = logo ? Math.round(size * 0.22) | 1 : 0, lo = (n - box) / 2;
   const covered = (x, y) => logo && x + Q >= lo - 0.5 && x + Q < lo + box + 0.5 && y + Q >= lo - 0.5 && y + Q < lo + box + 0.5;
@@ -183,7 +183,8 @@ export function qrSvg(text, { dark = '#120826', light = '#FFFFFF', label = 'Tick
   }
   const brand = style === 'brand';
   const ink = brand ? `url(#${id}d)` : dark;
-  const eyeInk = `url(#${id}e)`;
+  // mono: one ink only (receipt printers, saving ink)
+  const eyeInk = mono ? dark : `url(#${id}e)`;
   const defs = `<linearGradient id="${id}d" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${n}" y2="${n}"><stop offset="0" stop-color="#1c0733"/><stop offset=".55" stop-color="#2a0b4a"/><stop offset="1" stop-color="#3a0f5e"/></linearGradient>`
     + `<linearGradient id="${id}e" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a3123f"/><stop offset=".5" stop-color="#8a0f63"/><stop offset="1" stop-color="#4b1a9e"/></linearGradient>`
     + (logo ? MARK_DEFS : '');

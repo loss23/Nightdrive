@@ -45,7 +45,9 @@ export async function page(ctx, params) {
       <div class="row wrap vdacts"><a class="btn" href="${base}&tab=gigs&new=1">Post a gig</a><a class="btn ghost" href="#/venue/${v.id}">See your page</a><a class="btn ghost" href="#/venues/new?edit=${v.id}">Edit page</a></div>
       ${openGigs.length ? html`<h2 class="h2">Open gigs</h2><ul class="plain vdgigs">${openGigs.map(s => html`<li><a href="${base}&tab=gigs&slot=${s.id}"><b>${s.title}</b><span class="small muted">${fmt.date(s.startsAt)}, ${fmt.time(s.startsAt)}</span></a><span class="chip ${s.apps ? 'valid' : ''}">${s.apps || 0} applied</span></li>`)}</ul>` : ''}
       <h2 class="h2">Coming up here</h2>
-      ${here.length ? stubList(here.slice(0, 8), {}) : html`<p class="muted">No shows listed here yet. When artists and coordinators post shows at ${v.name}, they show up on your page and here.</p>`}`;
+      ${here.length ? html`${stubList(here.slice(0, 8), {})}
+        <h2 class="h2">Print tickets</h2><p class="muted">Selling at the bar or the box office? Print paper tickets for any show here. They scan at the door like phone tickets, and the host sees them.</p>
+        <ul class="plain vdprint">${here.slice(0, 8).map(s => html`<li><span><b>${s.title}</b> <span class="small muted">${fmt.date(s.startsAt)}</span></span><a class="btn ghost sm" href="#/print/${s.id}">Print tickets</a></li>`)}</ul>` : html`<p class="muted">No shows listed here yet. When artists and coordinators post shows at ${v.name}, they show up on your page and here.</p>`}`;
   }
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><div><p class="lbl">Venue desk</p><h1 class="poster tight">${v.name}</h1><p class="muted">${[v.address || v.city, v.capacity ? `capacity ${v.capacity}` : ''].filter(Boolean).join(', ')}</p></div>

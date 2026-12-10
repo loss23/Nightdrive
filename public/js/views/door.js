@@ -11,7 +11,7 @@ const upcomingOnly = list => list.filter(s => s.status !== 'cancelled' && toMs(s
 
 // Scanner panel. `tickets` is only passed for the artist (door team members can't read ticket lists).
 export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
-  const live = tickets ? tickets.filter(t => t.status !== 'refunded') : null;
+  const live = tickets ? tickets.filter(t => t.status !== 'refunded' && t.status !== 'void') : null;
   const usedStart = tickets ? tickets.filter(t => t.status === 'used').length : (cur.checkedIn || 0);
   const total = live ? live.length : (cur.sold || 0);
   return {
@@ -111,7 +111,7 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
       const check = async code => {
         const r = await checkIn(code);
         if (r.needsPay) { collect(r); return r; }
-        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok ${r.vip ? 'vip' : ''}">${r.vip ? 'Guest list: let them in' : 'Let them in'}${r.fanName ? `: ${r.fanName}` : ''}${r.vip && r.guestOf ? html`<span class="small">Guest list: ${r.guestOf}</span>` : ''}${r.tierName ? html`<span class="tierbig">${r.tierName}</span>` : ''}${r.giveaway ? html`<span class="small">Giveaway winner</span>` : ''}${r.offline ? html`<span class="small">Checked against the saved list. It syncs when there’s signal.</span>` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
+        $('#result').innerHTML = String(r.ok ? html`<p class="verdict ok ${r.vip ? 'vip' : ''}">${r.vip ? 'Guest list: let them in' : 'Let them in'}${r.fanName ? `: ${r.fanName}` : ''}${r.vip && r.guestOf ? html`<span class="small">Guest list: ${r.guestOf}</span>` : ''}${r.tierName ? html`<span class="tierbig">${r.tierName}</span>` : ''}${r.giveaway ? html`<span class="small">Giveaway winner</span>` : ''}${r.paperNo ? html`<span class="small">Printed ticket No. ${r.paperNo}</span>` : ''}${r.offline ? html`<span class="small">Checked against the saved list. It syncs when there’s signal.</span>` : ''}</p>` : html`<p class="verdict no">${r.reason}${r.fanName ? ` (${r.fanName})` : ''}</p>`);
         if (r.ok) $('#cin').textContent = tickets ? +$('#cin').textContent + 1 : (r.checkedIn ?? +$('#cin').textContent + 1);
         navigator.vibrate?.(r.ok ? 60 : [60, 80, 60]);
         return r;
@@ -241,7 +241,7 @@ export async function doorTab(ctx, params) {
   const st = { q: '', filter: 'all' };
 
   const counts = list => {
-    const live = list.filter(t => t.status !== 'refunded');
+    const live = list.filter(t => t.status !== 'refunded' && t.status !== 'void');
     return { sold: live.length, inn: live.filter(t => t.status === 'used').length, vip: live.filter(t => t.type === 'vip').length,
       cash: live.filter(t => t.paidMethod === 'cash').reduce((a, t) => a + (t.price || 0), 0), owed: live.filter(t => t.due && !t.paidAt).length };
   };

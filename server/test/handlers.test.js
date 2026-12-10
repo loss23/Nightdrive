@@ -1597,3 +1597,42 @@ test('venue gigs: artists apply, the venue owner answers, links point at the ven
   assert.equal(db.read('slots/g1').status, 'filled');
   assert.match(sent.filter(([e]) => e.endsWith('/art')).map(([, m]) => JSON.stringify(m)).join(' '), /#\/venue\/hideaway-chicago/);
 });
+
+test('printed tickets: hosts and venues print, the door scans them once, voiding frees spots, fans can’t', async () => {
+  const { db, h } = setup();
+  db.put('shows/p1', { artistId: 'art1', artistName: 'Nova', title: 'Paper Night', venue: 'The Hideaway', city: 'Huntsville', startsAt: NOW + 86400e3, price: 1200, capacity: 8, sold: 0 });
+  await assert.rejects(h.printTickets(fan, { showId: 'p1', qty: 2 }), /host, its co-hosts and the venue/);
+  await assert.rejects(h.printTickets(artist, { showId: 'p1', qty: 9 }), /Only 8 spots are left/);
+  const a = await h.printTickets(artist, { showId: 'p1', qty: 3, label: 'Vinyl shop' });
+  assert.equal(a.items.length, 3);
+  assert.deepEqual(a.items.map(i => i.no), [1, 2, 3]);
+  const t0 = db.read(`tickets/${a.items[0].code}`);
+  assert.equal(t0.type, 'paper'); assert.equal(t0.price, 1200); assert.equal(t0.fanName, 'Printed: Vinyl shop');
+  assert.equal(db.read('shows/p1').sold, 3);
+  // the venue's owner can print comps for a show at their venue, and sees only their own batches
+  db.put('venues/the-hideaway-huntsville', { ownerId: 'ven1', name: 'The Hideaway', city: 'Huntsville' });
+  const venue = { uid: 'ven1', name: 'Marcus' };
+  const c = await h.printTickets(venue, { showId: 'p1', qty: 2, kind: 'comp' });
+  assert.deepEqual(c.items.map(i => i.no), [4, 5]);
+  assert.equal(db.read(`tickets/${c.items[0].code}`).price, 0);
+  assert.equal((await h.paperBatches(venue, { showId: 'p1' })).batches.length, 1);
+  assert.equal((await h.paperBatches(artist, { showId: 'p1' })).batches.length, 2);
+  await assert.rejects(h.voidPaper(venue, { batchId: (await h.paperBatches(artist, { showId: 'p1' })).batches.find(b => b.by === 'art1').id }), /only void tickets you printed/);
+  // the door: first scan wins
+  const ok = await h.checkIn(artist, { code: a.items[0].code, showId: 'p1' });
+  assert.equal(ok.ok, true); assert.equal(ok.paperNo, 1);
+  assert.equal((await h.checkIn(artist, { code: a.items[0].code, showId: 'p1' })).reason, 'Already checked in.');
+  // void the rest of the host's batch: scanned ones stay, the others stop working and free their spots
+  const bid = (await h.paperBatches(artist, { showId: 'p1' })).batches.find(b => b.by === 'art1').id;
+  assert.equal((await h.voidPaper(artist, { batchId: bid })).voided, 2);
+  assert.equal(db.read('shows/p1').sold, 3);
+  const no = await h.checkIn(artist, { code: a.items[1].code, showId: 'p1' });
+  assert.equal(no.ok, false); assert.match(no.reason, /voided \(No\. 2\)/);
+  const list = await h.paperBatches(artist, { showId: 'p1' });
+  const mine = list.batches.find(b => b.id === bid);
+  assert.equal(mine.scanned, 1); assert.equal(mine.voided, 2);
+  assert.equal((await h.voidPaper(artist, { batchId: bid })).voided, 0);
+  // numbering keeps counting after voids
+  const d = await h.printTickets(artist, { showId: 'p1', qty: 1, kind: 'comp' });
+  assert.equal(d.items[0].no, 6);
+});

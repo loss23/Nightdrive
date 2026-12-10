@@ -66,6 +66,7 @@ export async function page(ctx, params) {
       <div class="row wrap">
         ${canDoor ? html`<a class="btn" href="#/scan?show=${show.id}">Scan tickets</a>` : ''}
         ${canEdit ? html`<button class="btn ghost" id="editShow">Edit details</button><button class="btn ghost" id="msgFans">Message ticket holders</button>` : ''}
+        ${canEdit && ctx.artist ? html`<a class="btn ghost" href="#/print/${show.id}">Print tickets</a>` : ''}
         <button class="linkish small" id="leave">Leave this team</button>
       </div>
     </div>

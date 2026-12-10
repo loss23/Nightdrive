@@ -626,13 +626,14 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (!t.exists || t.data().showId !== showId) return { ok: false, reason: 'No ticket with that code for this show.' };
       const tk = t.data();
       if (tk.status === 'used') return { ok: false, reason: 'Already checked in.', fanName: tk.fanName, vip: tk.type === 'vip' };
+      if (tk.status === 'void') return { ok: false, reason: `This printed ticket was voided${tk.paperNo ? ` (No. ${tk.paperNo})` : ''}. Don’t let it in.` };
       if (tk.status !== 'valid') return { ok: false, reason: 'This ticket was refunded.' };
       // pay-at-door reservation: collect first (cash here; card goes through doorSale)
       const owes = tk.due && !tk.paidAt;
       if (owes && collect !== 'cash') return { ok: false, needsPay: true, due: tk.due, code, fanName: tk.fanName, reason: `Pay at the door: collect ${L.money(tk.due)}.` };
       tx.update(tRef, { status: 'used', usedAt: ts(), usedBy: user.uid, ...(owes ? { price: tk.due, paidAt: ts(), paidMethod: 'cash' } : {}) });
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1), ...(owes ? { doorCash: inc(tk.due) } : {}) });
-      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', checkedIn: (show.checkedIn || 0) + 1 };
+      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', paperNo: tk.paperNo || 0, checkedIn: (show.checkedIn || 0) + 1 };
     });
     if (res.ok) {
       const tk = await get(`tickets/${code}`);
@@ -648,7 +649,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const show = await doorShow(user, showId);
     const rows = (await db.collection('tickets').where('showId', '==', showId).get()).docs.map(d => d.data())
       .filter(t => t.status !== 'refunded')
-      .map(t => ({ code: t.code, status: t.status, name: t.fanName || '', tier: t.tierName || '', vip: t.type === 'vip', giveaway: t.type === 'giveaway', guestOf: t.inviteLabel || '', due: t.due && !t.paidAt ? t.due : 0 }));
+      .map(t => ({ code: t.code, status: t.status, name: t.fanName || '', tier: t.tierName || '', vip: t.type === 'vip', giveaway: t.type === 'giveaway', guestOf: t.inviteLabel || '', due: t.due && !t.paidAt ? t.due : 0, ...(t.paperNo ? { paperNo: t.paperNo } : {}) }));
     return { showId, title: show.title, at: now(), tickets: rows };
   }
 
@@ -727,6 +728,115 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (t.length) return { paid: true, codes: t.map(x => x.code), fanName: t[0].fanName };
     const p = await get(`payments/${sessionId}`);
     return { paid: false, refunded: !!p };
+  }
+
+  // ---------- printed tickets ----------
+  // Hosts print paper tickets to sell by hand, through shops, or as comps. Each one is a real ticket with its own
+  // code (type 'paper'), so it holds a spot and scans at the door like any other; the first scan wins.
+  // Who can print: the show's host (an artist or event coordinator), a co-host (team manager) with an artist or
+  // coordinator profile, or the owner of the venue the show is at. Fans can't.
+  const PAPER_MAX = 400;
+  async function printerFor(user, show, showId) {
+    if (show.artistId === user.uid) return { role: 'host' };
+    const me = await get(`artists/${user.uid}`);
+    if (me && !me.retired && await teamRole(user.uid, showId) === 'manager') return { role: 'manager', name: me.name || '' };
+    const ids = [show.venueId, L.venueKey(show.venue, show.city)].filter(Boolean);
+    for (const id of ids) {
+      const v = await get(`venues/${id}`);
+      if (v && v.ownerId === user.uid) return { role: 'venue', venueId: id, name: v.name || '' };
+    }
+    return null;
+  }
+  async function paperShow(user, showId) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'Show not found.');
+    const who = await printerFor(user, show, showId);
+    if (!who) fail('permission-denied', 'Only the show’s host, its co-hosts and the venue can print tickets for it.');
+    return { show: { ...show, id: showId }, who };
+  }
+  async function printTickets(user, { showId, qty = 10, tier: tierId = '', kind = 'sell', face = null, label = '' } = {}) {
+    const { show, who } = await paperShow(user, showId);
+    if (show.status === 'cancelled') fail('failed-precondition', 'This show was cancelled.');
+    if (L.toMs(show.startsAt) < now() - 6 * 3600e3) fail('failed-precondition', 'This show already happened.');
+    qty = Math.floor(Number(qty));
+    if (!(qty >= 1 && qty <= PAPER_MAX)) fail('invalid-argument', `Print between 1 and ${PAPER_MAX} tickets at a time.`);
+    if (!['sell', 'comp'].includes(kind)) fail('invalid-argument', 'Choose tickets to sell or comps.');
+    const custom = Array.isArray(show.tiers) && show.tiers.length > 0;
+    const t = custom ? L.findTier(show, tierId || show.tiers[0].id) : null;
+    if (custom && !t) fail('invalid-argument', 'Pick a ticket type.');
+    let price = 0;
+    if (kind === 'sell') {
+      price = face == null || face === '' ? (t ? t.price : show.price) || 0 : Math.round(Number(face));
+      if (!(price >= 0 && price <= 100000)) fail('invalid-argument', 'The printed price has to be between $0 and $1,000.');
+    }
+    label = String(label || '').trim().slice(0, 60);
+    const batchRef = db.collection('paperBatches').doc();
+    const showRef = db.doc(`shows/${showId}`);
+    const items = [];
+    await db.runTransaction(async tx => {
+      const s = await tx.get(showRef);
+      const cur = s.data();
+      if (cur.capacity && (cur.sold || 0) + qty + L.heldFor(cur, now()) > cur.capacity)
+        fail('failed-precondition', `Only ${Math.max(0, cur.capacity - (cur.sold || 0) - L.heldFor(cur, now()))} spots are left, so that many can’t be printed.`);
+      if (t && t.qty && ((cur.tierSold || {})[t.id] || 0) + qty > t.qty) fail('failed-precondition', `Only ${Math.max(0, t.qty - ((cur.tierSold || {})[t.id] || 0))} ${t.name} tickets are left.`);
+      const start = (cur.paper || 0) + (cur.paperVoid || 0);
+      for (let i = 0; i < qty; i++) {
+        const code = L.ticketCode(rand), no = start + i + 1;
+        items.push({ code, no });
+        tx.create(db.doc(`tickets/${code}`), {
+          code, showId, artistId: show.artistId, fanId: '', fanName: label ? `Printed: ${label}` : 'Printed ticket',
+          showTitle: show.title, artistName: show.hostName || show.artistName, venue: show.venue, startsAt: show.startsAt, ages: show.ages || '',
+          price, status: 'valid', type: 'paper', paper: true, paperBatch: batchRef.id, paperNo: no, paidMethod: kind === 'comp' ? 'comp' : 'cash',
+          paymentIntent: null, sessionId: null, stripeAccount: null, createdAt: ts(), printedBy: user.uid,
+          ...(t ? { tier: t.id, tierName: t.name } : {}),
+        });
+      }
+      tx.update(showRef, { sold: inc(qty), paper: inc(qty), ...(kind === 'comp' ? { comps: inc(qty) } : {}),
+        ...(t ? { tierSold: { ...(cur.tierSold || {}), [t.id]: ((cur.tierSold || {})[t.id] || 0) + qty } } : {}) });
+      tx.set(batchRef, { showId, artistId: show.artistId, by: user.uid, byName: who.name || user.name || '', byRole: who.role, venueId: who.venueId || '',
+        qty, kind, price, tier: t?.id || '', tierName: t?.name || '', label, items, voided: 0, createdAt: now() });
+    });
+    if (who.role !== 'host') await notify([show.artistId], { title: `${who.name || 'Your co-host'} printed ${qty} ticket${qty === 1 ? '' : 's'}`, body: `${kind === 'comp' ? 'Comps' : `At ${L.money(price)} each`} for ${show.title}. They hold ${qty === 1 ? 'a spot' : 'spots'} until they’re voided.`, url: `/#/print/${showId}`, kind: 'sales' });
+    return { batchId: batchRef.id, items };
+  }
+  // A show's printed batches, with how many have been scanned or voided. The venue sees only what it printed.
+  async function paperBatches(user, { showId } = {}) {
+    const { show, who } = await paperShow(user, showId);
+    let batches = (await db.collection('paperBatches').where('showId', '==', showId).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+    if (who.role === 'venue') batches = batches.filter(b => b.by === user.uid);
+    const tickets = (await db.collection('tickets').where('showId', '==', showId).get()).docs.map(d => d.data()).filter(t => t.paper);
+    const st = Object.fromEntries(tickets.map(t => [t.code, t.status]));
+    return { role: who.role, show: { id: showId, title: show.title, venue: show.venue, city: show.city || '', address: show.address || '', startsAt: L.toMs(show.startsAt), ages: show.ages || '',
+        hostName: show.hostName || show.artistName || '', price: show.price || 0, tiers: (show.tiers || []).map(x => ({ id: x.id, name: x.name, price: x.price })), capacity: show.capacity || 0,
+        left: show.capacity ? Math.max(0, show.capacity - (show.sold || 0) - L.heldFor(show, now())) : null, status: show.status || '' },
+      batches: batches.sort((a, b) => b.createdAt - a.createdAt).map(b => ({ ...b, items: b.items.map(i => ({ ...i, status: st[i.code] || 'void' })),
+        scanned: b.items.filter(i => st[i.code] === 'used').length, voided: b.items.filter(i => st[i.code] === 'void').length })) };
+  }
+  // Void a batch's unscanned tickets (lost, unsold, or returned by a shop): they stop working at the door and free their spots.
+  async function voidPaper(user, { batchId, codes = null } = {}) {
+    if (!/^[A-Za-z0-9_-]{4,64}$/.test(String(batchId || ''))) fail('invalid-argument', 'Unknown batch.');
+    const b = await get(`paperBatches/${batchId}`);
+    if (!b) fail('not-found', 'That batch doesn’t exist.');
+    const { who } = await paperShow(user, b.showId);
+    if (who.role === 'venue' && b.by !== user.uid) fail('permission-denied', 'You can only void tickets you printed.');
+    const pick = Array.isArray(codes) ? new Set(codes.map(L.normalizeCode)) : null;
+    const want = b.items.filter(i => !pick || pick.has(i.code)).map(i => i.code);
+    const showRef = db.doc(`shows/${b.showId}`);
+    const n = await db.runTransaction(async tx => {
+      const s = await tx.get(showRef);
+      const snaps = [];
+      for (const c of want) snaps.push(await tx.get(db.doc(`tickets/${c}`)));
+      const live = snaps.filter(x => x.exists && x.data().status === 'valid' && x.data().paperBatch === batchId);
+      if (!live.length) return 0;
+      for (const x of live) tx.update(x.ref, { status: 'void', voidedAt: ts(), voidedBy: user.uid });
+      const cur = s.exists ? s.data() : {};
+      const k = live.length, tid = b.tier;
+      tx.update(showRef, { sold: inc(-k), paper: inc(-k), paperVoid: inc(k), ...(b.kind === 'comp' ? { comps: inc(-k) } : {}),
+        ...(tid ? { tierSold: { ...(cur.tierSold || {}), [tid]: Math.max(0, ((cur.tierSold || {})[tid] || 0) - k) } } : {}) });
+      tx.update(db.doc(`paperBatches/${batchId}`), { voided: inc(k) });
+      return k;
+    });
+    return { voided: n };
   }
 
   async function cancelShow(user, { showId }) {
@@ -2470,5 +2580,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }
