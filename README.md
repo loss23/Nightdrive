@@ -105,7 +105,7 @@ If you connected the Worker to this GitHub repo in the Cloudflare dashboard (Wor
 Stripe sends events from your own account and from your sellers' accounts through separate endpoints. In Stripe, go to **Developers → Webhooks → Add endpoint** and create **two** endpoints, both pointing at `https://nightdrive.creynolds1126-2006.workers.dev/stripe-webhook`:
 
 1. **Connected accounts** events: `account.updated`, `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`. Sales happen on sellers' accounts, so this one carries payments and payout-setup updates.
-2. **Your account** events: the same three `checkout.session.*` events. This is optional, but it's harmless to keep.
+2. **Your account** events: the same three `checkout.session.*` events. This one is required: fees for printing paper tickets are paid to Nightdrive's own account, and the tickets are only made when this webhook delivers the payment.
 
 Copy both signing secrets and save them together, separated by a comma:
 
