@@ -1656,7 +1656,19 @@ test('printed tickets: hosts and venues print, the door scans them once, voiding
   db.put('fees/art1', { ticketPct: 3 });
   assert.equal((await h.printTickets(artist, { showId: 'p1', qty: 2 })).fee, 72);
   await h.handleEvent({ type: 'checkout.session.expired', data: { object: stripe.calls.sessions.at(-1) } });
+  // a fee set to 0 prints free: the host's, or the person printing's own
+  db.put('fees/art1', { ticketPct: 0 });
+  const z = await h.printTickets(artist, { showId: 'p1', qty: 1 });
+  assert.equal(z.fee, 0); assert.equal(z.done, true);
+  await h.voidPaper(artist, { batchId: z.orderId });
   db.store.delete('fees/art1');
+  db.put('fees/ven1', { ticketPct: 0 });
+  assert.equal((await h.paperBatches(venue, { showId: 'p1' })).show.printPct, 0);
+  const zv = await h.printTickets(venue, { showId: 'p1', qty: 1 });
+  assert.equal(zv.fee, 0);
+  await h.voidPaper(venue, { batchId: zv.orderId });
+  db.store.delete('fees/ven1');
+  assert.equal((await h.paperBatches(venue, { showId: 'p1' })).show.printPct, 6);
   // the same payment arriving twice doesn't make tickets twice
   await h.handleEvent(paid(a.ses));
   assert.equal(db.read('shows/p1').paper, 5);

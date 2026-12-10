@@ -113,7 +113,7 @@ export async function page(ctx, params, id) {
     $('#go').textContent = fee ? `Pay ${money(fee)} and print ${qty}` : `Print ${qty} ticket${qty === 1 ? '' : 's'}`;
     $('#feeLine').textContent = fee
       ? `Printing costs ${pct}% of the printed price, the same as Nightdrive’s fee on ticket sales: ${money(feeFor(b.price, pct))} a ticket${qty * feeFor(b.price, pct) < PRINT_MIN ? `, or ${money(PRINT_MIN)} for this print because card payments have a minimum` : ''}. Paid by card. Printing the same tickets again is free.`
-      : `${b.kind === 'comp' ? 'Comps' : 'Free tickets'} print free.`;
+      : b.kind === 'comp' ? 'Comps print free.' : !b.price ? 'Free tickets print free.' : 'Your ticket fee is set to 0%, so printing is free.';
     $('#prev').className = `prevbox prev-${st.fmt}`;
     $('#prev').innerHTML = String(ticket(show, curBatch(), { code: 'ND7K-4QXP', no: batches.reduce((m, b) => Math.max(m, b.items.at(-1).no), 0) + 1 }, st));
   };
