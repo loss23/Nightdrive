@@ -1692,3 +1692,90 @@ test('printed tickets: hosts and venues print, the door scans them once, voiding
   assert.equal(led.length, 2);
   assert.ok(led.every(([, x]) => x.k === 'print' && x.a > 0 && x.a < 216));
 });
+
+// ---------- sales tax ----------
+function taxSetup({ on = true, geo = { house_number: '100', road: 'Main St', city: 'Huntsville', state: 'Alabama', postcode: '35801' } } = {}) {
+  const t = setup();
+  const lookups = [];
+  const fetch = async url => { lookups.push(url); return { ok: true, json: async () => (geo ? [{ address: { ...geo, country_code: 'us' } }] : []) }; };
+  t.h = makeHandlers({ db: t.db, stripe: t.stripe, FieldValue, appUrl: 'https://app.test', now: () => t.clock.t, rand: (() => { let r = 0; return () => ((r++ * 7919) % 31) / 31; })(), fetch, tax: { on } });
+  t.db.put('shows/s1', { ...t.db.read('shows/s1'), address: '100 Main St, Huntsville, AL' });
+  t.lookups = lookups;
+  return t;
+}
+
+test('sales tax: off by default, and on but seller not set up, checkout has no tax', async () => {
+  const { stripe, h } = setup();
+  assert.deepEqual(await h.taxInfo(artist), { on: false });
+  await assert.rejects(h.saveTax(artist, { addState: 'AL', registered: true }), /isn’t turned on/);
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(stripe.calls.sessions[0].automatic_tax, undefined);
+  const t = taxSetup();
+  await t.h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(t.stripe.calls.sessions[0].automatic_tax, undefined);
+  assert.equal(t.stripe.calls.taxLocations.length, 0);
+});
+
+test('sales tax: seller setup checks the address and registration', async () => {
+  const { h } = taxSetup();
+  let i = await h.taxInfo(artist);
+  assert.equal(i.on, true); assert.equal(i.active, false); assert.equal(i.headOffice, null);
+  await assert.rejects(h.saveTax(artist, { headOffice: { line1: '1 A St', city: 'Huntsville', state: 'AL', postal_code: '358' } }), /ZIP/);
+  await assert.rejects(h.saveTax(artist, { headOffice: { line1: '1 A St', city: 'Huntsville', state: 'Narnia', postal_code: '35801' } }), /state/);
+  i = await h.saveTax(artist, { headOffice: { line1: '1 A St', city: 'Huntsville', state: 'Alabama', postal_code: '35801' } });
+  assert.equal(i.active, true); assert.equal(i.headOffice.state, 'AL');
+  await assert.rejects(h.saveTax(artist, { addState: 'AL' }), /registered/);
+  i = await h.saveTax(artist, { addState: 'al', registered: true });
+  assert.deepEqual(i.states.map(s => s.state), ['AL']);
+  i = await h.saveTax(artist, { endId: i.states[0].id });
+  assert.deepEqual(i.states, []);
+  await assert.rejects(h.saveTax(artist, { endId: 'x; drop' }), /Unknown/);
+  await assert.rejects(h.taxInfo(fan), /Set up payouts/);
+});
+
+test('sales tax: tickets taxed at the venue, merch by ship-to, totals stay pre-tax', async () => {
+  const { db, stripe, h, lookups } = taxSetup();
+  await h.saveTax(artist, { headOffice: { line1: '1 A St', city: 'Huntsville', state: 'AL', postal_code: '35801' } });
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2 });
+  const s = stripe.calls.sessions[0];
+  assert.deepEqual(s.automatic_tax, { enabled: true });
+  assert.equal(s._version, L.TAX_LOCATIONS_VERSION);
+  const pd = s.line_items[0].price_data;
+  assert.equal(pd.tax_behavior, 'exclusive');
+  assert.equal(pd.product_data.tax_details.tax_code, 'txcd_50010001');
+  assert.match(pd.product_data.tax_details.performance_location, /^taxloc_/);
+  assert.deepEqual(stripe.calls.taxLocations[0].address, { line1: '100 Main St', city: 'Huntsville', state: 'AL', postal_code: '35801', country: 'US' });
+  assert.equal(s.payment_intent_data.application_fee_amount, 180); // fee stays on the ticket price, not the tax
+  // second sale reuses the venue's tax location
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(stripe.calls.taxLocations.length, 1);
+  assert.equal(lookups.length, 1);
+  // paid with $2.40 tax on top: show gross and ticket price ignore the tax, the payment records it
+  const codes = await h.handleEvent(paid(s, { amount_subtotal: 3000, amount_total: 3240, total_details: { amount_tax: 240 } }));
+  assert.equal(db.read('shows/s1').gross, 3000);
+  assert.equal(db.read(`tickets/${codes[0]}`).price, 1500);
+  // merch
+  db.put('merch/m1', { artistId: 'art1', name: 'Tee', price: 2500, stock: 5 });
+  await h.checkout(fan, { kind: 'merch', items: [{ merchId: 'm1', qty: 1 }] });
+  const ms = stripe.calls.sessions.at(-1);
+  assert.deepEqual(ms.automatic_tax, { enabled: true });
+  assert.equal(ms.line_items[0].price_data.product_data.tax_code, 'txcd_99999999');
+  assert.equal(ms._version, undefined);
+});
+
+test('sales tax: venue that can’t be placed, or Stripe refusing tax, still sells untaxed', async () => {
+  const t = taxSetup({ geo: null });
+  await t.h.saveTax(artist, { headOffice: { line1: '1 A St', city: 'Huntsville', state: 'AL', postal_code: '35801' } });
+  await t.h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(t.stripe.calls.sessions[0].automatic_tax, undefined);
+  assert.equal(t.db.read('shows/s1').taxLoc.id, '');
+  await t.h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(t.lookups.length, 1); // not looked up again
+  const u = taxSetup();
+  await u.h.saveTax(artist, { headOffice: { line1: '1 A St', city: 'Huntsville', state: 'AL', postal_code: '35801' } });
+  const create = u.stripe.checkout.sessions.create;
+  u.stripe.checkout.sessions.create = async (p, o) => { if (p.automatic_tax) throw Object.assign(new Error('preview not enabled'), { type: 'StripeError', statusCode: 400 }); return create(p, o); };
+  const r = await u.h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.ok(r.url);
+  assert.equal(u.stripe.calls.sessions[0].automatic_tax, undefined);
+});

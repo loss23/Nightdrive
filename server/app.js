@@ -4,6 +4,7 @@
 // Settings (wrangler.toml [vars] + `wrangler secret put`):
 //   FIREBASE_PROJECT_ID, APP_URL, ALLOWED_ORIGINS (optional, comma separated)
 //   FIREBASE_SERVICE_ACCOUNT, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET (secrets)
+//   TAX_ON (optional var): "1" turns on sales tax at checkout for sellers who've set it up (README → Sales tax)
 import { makeHandlers } from './handlers.js';
 import { makeFirestore, FieldValue } from './lib/firestore-rest.js';
 import { makeServiceAccountAuth, makeIdTokenVerifier } from './lib/google-auth.js';
@@ -17,6 +18,8 @@ const ACTIONS = {
   checkout: (h, u, d) => h.checkout(u, d),
   connectOnboard: (h, u, d) => h.connectOnboard(u, d),
   payoutStatus: (h, u, d) => h.payoutStatus(u, d),
+  taxInfo: (h, u, d) => h.taxInfo(u, d),
+  saveTax: (h, u, d) => h.saveTax(u, d),
   cancelBooking: (h, u, d) => h.cancelBooking(u, d),
   checkIn: (h, u, d) => h.checkIn(u, d),
   doorList: (h, u, d) => h.doorList(u, d),
@@ -94,7 +97,7 @@ const STATUS = { 'invalid-argument': 400, 'failed-precondition': 409, 'not-found
 // Built once per Worker instance and reused across requests.
 let cached = null;
 export function setup(env, deps = {}) {
-  const key = [env.FIREBASE_PROJECT_ID, env.APP_URL, env.STRIPE_SECRET_KEY?.slice(-6), env.ADMIN_EMAILS, env.META_PIXEL_ID, env.META_CAPI_TOKEN?.slice(-6), env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY?.slice(-4)].join('|');
+  const key = [env.FIREBASE_PROJECT_ID, env.APP_URL, env.STRIPE_SECRET_KEY?.slice(-6), env.ADMIN_EMAILS, env.META_PIXEL_ID, env.META_CAPI_TOKEN?.slice(-6), env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY?.slice(-4), env.TAX_ON].join('|');
   if (cached?.key === key && !deps.fetch) return cached;
   const f = deps.fetch || fetch;
   const getToken = makeServiceAccountAuth(env.FIREBASE_SERVICE_ACCOUNT, { fetch: f });
@@ -132,7 +135,7 @@ export function setup(env, deps = {}) {
   } : null;
   // Web push: VAPID_PUBLIC_KEY is a var, VAPID_PRIVATE_KEY a secret. Without both, notifications are just off.
   const push = makeWebPush({ publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT || 'mailto:admin@nightdrive.life', fetch: f, now: deps.now });
-  const handlers = makeHandlers({ push, db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '', ...(env.SPLIT_OWNERS ? { splitOwners: env.SPLIT_OWNERS } : {}), listAuthUsers, deleteAuthUser, meta, fetch: f });
+  const handlers = makeHandlers({ push, db, stripe, FieldValue, appUrl: String(env.APP_URL || '').replace(/\/$/, ''), now: deps.now, adminEmails: env.ADMIN_EMAILS || '', ...(env.SPLIT_OWNERS ? { splitOwners: env.SPLIT_OWNERS } : {}), listAuthUsers, deleteAuthUser, meta, fetch: f, tax: { on: ['1', 'true', 'on'].includes(String(env.TAX_ON || '').trim().toLowerCase()) } });
   const verify = makeIdTokenVerifier(env.FIREBASE_PROJECT_ID, { fetch: f, now: deps.now, jwksUrl: deps.jwksUrl });
   cached = { key, handlers, verify, db, stripe };
   return cached;
@@ -161,7 +164,7 @@ export async function handleRequest(req, env, deps) {
       // Health check: says which settings are present (never their values).
       const has = k => !!String(env[k] || '').trim();
       const out = { ok: true, service: 'nightdrive-api', project: env.FIREBASE_PROJECT_ID || null,
-        configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET'), push: has('VAPID_PUBLIC_KEY') && has('VAPID_PRIVATE_KEY') },
+        configured: { firebaseServiceAccount: has('FIREBASE_SERVICE_ACCOUNT'), stripeSecretKey: has('STRIPE_SECRET_KEY'), stripeWebhookSecret: has('STRIPE_WEBHOOK_SECRET'), push: has('VAPID_PUBLIC_KEY') && has('VAPID_PRIVATE_KEY'), salesTax: ['1', 'true', 'on'].includes(String(env.TAX_ON || '').trim().toLowerCase()) },
         stripeMode: /^sk_live_/.test(env.STRIPE_SECRET_KEY || '') ? 'live' : /^sk_test_/.test(env.STRIPE_SECRET_KEY || '') ? 'test' : null };
       // ?deep=1 also tries one Firestore read and one Stripe call, reporting only whether they worked.
       if (url.searchParams.get('deep') === '1') {
@@ -214,6 +217,7 @@ export async function handleRequest(req, env, deps) {
         // Payout setup is only used by artists/studios, so show Stripe's own reason there; it usually
         // names the setting to fix (for example Connect not finished in the Stripe dashboard).
         const seller = m[1] === 'connectOnboard' || m[1] === 'payoutStatus';
+        if (m[1] === 'taxInfo' || m[1] === 'saveTax') return json({ error: { code: 'internal', message: `Stripe couldn’t update your sales tax settings: ${e.message}` } }, 502, cors);
         return json({ error: { code: 'internal', message: seller ? `Stripe couldn’t set up payouts: ${e.message}` : 'The payment service had a problem. Try again in a minute.' } }, 502, cors);
       }
       console.error(e.stack || e.message);

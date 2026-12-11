@@ -178,6 +178,18 @@ npx wrangler dev             # from the repo root: site + API at http://localhos
 
 To try the app with sample data and pretend payments, clear `apiKey` in `public/firebase-config.js`. That switches it to demo mode.
 
+## Sales tax
+
+Sellers are the merchant on every sale (direct charges on their Express accounts), so each seller collects and files their own sales tax through Stripe Tax.
+
+- **Switch:** set the Worker variable `TAX_ON=1`. Until then nothing changes and the Payouts page shows no tax section.
+- **Seller setup:** on Payouts, a seller adds their business address, then each state they are registered with. Checkout adds tax only for a seller whose Stripe Tax settings are active, and only in states they added.
+- **Tickets** are taxed where the show is (tax code `txcd_50010001` with a performance location the Worker makes from the show's address, using the `2026-03-25.preview` API version). **Merch** is taxed by ship-to address (`txcd_99999999`). Prices are tax-exclusive, so tax goes on top.
+- **Fees and totals:** Nightdrive's fee, show gross and ticket prices use the pre-tax amount. Tax is recorded on the payment, order and webhooks.
+- **Safety:** if Stripe rejects the tax part of a checkout, or a venue can't be placed, the sale goes ahead untaxed and the Worker logs it.
+- **Cost:** with Express accounts that hold tax liability, Stripe bills Stripe Tax to the platform account (0.5% of each taxed sale with Checkout, or a Tax Complete plan).
+- **Before turning on:** try a ticket sale in test mode, since the performance-location API is a preview.
+
 ## Known limits and next steps
 
 - **Photos** are stored inside Firestore documents, which keeps everything free but means the artists and studios lists download every profile photo. That's fine up to a few hundred profiles. Past that, move photos to Firebase Storage (paid plan) or a free image host.
@@ -185,5 +197,5 @@ To try the app with sample data and pretend payments, clear `apiKey` in `public/
 - **Time zones:** studio hours and booking dates are in the studio's local time. The server allows a 14-hour cushion when it checks "already passed", so there's no per-studio time zone setting yet.
 - **"Near me"** loads upcoming shows and filters them by distance in the browser. That works well up to a few thousand upcoming shows; past that, switch to geohash queries.
 - **Address lookup** uses OpenStreetMap's free geocoder, which is fine at small scale. For heavy traffic, switch to a paid geocoder.
-- **Sales tax** on tickets and merch isn't calculated. Stripe Tax can be turned on in `checkout.sessions.create`.
+- **Sales tax** is built but off until `TAX_ON` is set (see Sales tax below). Studio deposits and print fees are never taxed, and cash door sales are left to the seller.
 - **Legal:** you'll want terms of service, a refund policy that matches the rules above, and Stripe's Connect platform agreement accepted. This isn't legal advice, so check with a lawyer before taking real money.

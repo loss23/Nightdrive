@@ -86,7 +86,7 @@ test('worker entry point: site files go to assets, API paths to the API', async 
   assert.equal(await (await worker.fetch(new Request('https://w.dev/'), env)).text(), 'site');
   assert.equal(await (await worker.fetch(new Request('https://w.dev/js/app.js'), env)).text(), 'site');
   const h = await (await worker.fetch(new Request('https://w.dev/api/health'), env)).json();
-  assert.deepEqual(h.configured, { firebaseServiceAccount: false, stripeSecretKey: true, stripeWebhookSecret: false, push: false });
+  assert.deepEqual(h.configured, { firebaseServiceAccount: false, stripeSecretKey: true, stripeWebhookSecret: false, push: false, salesTax: false });
   assert.equal((await worker.fetch(new Request('https://w.dev/stripe-webhook', { method: 'POST', body: '{}' }), env)).status, 500); // no service account yet
 });
 

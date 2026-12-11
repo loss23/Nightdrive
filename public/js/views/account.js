@@ -1,7 +1,7 @@
 // Sign in, choosing roles, payouts setup, and demo-mode stand-ins for Stripe pages.
 import { html, $, $$, money, toast, busy, geocode, cityAutocomplete, placeFrom, raw, loader } from '../ui.js';
 import { field, feeTable } from './parts.js';
-import { toMs } from '../logic.js';
+import { toMs, US_STATE_CODES } from '../logic.js';
 import { artistForm, wireArtistForm } from './artist-dash.js';
 import { studioForm, wireStudioForm } from './studio-dash.js';
 import { creatorForm, wireCreatorForm } from './media.js';
@@ -197,8 +197,42 @@ export async function payouts(ctx, params) {
     <p class="hint">This one payout account covers your ${who} earnings.</p>
     <h2 class="h2">Fees</h2>
     ${feeTable([...(ctx.artist ? ['ticket', 'merch'] : []), ...(ctx.studio ? ['booking'] : [])], ctx.feeBreak)}
+    <div id="tax"></div>
   </section>`);
   $('#go').onclick = e => busy(e.currentTarget, async () => { const r = await ctx.api.startPayouts(); location.href = r.url; });
+  if (info.ready && ctx.artist) await salesTax(ctx, $('#tax'));
+}
+
+// Sales tax on tickets and merch: the seller's business address and the states they're registered in.
+// Stays hidden until sales tax is turned on for the whole site.
+async function salesTax(ctx, el) {
+  let t;
+  try { t = ctx.api.taxInfo ? await ctx.api.taxInfo() : { on: false }; } catch (e) { el.innerHTML = String(html`<p class="alert">${e.message}</p>`); return; }
+  if (!t.on || ctx.stale()) return;
+  const h = t.headOffice || {};
+  const states = t.states.filter(r => !r.type || r.type === 'state_sales_tax');
+  const opts = sel => US_STATE_CODES.map(c => html`<option value="${c}" ${c === sel ? 'selected' : ''}>${c}</option>`);
+  el.innerHTML = String(html`<h2 class="h2">Sales tax</h2>
+    <p class="hint">You’re the seller, so sales tax on your tickets and merch is yours to collect and file. In each state you add, checkout puts that state’s tax on top of your price: tickets by where the show is, merch by where it ships.</p>
+    ${!t.active ? html`<p class="note">Add your business address to start.</p>` : states.length ? '' : html`<p class="note">No tax is added yet. Add a state once you’re registered with it.</p>`}
+    <form class="card form" id="taxAddr">
+      ${field('Business street address', html`<input name="line1" maxlength="100" value="${h.line1 || ''}" required>`)}
+      ${field('Suite or unit', html`<input name="line2" maxlength="100" value="${h.line2 || ''}">`)}
+      <div class="grid3">${field('City', html`<input name="city" maxlength="80" value="${h.city || ''}" required>`)}${field('State', html`<select name="state" required><option value="">Pick</option>${opts(h.state)}</select>`)}${field('ZIP', html`<input name="postal_code" maxlength="10" inputmode="numeric" value="${h.postal_code || ''}" required>`)}</div>
+      <button class="btn">${t.headOffice ? 'Save address' : 'Add address'}</button>
+    </form>
+    ${t.active ? html`<h3 class="h3">States you collect in</h3>
+      ${states.length ? html`<ul class="plain">${states.map(r => html`<li>${r.state} <button class="btn ghost" data-end="${r.id}">Stop collecting</button></li>`)}</ul>` : ''}
+      <form class="card form" id="taxAdd">
+        ${field('State', html`<select name="state" required><option value="">Pick</option>${opts('')}</select>`)}
+        <label class="check"><input type="checkbox" name="registered" required> I’m registered with this state to collect sales tax.</label>
+        <button class="btn">Add state</button>
+      </form>` : ''}`);
+  const save = (btn, body, msg) => busy(btn, async () => { await ctx.api.saveTax(body); toast(msg, 'good'); await salesTax(ctx, el); });
+  $('#taxAddr', el).onsubmit = e => { e.preventDefault(); save(e.submitter, { headOffice: Object.fromEntries(new FormData(e.target)) }, 'Address saved.'); };
+  const add = $('#taxAdd', el);
+  if (add) add.onsubmit = e => { e.preventDefault(); const v = Object.fromEntries(new FormData(e.target)); save(e.submitter, { addState: v.state, registered: v.registered === 'on' }, `Tax is now added for ${v.state}.`); };
+  $$('[data-end]', el).forEach(b => { b.onclick = () => save(b, { endId: b.dataset.end }, 'Stopped collecting there.'); });
 }
 
 // ---------- demo-only pages that stand in for Stripe ----------

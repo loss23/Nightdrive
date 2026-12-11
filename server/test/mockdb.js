@@ -74,7 +74,8 @@ export function makeDb() {
 }
 
 export function makeStripe() {
-  const calls = { sessions: [], refunds: [], accounts: [], transfers: [] };
+  const calls = { sessions: [], refunds: [], accounts: [], transfers: [], taxLocations: [] };
+  const taxSettings = {}, taxRegs = {};
   const fees = [], balance = { available: [{ currency: 'usd', amount: 0 }] };
   let n = 0;
   return {
@@ -85,7 +86,20 @@ export function makeStripe() {
       createLoginLink: async id => ({ url: 'https://connect.stripe.test/login/' + id }),
     },
     accountLinks: { create: async o => ({ url: 'https://connect.stripe.test/onboard/' + o.account }) },
-    checkout: { sessions: { create: async (o, opts) => { const s = { id: 'cs_' + (++n), url: 'https://checkout.stripe.test/' + n, ...o, _account: opts?.stripeAccount }; calls.sessions.push(s); return s; } } },
+    checkout: { sessions: { create: async (o, opts) => { const s = { id: 'cs_' + (++n), url: 'https://checkout.stripe.test/' + n, ...o, _account: opts?.stripeAccount, _version: opts?.version }; calls.sessions.push(s); return s; } } },
+    // Stripe Tax on a seller's account: settings are pending until a head office is saved
+    tax: {
+      settings: {
+        retrieve: async o => taxSettings[o?.stripeAccount] || { status: 'pending', head_office: null },
+        update: async (p, o) => (taxSettings[o?.stripeAccount] = { status: p.head_office ? 'active' : 'pending', head_office: p.head_office, defaults: p.defaults }),
+      },
+      registrations: {
+        list: async (p, o) => ({ data: (taxRegs[o?.stripeAccount] || []).filter(r => !p?.status || p.status === 'all' || r.status === p.status) }),
+        create: async (p, o) => { const r = { id: 'taxreg_' + (++n), status: 'active', country: p.country, country_options: p.country_options }; (taxRegs[o?.stripeAccount] ||= []).push(r); return r; },
+        update: async (id, p, o) => { const r = (taxRegs[o?.stripeAccount] || []).find(x => x.id === id); if (r && p.expires_at) r.status = 'expired'; return r; },
+      },
+      locations: { create: async (p, o) => { calls.taxLocations.push({ ...p, _account: o?.stripeAccount }); return { id: 'taxloc_' + (++n) }; } },
+    },
     refunds: { create: async (o, opts) => { calls.refunds.push({ ...o, _account: opts?.stripeAccount }); return { id: 're_' + (++n) }; } },
     applicationFees: { list: async p => ({ data: fees.filter(f => f.created >= (p.created?.gte || 0)), has_more: false }) },
     balance: { retrieve: async () => balance },

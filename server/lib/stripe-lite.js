@@ -1,5 +1,6 @@
 // The handful of Stripe API calls Nightdrive makes, over plain fetch (no SDK needed in a Worker),
 // plus webhook signature checking with WebCrypto.
+import { TAX_LOCATIONS_VERSION } from '../logic.js';
 
 export function formEncode(obj, prefix = '', out = new URLSearchParams()) {
   for (const [k, v] of Object.entries(obj)) {
@@ -42,6 +43,19 @@ export function makeStripe(secretKey, { fetch: f = fetch, apiBase = 'https://api
     },
     accountLinks: { create: p => call('POST', '/v1/account_links', p) },
     checkout: { sessions: { create: (p, o) => call('POST', '/v1/checkout/sessions', p, o) } },
+    // Stripe Tax on a seller's own account (o.stripeAccount)
+    tax: {
+      settings: {
+        retrieve: o => call('GET', '/v1/tax/settings', null, o),
+        update: (p, o) => call('POST', '/v1/tax/settings', p, o),
+      },
+      registrations: {
+        list: (p, o) => call('GET', '/v1/tax/registrations', p, o),
+        create: (p, o) => call('POST', '/v1/tax/registrations', p, o),
+        update: (id, p, o) => call('POST', `/v1/tax/registrations/${encodeURIComponent(id)}`, p, o),
+      },
+      locations: { create: (p, o) => call('POST', '/v1/tax/locations', p, { ...o, version: TAX_LOCATIONS_VERSION }) },
+    },
     refunds: { create: (p, o) => call('POST', '/v1/refunds', p, o) },
     platformAccount: () => call('GET', '/v1/account'),
     // the site's earnings split: its application fees, its balance, and transfers to RMP's account
