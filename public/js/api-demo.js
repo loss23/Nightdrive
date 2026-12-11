@@ -276,6 +276,8 @@ export const api = {
   getBooking: async id => one(`bookings/${id}`),
 
   payoutInfo: async (d) => server.payoutStatus(user(), d || {}),
+  taxInfo: async (d) => server.taxInfo(user(), d || {}),
+  saveTax: s(async (d) => server.saveTax(user(), d || {})),
   startPayouts: s(async (d) => server.connectOnboard(user(), d || {})),
   checkout: s(async data => server.checkout(user(), data)),
   cancelBooking: s(async id => server.cancelBooking(user(), { bookingId: id })),

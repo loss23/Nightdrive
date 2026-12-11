@@ -367,3 +367,55 @@ export const printFee = (qty, price, pct) => {
   const t = Math.max(0, Math.floor(qty)) * feeFor(price, pct);
   return t > 0 ? Math.max(PRINT_MIN, t) : 0;
 };
+
+// ---------- sales tax (Stripe Tax) ----------
+// Off unless the Worker's TAX_ON var is set, and then only for sellers whose Stripe tax settings are active.
+// Tickets are taxed where the show is (a "performance location"), merch where it ships. Prices are before tax.
+// Taxing tickets where the show is (tax locations, and performance_location on line items) came out in Stripe's
+// 2026-03-25 preview. Only the requests that use it send this API version.
+export const TAX_LOCATIONS_VERSION = '2026-03-25.preview';
+export const TAX_CODE = { ticket: 'txcd_50010001', merch: 'txcd_99999999' };
+const US_STATES = { alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA', colorado: 'CO', connecticut: 'CT', delaware: 'DE',
+  'district of columbia': 'DC', florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA', kansas: 'KS',
+  kentucky: 'KY', louisiana: 'LA', maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN', mississippi: 'MS',
+  missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV', 'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY',
+  'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK', oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI',
+  'south carolina': 'SC', 'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT', virginia: 'VA', washington: 'WA',
+  'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY' };
+export const US_STATE_CODES = Object.values(US_STATES).sort();
+// "Alabama", "al" or "AL" → "AL"; anything else → ''
+export function usState(s) {
+  s = String(s || '').trim();
+  if (US_STATE_CODES.includes(s.toUpperCase())) return s.toUpperCase();
+  return US_STATES[s.toLowerCase()] || '';
+}
+// An OpenStreetMap geocoder hit's address details → the US street address Stripe Tax needs for a venue, or null.
+export function taxAddress(a) {
+  if (!a || String(a.country_code || '').toLowerCase() !== 'us') return null;
+  const state = usState(a.state) || usState(String(a['ISO3166-2-lvl4'] || '').split('-')[1]);
+  const postal = (String(a.postcode || '').match(/^\d{5}/) || [])[0];
+  const city = String(a.city || a.town || a.village || a.hamlet || a.municipality || '').trim();
+  if (!state || !postal || !city) return null;
+  const line1 = [a.house_number, a.road].filter(Boolean).join(' ').trim();
+  return { ...(line1 ? { line1 } : {}), city, state, postal_code: postal, country: 'US' };
+}
+// A seller's head office address from a form: { line1, line2, city, state, postal_code } → Stripe's shape, or an error
+export function headOffice(f = {}) {
+  const t = (k, n) => String(f[k] || '').trim().slice(0, n);
+  const line1 = t('line1', 100), line2 = t('line2', 100), city = t('city', 80), state = usState(f.state), postal = t('postal_code', 10);
+  if (!line1 || !city) return { error: 'Enter the street address and city of your business.' };
+  if (!state) return { error: 'Pick the state your business is in.' };
+  if (!/^\d{5}(-\d{4})?$/.test(postal)) return { error: 'Enter a 5-digit ZIP code.' };
+  return { address: { line1, ...(line2 ? { line2 } : {}), city, state, postal_code: postal, country: 'US' } };
+}
+// A Checkout line item's price_data with tax added on top of the price. location: a tax location id (tickets).
+export function taxedPrice(priceData, kind, location = '') {
+  const pd = priceData.product_data || {};
+  return {
+    ...priceData, tax_behavior: 'exclusive',
+    product_data: location ? { ...pd, tax_details: { tax_code: TAX_CODE[kind], performance_location: location } } : { ...pd, tax_code: TAX_CODE[kind] },
+  };
+}
+// A paid Checkout Session: what the items cost before tax (ticket prices, gross), and the tax on top.
+export const preTax = o => (o?.amount_subtotal ?? o?.amount_total) || 0;
+export const taxPaid = o => o?.total_details?.amount_tax || 0;

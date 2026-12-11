@@ -354,6 +354,8 @@ export const api = {
   getBooking: id => one(`bookings/${id}`),
 
   payoutInfo: call('payoutStatus'),
+  taxInfo: call('taxInfo'),
+  saveTax: call('saveTax'),
   startPayouts: call('connectOnboard'),
   checkout: call('checkout'),
   cancelBooking: id => call('cancelBooking')({ bookingId: id }),

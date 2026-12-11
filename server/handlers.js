@@ -6,7 +6,7 @@ import * as L from './logic.js';
 
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
 
-export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', splitOwners = '', listAuthUsers = null, deleteAuthUser = null, meta = null, fetch: fx = globalThis.fetch }) {
+export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now = () => Date.now(), rand = Math.random, adminEmails = '', splitOwners = '', listAuthUsers = null, deleteAuthUser = null, meta = null, fetch: fx = globalThis.fetch, tax = { on: false } }) {
   const inc = n => FieldValue.increment(n);
   const ts = () => FieldValue.serverTimestamp();
   const get = async path => { const s = await db.doc(path).get(); return s.exists ? { id: s.id, ...s.data() } : null; };
@@ -192,6 +192,105 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   const metaMeta = c => (c.optOut ? { m_no: '1' } : meta?.pixelId || c.eventId ? { m_fbp: c.fbp, m_fbc: c.fbc, m_url: c.url, m_ip: c.ip, m_ua: c.ua } : {});
   const SID = '&sid={CHECKOUT_SESSION_ID}';
 
+  // ---------- sales tax (Stripe Tax) ----------
+  // Sellers are the merchant on each sale (direct charges), so the tax is theirs to collect and file, and it's
+  // calculated on their own Stripe account. Nothing changes unless tax.on (the TAX_ON Worker var) is set, and then
+  // only for sellers whose tax settings are active (they've given their business address). Stripe adds tax only
+  // in states where the seller has added a registration. The platform fee stays on the pre-tax price.
+  const taxCache = new Map(); // seller account → { ok, at }
+  async function taxReady(acct) {
+    if (!tax?.on || !acct || !stripe.tax) return false;
+    const c = taxCache.get(acct);
+    if (c && now() - c.at < 10 * 60e3) return c.ok;
+    let ok = false;
+    try { ok = (await stripe.tax.settings.retrieve({ stripeAccount: acct })).status === 'active'; }
+    catch (e) { console.warn('Tax settings:', acct, e.message); }
+    taxCache.set(acct, { ok, at: now() });
+    return ok;
+  }
+  // The show's venue as a Stripe tax location on the seller's account (made once per seller and address, kept on the show).
+  async function venueTaxLocation(show, showId, acct) {
+    const address = String(show.address || '').trim();
+    if (!address) return '';
+    const key = `${acct}|${address}`;
+    if (show.taxLoc?.key === key) return show.taxLoc.id || '';
+    let id = '';
+    try {
+      const r = await fx(`https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&countrycodes=us&q=${encodeURIComponent(address)}`,
+        { headers: { Accept: 'application/json', 'User-Agent': 'Nightdrive/1.0 (+https://nightdrive.life)' } });
+      const [hit] = r.ok ? await r.json() : [];
+      const where = L.taxAddress(hit?.address);
+      if (where) id = (await stripe.tax.locations.create({ type: 'performance', address: where }, { stripeAccount: acct })).id || '';
+      else console.warn('Sales tax: no full US address for show', showId);
+    } catch (e) { console.warn('Sales tax location:', showId, e.message); return ''; }
+    // an empty id is kept too, so an address that can't be placed isn't looked up on every checkout
+    await db.doc(`shows/${showId}`).update({ taxLoc: { key, id, at: now() } }).catch(() => {});
+    return id;
+  }
+  // What a ticket sale needs to be taxed, or null to sell it untaxed (tax off, seller not set up, venue unplaceable).
+  async function ticketTax(show, showId, acct) {
+    if (!(await taxReady(acct))) return null;
+    const location = await venueTaxLocation(show, showId, acct);
+    return location ? { location } : null;
+  }
+  // Checkout with tax; if Stripe refuses the tax part, the sale goes ahead untaxed (and it's logged) rather than failing.
+  async function taxedSession(params, plain, opts) {
+    if (!params.automatic_tax) return stripe.checkout.sessions.create(params, opts);
+    try { return await stripe.checkout.sessions.create(params, opts); }
+    catch (e) {
+      if (e.type !== 'StripeError' || e.statusCode >= 500) throw e;
+      console.error('Sales tax left off a checkout:', opts?.stripeAccount, e.message);
+      return stripe.checkout.sessions.create(plain, { stripeAccount: opts?.stripeAccount });
+    }
+  }
+  const sellerTaxAccount = async (user, data = {}) => {
+    if (data.groupId) {
+      const gid = String(data.groupId);
+      await requirePayoutManager(user, gid);
+      return (await get(`payouts/group_${gid}`))?.stripeAccountId || fail('failed-precondition', 'Set up the group’s payouts first.');
+    }
+    return (await get(`payouts/${user.uid}`))?.stripeAccountId || fail('failed-precondition', 'Set up payouts first.');
+  };
+  // For the seller's Payouts page: whether tax is on, their business address and the states they collect in.
+  async function taxInfo(user, data = {}) {
+    if (!tax?.on || !stripe.tax) return { on: false };
+    const acct = await sellerTaxAccount(user, data);
+    const [st, regs] = await Promise.all([
+      stripe.tax.settings.retrieve({ stripeAccount: acct }),
+      stripe.tax.registrations.list({ status: 'active', limit: 100 }, { stripeAccount: acct }),
+    ]);
+    const a = st.head_office?.address || null;
+    return {
+      on: true, active: st.status === 'active',
+      headOffice: a ? { line1: a.line1 || '', line2: a.line2 || '', city: a.city || '', state: a.state || '', postal_code: a.postal_code || '' } : null,
+      states: (regs.data || []).filter(r => r.country === 'US').map(r => ({ id: r.id, state: r.country_options?.us?.state || '', type: r.country_options?.us?.type || '' })),
+    };
+  }
+  // The seller saves their business address, adds a state they're registered in, or stops collecting in one.
+  async function saveTax(user, data = {}) {
+    if (!tax?.on || !stripe.tax) fail('failed-precondition', 'Sales tax isn’t turned on for Nightdrive yet.');
+    const acct = await sellerTaxAccount(user, data);
+    const opts = { stripeAccount: acct };
+    if (data.headOffice) {
+      const h = L.headOffice(data.headOffice);
+      if (h.error) fail('invalid-argument', h.error);
+      await stripe.tax.settings.update({ head_office: { address: h.address }, defaults: { tax_behavior: 'exclusive' } }, opts);
+    }
+    if (data.addState) {
+      const state = L.usState(data.addState);
+      if (!state) fail('invalid-argument', 'Pick a state.');
+      if (data.registered !== true) fail('invalid-argument', 'Only add a state once you’re registered with it to collect sales tax.');
+      await stripe.tax.registrations.create({ country: 'US', country_options: { us: { state, type: 'state_sales_tax' } }, active_from: 'now' }, opts);
+    }
+    if (data.endId) {
+      const id = String(data.endId);
+      if (!/^taxreg_[A-Za-z0-9]+$/.test(id)) fail('invalid-argument', 'Unknown registration.');
+      await stripe.tax.registrations.update(id, { expires_at: 'now' }, opts);
+    }
+    taxCache.delete(acct);
+    return taxInfo(user, data);
+  }
+
   async function checkout(user, data) {
     const r = data.kind === 'booking' ? await bookingCheckout(user, data) : data.kind === 'ticket' ? await ticketCheckout(user, data)
       : data.kind === 'merch' ? await merchCheckout(user, data) : fail('invalid-argument', 'Unknown checkout type.');
@@ -322,9 +421,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
     if (show.hostGroup && !gAcct) fail('failed-precondition', `Tickets go on sale once ${show.hostName || 'the group'} finishes setting up payouts.`);
     const acct = gAcct || await sellerAccount(show.artistId);
-    const session = await stripe.checkout.sessions.create({
+    const price = { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${q.tier.id === L.GA ? show.hostName || show.artistName : q.tier.name}${q.early ? ' (early bird)' : ''}${q.pwyc ? ' (pay what you can)' : ''}${gift ? ' (gift)' : ''}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}${q.promo ? ` · promo code ${q.promo}` : ''}` } };
+    const tx = await ticketTax(show, showId, acct);
+    const plain = {
       mode: 'payment',
-      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${q.tier.id === L.GA ? show.hostName || show.artistName : q.tier.name}${q.early ? ' (early bird)' : ''}${q.pwyc ? ' (pay what you can)' : ''}${gift ? ' (gift)' : ''}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}${q.promo ? ` · promo code ${q.promo}` : ''}` } } }],
+      line_items: [{ quantity: qty, price_data: price }],
       payment_intent_data: {
         application_fee_amount: await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, q.total),
         metadata: { kind: 'ticket', showId },
@@ -333,7 +434,10 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       metadata: { kind: 'ticket', showId, qty: String(qty), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), ...(refd ? { ref: refd.ref, refName: refd.refName } : {}), ...(gift ? { gift: '1', giftTo: gift.email, giftNote: gift.note } : {}), ...(q.pwyc ? { pwyc: String(q.min) } : {}), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
       success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${gift ? '&gift=1' : ''}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
-    }, { stripeAccount: acct });
+    };
+    const session = tx
+      ? await taxedSession({ ...plain, line_items: [{ quantity: qty, price_data: L.taxedPrice(price, 'ticket', tx.location) }], automatic_tax: { enabled: true } }, plain, { stripeAccount: acct, version: L.TAX_LOCATIONS_VERSION })
+      : await stripe.checkout.sessions.create(plain, { stripeAccount: acct });
     // for "Still want tickets?": a checkout that's started but not paid gets one nudge an hour later
     try {
       const sRef = db.doc(`checkoutStarts/${user.uid}_${showId}`), had = (await sRef.get()).data();
@@ -459,16 +563,21 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const orderRef = db.collection('orders').doc();
     await orderRef.set({ fanId: user.uid, fanName: user.name || '', artistId: q.artistId, artistName: (gAcct && group?.name) || artist?.name || '', ...(q.groupId ? { groupId: q.groupId, groupAdmins: group?.admins || [] } : {}), lines: q.lines, total: q.total, status: 'pending', createdAt: ts() });
     try {
-      const session = await stripe.checkout.sessions.create({
+      const price = l => ({ currency: 'usd', unit_amount: l.unit, product_data: { name: l.size ? `${l.name} (${l.size})` : l.name } });
+      const plain = {
         mode: 'payment',
-        line_items: q.lines.map(l => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.unit, product_data: { name: l.size ? `${l.name} (${l.size})` : l.name } } })),
+        line_items: q.lines.map(l => ({ quantity: l.qty, price_data: price(l) })),
         shipping_address_collection: { allowed_countries: ['US', 'CA'] },
         payment_intent_data: { application_fee_amount: await feeFor('merch', gAcct ? `group_${q.groupId}` : q.artistId, q.total), metadata: { kind: 'merch', orderId: orderRef.id } },
         customer_email: user.email || undefined,
         metadata: { kind: 'merch', orderId: orderRef.id, uid: user.uid, m_ids: clip(q.lines.map(l => l.merchId).join(','), 450), m_n: String(q.lines.reduce((n, l) => n + l.qty, 0)), ...metaMeta(metaCtx(user, data)) },
         success_url: `${appUrl}/#/paid?kind=merch&id=${orderRef.id}${SID}`,
         cancel_url: q.groupId ? `${appUrl}/#/group/${q.groupId}` : `${appUrl}/#/artist/${q.artistId}`,
-      }, { stripeAccount: acct });
+      };
+      // merch is taxed where it ships (Checkout already asks for the shipping address)
+      const session = await taxReady(acct)
+        ? await taxedSession({ ...plain, line_items: q.lines.map(l => ({ quantity: l.qty, price_data: L.taxedPrice(price(l), 'merch') })), automatic_tax: { enabled: true } }, plain, { stripeAccount: acct })
+        : await stripe.checkout.sessions.create(plain, { stripeAccount: acct });
       await orderRef.update({ sessionId: session.id, stripeAccount: acct });
       return { url: session.url, orderId: orderRef.id, value: q.total, contentIds: q.lines.map(l => l.merchId), numItems: q.lines.reduce((n, l) => n + l.qty, 0) };
     } catch (e) {
@@ -488,13 +597,13 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const marker = db.doc(`payments/${o.id}`);
       const first = await db.runTransaction(async tx => {
         if ((await tx.get(marker)).exists) return false;
-        tx.set(marker, { kind: o.metadata?.kind || '', uid: o.metadata?.uid || '', amount: o.amount_total, paymentIntent: o.payment_intent, at: ts() });
+        tx.set(marker, { kind: o.metadata?.kind || '', uid: o.metadata?.uid || '', amount: o.amount_total, ...(L.taxPaid(o) ? { tax: L.taxPaid(o) } : {}), paymentIntent: o.payment_intent, at: ts() });
         return true;
       });
       if (first && o.metadata?.m_no !== '1') {
         const m = o.metadata || {};
         await metaEvent('Purchase', { eventId: `purchase_${o.id}`, email: o.customer_details?.email || o.customer_email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc,
-          url: m.m_url, value: o.amount_total, contentIds: String(m.m_ids || '').split(',').filter(Boolean), numItems: Number(m.m_n) || undefined, contentType: m.kind === 'booking' ? 'service' : 'product' });
+          url: m.m_url, value: L.preTax(o), contentIds: String(m.m_ids || '').split(',').filter(Boolean), numItems: Number(m.m_n) || undefined, contentType: m.kind === 'booking' ? 'service' : 'product' });
       }
       if (!first) return;
       const kind = o.metadata?.kind;
@@ -543,7 +652,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
 
   async function ticketsPaid(o, account) {
     const qty = Number(o.metadata.qty);
-    const unit = Math.round(o.amount_total / qty);
+    // ticket price and the show's gross are before sales tax
+    const unit = Math.round(L.preTax(o) / qty);
     const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : null, hook: false });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     await db.doc(`checkoutStarts/${o.metadata.uid}_${o.metadata.showId}`).delete().catch(() => {});
@@ -552,9 +662,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (show) {
       const m = o.metadata || {}, email = o.customer_details?.email || o.customer_email || '';
       await hookSale(o.metadata.showId, codes, { buyer: { uid: m.uid, name: m.name || '', email },
-        order: { session_id: o.id, quantity: qty, amount: o.amount_total / 100, currency: o.currency || 'usd', channel: 'online', ticket_codes: codes } });
+        order: { session_id: o.id, quantity: qty, amount: o.amount_total / 100, ...(L.taxPaid(o) ? { tax: L.taxPaid(o) / 100 } : {}), currency: o.currency || 'usd', channel: 'online', ticket_codes: codes } });
       // Meta: the purchase, once (the browser sends the same event id)
-      if (m.m_no !== '1') await deliver(show.artistId, 'meta.only', null, { eventId: `purchase_${o.id}`, email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc, url: m.m_url, value: o.amount_total, contentIds: [show.id], numItems: qty });
+      if (m.m_no !== '1') await deliver(show.artistId, 'meta.only', null, { eventId: `purchase_${o.id}`, email, uid: m.uid, ip: m.m_ip, ua: m.m_ua, fbp: m.m_fbp, fbc: m.m_fbc, url: m.m_url, value: L.preTax(o), contentIds: [show.id], numItems: qty });
     }
     return codes;
   }
@@ -574,7 +684,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         else if (m.exists) tx.update(merchRefs[i], { sold: inc(order.lines[i].qty) });
       });
       tx.update(ref, {
-        status: 'paid', paidAt: ts(), paymentIntent: o.payment_intent, email: o.customer_details?.email || '', ...(account ? { stripeAccount: account } : {}),
+        status: 'paid', paidAt: ts(), paymentIntent: o.payment_intent, email: o.customer_details?.email || '', ...(account ? { stripeAccount: account } : {}), ...(L.taxPaid(o) ? { tax: L.taxPaid(o) } : {}),
         shipping: ship ? { name: ship.name || '', address: ship.address || {} } : null,
       });
     });
@@ -582,7 +692,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (ord?.artistId) {
       const email = o.customer_details?.email || '';
       await deliver(ord.artistId, 'merch.purchased', async f => ({
-        order: { id: o.metadata.orderId, amount: (o.amount_total ?? ord.total ?? 0) / 100, currency: o.currency || 'usd', items: (ord.lines || []).map(l => ({ name: l.name, ...(l.size ? { size: l.size } : {}), quantity: l.qty, price: (l.unit || 0) / 100 })), shipping: !!ship },
+        order: { id: o.metadata.orderId, amount: (o.amount_total ?? ord.total ?? 0) / 100, ...(L.taxPaid(o) ? { tax: L.taxPaid(o) / 100 } : {}), currency: o.currency || 'usd', items: (ord.lines || []).map(l => ({ name: l.name, ...(l.size ? { size: l.size } : {}), quantity: l.qty, price: (l.unit || 0) / 100 })), shipping: !!ship },
         ...(f.has('buyer_name') || f.has('buyer_email') || f.has('buyer_id') ? { buyer: { ...(f.has('buyer_id') && ord.fanId ? { id: await buyerId(ord.fanId, ord.artistId) } : {}), ...(f.has('buyer_name') ? { name: ord.fanName || '' } : {}), ...(f.has('buyer_email') && email ? { email } : {}) } } : {}),
       }));
     }
@@ -693,15 +803,20 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
     if (show.hostGroup && !gAcct) fail('failed-precondition', `Card sales start once ${show.hostName || 'the group'} finishes setting up payouts. Take cash for now.`);
     const acct = gAcct || await sellerAccount(show.artistId);
-    const session = await stripe.checkout.sessions.create({
+    const price = { currency: 'usd', unit_amount: unit, product_data: { name: `${show.title} · at the door`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } };
+    const tx = await ticketTax(show, showId, acct);
+    const plain = {
       mode: 'payment',
-      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: unit, product_data: { name: `${show.title} · at the door`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
+      line_items: [{ quantity: qty, price_data: price }],
       payment_intent_data: { application_fee_amount: await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, total), metadata: { kind: 'door', showId } },
       metadata: { kind: 'door', showId, qty: String(qty), code: code || '', tier: code ? '' : tierId, by: user.uid, m_no: '1' },
       success_url: `${appUrl}/#/paid?kind=door&id=${showId}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
       expires_at: Math.floor(now() / 1000) + 30 * 60,
-    }, { stripeAccount: acct });
+    };
+    const session = tx
+      ? await taxedSession({ ...plain, line_items: [{ quantity: qty, price_data: L.taxedPrice(price, 'ticket', tx.location) }], automatic_tax: { enabled: true } }, plain, { stripeAccount: acct, version: L.TAX_LOCATIONS_VERSION })
+      : await stripe.checkout.sessions.create(plain, { stripeAccount: acct });
     // a short link for the QR code the guest scans (Checkout links are too long for a quick scan)
     await db.doc(`doorPay/${session.id}`).set({ url: session.url, showId, title: show.title, total, expiresAt: new Date(now() + 30 * 60e3) });
     return { url: session.url, sessionId: session.id, total, payLink: `${appUrl}/#/pay/${session.id}` };
@@ -714,14 +829,14 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         const t = await tx.get(ref);
         if (!t.exists || t.data().paidAt || t.data().status !== 'valid') return false;
         tx.update(ref, { status: 'used', usedAt: ts(), usedBy: m.by, price: t.data().due, paidAt: ts(), paidMethod: 'card', paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account || null });
-        tx.update(db.doc(`shows/${m.showId}`), { checkedIn: inc(1), gross: inc(o.amount_total) });
+        tx.update(db.doc(`shows/${m.showId}`), { checkedIn: inc(1), gross: inc(L.preTax(o)) });
         return true;
       });
       if (!ok) { await refund(o.payment_intent, account); return 'refunded'; }
       return [m.code];
     }
     const qty = Number(m.qty);
-    const codes = await issueTickets({ showId: m.showId, qty, unit: Math.round(o.amount_total / qty), user: { uid: '', name: 'Walk-up (card)' }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, door: { by: m.by, method: 'card' }, tier: { id: m.tier || L.GA } });
+    const codes = await issueTickets({ showId: m.showId, qty, unit: Math.round(L.preTax(o) / qty), user: { uid: '', name: 'Walk-up (card)' }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, door: { by: m.by, method: 'card' }, tier: { id: m.tier || L.GA } });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     return codes;
   }
@@ -2679,5 +2794,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, taxInfo, saveTax, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }
