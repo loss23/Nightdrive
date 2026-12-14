@@ -516,6 +516,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (kind === 'door') return doorPaid(o, event.account);
       if (kind === 'merch') return merchPaid(o, event.account);
       if (kind === 'pass') return passPaid(o, event.account);
+      if (kind === 'table') return tablePaid(o, event.account);
       if (kind === 'print') return printPaid(o);
     }
   }
@@ -608,6 +609,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const b = await get(`bookings/${o.metadata.bookingId}`);
       if (b?.status === 'held') await releaseSlot(b.id, b.roomId, b.date, 'expired');
     }
+    if (k === 'table') {
+      // let the table go if the checkout was abandoned and it's still on hold for this person
+      const ref = db.doc(`tableBookings/${o.metadata.showId}_${o.metadata.tableId}`), b = await get(`tableBookings/${o.metadata.showId}_${o.metadata.tableId}`);
+      if (b?.status === 'held' && b.uid === o.metadata.uid) await ref.delete();
+    }
     if (k === 'print') {
       const po = await get(`paperOrders/${o.metadata.orderId}`);
       if (po?.status === 'pending') await db.doc(`paperOrders/${o.metadata.orderId}`).update({ status: 'expired' });
@@ -661,7 +667,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (owes && collect !== 'cash') return { ok: false, needsPay: true, due: owed, tax: tk.dueTax || 0, code, fanName: tk.fanName, reason: `Pay at the door: collect ${L.money(owed)}${tk.dueTax ? ` (${L.money(tk.due)} + ${L.money(tk.dueTax)} tax)` : ''}.` };
       tx.update(tRef, { status: 'used', usedAt: ts(), usedBy: user.uid, ...(owes ? { price: tk.due, paidAt: ts(), paidMethod: 'cash', ...(tk.dueTax ? { tax: tk.dueTax } : {}) } : {}) });
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1), ...(owes ? { doorCash: inc(tk.due) } : {}) });
-      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', paperNo: tk.paperNo || 0, pass: viaPass || tk.passName || '', checkedIn: (show.checkedIn || 0) + 1 };
+      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', paperNo: tk.paperNo || 0, pass: viaPass || tk.passName || '', table: tk.tableName || '', checkedIn: (show.checkedIn || 0) + 1 };
     });
     if (res.ok) {
       const tk = await get(`tickets/${code}`);
@@ -1195,6 +1201,87 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       out.push({ code: h.code, passId: h.passId, passName: h.passName, shows: shows.sort((a, b) => a.startsAt - b.startsAt) });
     }
     return out;
+  }
+
+  // ---------- tables and VIP booths ----------
+  // A show can list tables (show.tables: [{ id, name, seats, price, min, x, y, shape }], set by the host). A fan books a
+  // whole table for their party: it's held while they pay (tableBookings/{showId}_{tableId}), and paying makes one
+  // ticket per person (type 'table'), so capacity and the door work as usual. show.tablesTaken marks booked tables.
+  const TABLE_HOLD_MIN = 20;
+  async function tableCheckout(user, { showId, tableId, party } = {}) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show || show.status === 'cancelled') fail('not-found', 'This show isn’t taking table bookings.');
+    if (!L.isAnnounced(show, now())) fail('failed-precondition', 'This show hasn’t been announced yet.');
+    if (L.toMs(show.startsAt) < now()) fail('failed-precondition', 'This show already started.');
+    await saleGate(user, show, showId, {});
+    const t = (show.tables || []).find(x => x.id === tableId);
+    if (!t) fail('not-found', 'That table isn’t listed anymore.');
+    party = Number(party);
+    if (!Number.isInteger(party) || party < 1 || party > (t.seats || 1)) fail('invalid-argument', `${t.name} seats up to ${t.seats}.`);
+    const left = L.showLeft(show, now(), user.uid);
+    if (left !== null && left < party) fail('failed-precondition', left ? `Only ${left} spot${left === 1 ? '' : 's'} left at this show.` : 'Sold out.');
+    const ref = db.doc(`tableBookings/${showId}_${tableId}`);
+    await db.runTransaction(async tx => {
+      const b = await tx.get(ref);
+      const cur = b.exists ? b.data() : null;
+      if (cur?.status === 'booked') fail('failed-precondition', `${t.name} is already booked.`);
+      if (cur?.status === 'held' && cur.holdUntil > now() && cur.uid !== user.uid) fail('failed-precondition', `Someone is booking ${t.name} right now. Try another table, or check back in a few minutes.`);
+      tx.set(ref, { showId, tableId, tableName: t.name, artistId: show.artistId, uid: user.uid, name: user.name || '', party, status: 'held', holdUntil: now() + TABLE_HOLD_MIN * 60e3, at: now() });
+    });
+    const price = Math.round(Number(t.price) || 0);
+    if (!price) { const codes = await tableMake(showId, tableId, { uid: user.uid, name: user.name || '', party, price: 0, tax: 0 }); return { free: true, codes }; }
+    const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
+    if (show.hostGroup && !gAcct) fail('failed-precondition', `Table bookings open once ${show.hostName || 'the group'} finishes setting up payouts.`);
+    const acct = gAcct || await sellerAccount(show.artistId);
+    const pct = await ticketTax(show, gAcct), tax = L.taxOn(price, pct);
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: price, product_data: { name: `${show.title} · ${t.name}`, description: `Table for ${party}. ${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}${t.min ? `. ${L.money(t.min)} minimum spend at the venue` : ''}` } } }, ...(tax ? [taxLine(tax, pct)] : [])],
+      payment_intent_data: { application_fee_amount: await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, price), metadata: { kind: 'table', showId } },
+      customer_email: user.email || undefined,
+      metadata: { kind: 'table', showId, tableId, party: String(party), uid: user.uid, name: (user.name || '').slice(0, 80), ...(tax ? { tax: String(tax), taxPct: String(pct) } : {}), m_no: '1' },
+      success_url: `${appUrl}/#/paid?kind=table&id=${showId}${SID}`,
+      cancel_url: `${appUrl}/#/show/${showId}`,
+      expires_at: Math.floor(now() / 1000) + TABLE_HOLD_MIN * 60 + 600,
+    }, { stripeAccount: acct });
+    return { url: session.url, value: price, tax };
+  }
+  // book the table and make the party's tickets; null if it can't be (someone else has it, or the show filled up)
+  async function tableMake(showId, tableId, { uid, name, party, price, tax, taxPct = 0, pi = null, sessionId = null, account = null }) {
+    const ref = db.doc(`tableBookings/${showId}_${tableId}`), showRef = db.doc(`shows/${showId}`);
+    return db.runTransaction(async tx => {
+      const [b, sn] = [await tx.get(ref), await tx.get(showRef)];
+      const cur = b.exists ? b.data() : null, sh = sn.data();
+      if (cur?.status === 'booked') return cur.uid === uid && cur.sessionId === sessionId ? cur.codes : null;
+      if (cur?.status === 'held' && cur.uid !== uid && cur.holdUntil > now()) return null;
+      const t = (sh?.tables || []).find(x => x.id === tableId);
+      if (!sh || sh.status === 'cancelled' || !t) return null;
+      const left = L.showLeft(sh, now(), uid);
+      if (left !== null && left < party) return null;
+      const prices = splitCents(price, party), taxes = splitCents(tax, party), codes = [];
+      for (let i = 0; i < party; i++) {
+        const code = L.ticketCode(rand);
+        codes.push(code);
+        tx.create(db.doc(`tickets/${code}`), { code, showId, artistId: sh.artistId, fanId: uid, fanName: name, showTitle: sh.title, artistName: sh.hostName || sh.artistName, venue: sh.venue, startsAt: sh.startsAt, ages: sh.ages || '',
+          price: prices[i], ...(taxes[i] ? { tax: taxes[i], taxPct } : {}), status: 'valid', type: 'table', tableId, tableName: t.name, paymentIntent: pi, sessionId, stripeAccount: account, createdAt: ts() });
+      }
+      tx.set(ref, { showId, tableId, tableName: t.name, artistId: sh.artistId, uid, name, party, status: 'booked', codes, price, tax, sessionId, paymentIntent: pi, at: now() });
+      tx.update(showRef, { sold: inc(party), gross: inc(price), tablesTaken: { ...(sh.tablesTaken || {}), [tableId]: true } });
+      return codes;
+    });
+  }
+  async function tablePaid(o, account) {
+    const m = o.metadata;
+    const codes = await tableMake(m.showId, m.tableId, { uid: m.uid, name: m.name || '', party: Number(m.party), price: o.amount_total - (Number(m.tax) || 0), tax: Number(m.tax) || 0, taxPct: Number(m.taxPct) || 0, pi: o.payment_intent, sessionId: o.id, account });
+    if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
+    return codes;
+  }
+  // the host's view of who booked which table
+  async function tableList(user, { showId } = {}) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show || (show.artistId !== user.uid && !(await canScan(user.uid, show.artistId, showId)))) fail('permission-denied', 'Only the show’s host and door team see table bookings.');
+    return (await db.collection('tableBookings').where('showId', '==', showId).get()).docs.map(d => d.data()).filter(b => b.status === 'booked')
+      .map(b => ({ tableId: b.tableId, tableName: b.tableName, name: b.name, party: b.party, price: b.price, codes: b.codes }));
   }
 
   // ---------- rescheduling ----------
@@ -2987,5 +3074,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

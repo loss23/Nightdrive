@@ -319,6 +319,8 @@ export const api = {
   myPasses: async () => uid ? server.myPasses(user()) : [],
   getPass: async id => one(`passes/${id}`),
   passesByHost: async id => all('passes', p => p.hostId === id),
+  tableCheckout: s(async (showId, tableId, party) => server.tableCheckout(user(), { showId, tableId, party })),
+  tableList: async showId => server.tableList(user(), { showId }),
   passesForShow: async showId => all('passes', p => (p.showIds || []).includes(showId)),
   voidPaper: s(async (batchId, codes = null) => server.voidPaper(user(), { batchId, codes })),
   updateShowDetails: s(async (showId, patch) => { const cur = db.read(`shows/${showId}`); db.put(`shows/${showId}`, { ...cur, ...patch }); }),

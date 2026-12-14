@@ -107,6 +107,8 @@ service cloud.firestore {
         // running order: [{ name, at (ms), end (ms) }]
         && (!('setTimes' in incoming()) || (incoming().setTimes is list && incoming().setTimes.size() <= 20))
         && (!('waitlist' in incoming()) || incoming().waitlist is bool)
+        // tables and VIP booths fans can book: [{ id, name, seats, price, min, x, y, shape }]
+        && (!('tables' in incoming()) || (incoming().tables is list && incoming().tables.size() <= 30))
         // sponsors: [{ name, credit, url, logo (a small data URL) }]
         && (!('sponsors' in incoming()) || (incoming().sponsors is list && incoming().sponsors.size() <= 3))
         // part of a tour (tours/{tourId}, which must be the host's)
@@ -248,9 +250,9 @@ service cloud.firestore {
 
     match /shows/{showId} {
       allow read: if true;
-      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded', 'recapped', 'rescheduledFrom', 'rescheduledAt', 'refundUntil', 'rescheduleNote']);
+      allow create: if isArtist() && validShow() && showGroupsOk() && hostOk() && incoming().status == 'scheduled' && lacks(['sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded', 'recapped', 'rescheduledFrom', 'rescheduledAt', 'refundUntil', 'rescheduleNote', 'tablesTaken']);
       allow update: if (signedIn() && resource.data.artistId == request.auth.uid && validShow() && showGroupsOk() && hostOk()
-          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded', 'recapped', 'rescheduledFrom', 'rescheduledAt', 'refundUntil', 'rescheduleNote'])
+          && untouched(['sold', 'gross', 'checkedIn', 'status', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded', 'recapped', 'rescheduledFrom', 'rescheduledAt', 'refundUntil', 'rescheduleNote', 'tablesTaken'])
           // with tickets sold, the date only changes through the payment server's reschedule (ticket holders are told and offered refunds)
           && (resource.data.get('sold', 0) == 0 || incoming().startsAt == resource.data.startsAt)
           && (incoming().capacity == 0 || incoming().capacity >= resource.data.get('sold', 0)))
@@ -778,6 +780,11 @@ service cloud.firestore {
     // bought (one code that checks in at each show), seen by the holder and the host.
     match /passes/{id} {
       allow read: if true;
+      allow write: if false;
+    }
+    // Table bookings (written by the payment server): seen by the host and whoever booked
+    match /tableBookings/{id} {
+      allow read: if signedIn() && (resource.data.artistId == request.auth.uid || resource.data.uid == request.auth.uid);
       allow write: if false;
     }
     match /passHolds/{code} {

@@ -2335,3 +2335,22 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
 .pickshows { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
 @media (max-width: 520px) { .passcard { grid-template-columns: 96px 1fr; } .pc-qr .qrbtn { width: 96px; } .passshow { grid-template-columns: 1fr; gap: 2px; } }
 .pc-qr code { white-space: nowrap; font-size: 13px; letter-spacing: .04em; }
+/* tables: the room map */
+.room { position: relative; aspect-ratio: 16 / 10; border: 1px solid var(--edge); border-radius: 14px; background: radial-gradient(120% 80% at 50% 0%, rgba(255, 79, 163, .12), transparent 60%), var(--surface-2); overflow: hidden; margin: 12px 0; touch-action: none; }
+.room .stage { position: absolute; left: 20%; right: 20%; top: 0; height: 12%; display: grid; place-items: center; background: linear-gradient(90deg, var(--magenta), var(--cyan)); color: var(--bg); font: 400 clamp(12px, 2.4vw, 18px)/1 var(--display); letter-spacing: .12em; text-transform: uppercase; border-radius: 0 0 12px 12px; }
+.tbl-spot { position: absolute; transform: translate(-50%, -50%); width: clamp(54px, 15%, 96px); aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--cyan); background: var(--surface); color: var(--text); display: grid; place-content: center; text-align: center; gap: 2px; padding: 4px; cursor: pointer; font: inherit; line-height: 1.1; }
+.tbl-spot.booth { aspect-ratio: 1.7; border-radius: 12px; width: clamp(70px, 20%, 130px); }
+.tbl-spot b { font-size: clamp(10px, 1.8vw, 13px); }
+.tbl-spot span { font-size: clamp(9px, 1.5vw, 11px); color: var(--muted); }
+.tbl-spot:hover:not(:disabled), .tbl-spot:focus-visible { border-color: var(--gold); box-shadow: 0 0 18px rgba(255, 212, 71, .35); }
+.tbl-spot.picked { border-color: var(--gold); background: rgba(255, 212, 71, .14); }
+.tbl-spot.taken { border-color: var(--line); opacity: .45; cursor: default; }
+.room.editing .tbl-spot { cursor: grab; }
+.room.editing .tbl-spot.taken { opacity: .7; cursor: grab; }
+.tables { margin: 18px 0; }
+.tblpick { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+.tblpick .total { margin: 0; font-size: 34px; }
+.tblgrid { display: grid; gap: 20px; align-items: start; }
+@media (min-width: 880px) { .tblgrid { grid-template-columns: 1.4fr 1fr; } }
+.tblbooked { display: grid; gap: 8px; }
+.room.editing, .room.editing * { user-select: none; -webkit-user-select: none; }

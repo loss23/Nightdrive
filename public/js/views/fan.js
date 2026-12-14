@@ -170,6 +170,7 @@ export async function paid(ctx, params) {
   let msg = 'Payment received.', next = '#/me';
   if (kind === 'ticket') { msg = 'You’re going. Your tickets are in My stuff.'; next = '#/me?tab=tickets'; }
   if (kind === 'door') { msg = 'Paid. Show this screen at the door and head in.'; next = `#/show/${id}`; }
+  if (kind === 'table') { msg = 'Your table is booked. Everyone in your party has a ticket in My stuff; send them theirs or bring them in together.'; next = '#/me?tab=tickets'; }
   if (kind === 'pass') { msg = 'You have the pass. Its QR code is in My stuff, and it works at every show on it.'; next = '#/me?tab=tickets'; }
   if (kind === 'merch') { localStorage.removeItem('bl_cart'); msg = 'Order placed. The artist will ship it to the address you entered.'; next = '#/me?tab=merch'; }
   if (kind === 'booking') {

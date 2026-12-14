@@ -290,6 +290,7 @@ export async function show(ctx, params, id) {
         <div id="rides"></div>
         <section class="hypebox" id="hypewall" aria-label="Hype wall"></section>
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
+        <div id="tablesBox"></div>
         <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
         <div class="row actrow">
           <button class="btn ghost" id="shareShow">Share</button>
@@ -299,7 +300,7 @@ export async function show(ctx, params, id) {
           ${past && s.status !== 'cancelled' ? html`<a class="btn" href="#/recap/${id}">See the recap</a>` : ''}
           ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : own ? '' : html`<span id="follow"></span>`}
           ${canPics && !own ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
-          ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a>${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" type="button" id="moveBtn">Move date</button>` : ''}<a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
+          ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a>${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" type="button" id="moveBtn">Move date</button>` : ''}${!past && s.status !== 'cancelled' ? html`<a class="btn ghost" href="#/tables/${id}">Tables</a>` : ''}<a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
         </div>
         ${s.hostGroup ? '' : (() => { const sp = spotifyInfo(artist?.spotify); return sp ? html`<h2 class="h2">Hear ${s.artistName} before the show</h2>${spotifyPlayer(sp, `${s.artistName} on Spotify`) || html`<a class="btn ghost" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a>`}` : ''; })()}
         ${others.length && !s.hostGroup ? html`<h2 class="h2">More from ${s.artistName}</h2><ul class="plain">${others.map(o => html`<li><a href="#/show/${o.id}">${fmt.date(o.startsAt)}: ${o.title}</a> <span class="muted">at ${o.venue}</span></li>`)}</ul>` : ''}
@@ -369,6 +370,7 @@ export async function show(ctx, params, id) {
   interestedButton(ctx, $('#keen'), { ...s, id });
   $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));
   $('#calBtn')?.addEventListener('click', () => cal.addShow({ ...s, id }));
+  if (!past && s.status !== 'cancelled' && (s.tables || []).length) import('./tables.js').then(m => m.showSection(ctx, $('#tablesBox'), s, id)).catch(() => {});
   if (!past && s.status !== 'cancelled') import('./passes.js').then(m => m.showBanner(ctx, $('#passBanner'), id)).catch(() => {});
   // the host moves the date: everyone with a ticket is told and can get a refund
   const moveFlow = () => {

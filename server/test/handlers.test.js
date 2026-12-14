@@ -1889,3 +1889,46 @@ test('passes: one price for several shows, a ticket at each, one code that check
   assert.equal(stripe.calls.refunds.at(-1).payment_intent, 'pi_' + s3.id);
   assert.equal(stripe.calls.refunds.at(-1).amount, undefined);
 });
+
+test('tables: a fan books a whole table for their party, held while paying, one ticket each', async () => {
+  const { db, stripe, h } = setup();
+  db.put('artists/art1', { name: 'Nova', tax: { tickets: 10 } });
+  db.put('shows/t1', { artistId: 'art1', artistName: 'Nova', title: 'Tables', venue: 'Club', startsAt: NOW + 5 * 86400e3, price: 1500, capacity: 20, sold: 0,
+    tables: [{ id: 'b1', name: 'Booth 1', seats: 6, price: 30000, min: 50000, x: 20, y: 40 }, { id: 'b2', name: 'Table 2', seats: 2, price: 0, x: 60, y: 40 }] });
+  await assert.rejects(h.tableCheckout(fan, { showId: 't1', tableId: 'b1', party: 7 }), /seats up to 6/);
+  const r = await h.tableCheckout(fan, { showId: 't1', tableId: 'b1', party: 4 });
+  assert.equal(r.tax, 3000);
+  const ses = stripe.calls.sessions.at(-1);
+  assert.equal(ses.payment_intent_data.application_fee_amount, 1800);
+  // held for the first fan while they pay
+  await assert.rejects(h.tableCheckout({ uid: 'fan2', name: 'Bo', email: 'b@t.dev' }, { showId: 't1', tableId: 'b1', party: 2 }), /booking Booth 1 right now/);
+  await h.handleEvent(paid(ses));
+  const sh = db.read('shows/t1');
+  assert.equal(sh.sold, 4); assert.equal(sh.gross, 30000); assert.equal(sh.tablesTaken.b1, true);
+  const tks = Object.values(Object.fromEntries([...db.store].filter(([k]) => k.startsWith('tickets/')))).filter(t => t.showId === 't1');
+  assert.equal(tks.length, 4); assert.equal(tks.reduce((a, t) => a + t.price, 0), 30000); assert.equal(tks.reduce((a, t) => a + t.tax, 0), 3000);
+  assert.ok(tks.every(t => t.tableName === 'Booth 1'));
+  // the door shows the table; the host sees the booking
+  assert.equal((await h.checkIn(artist, { code: tks[0].code, showId: 't1' })).table, 'Booth 1');
+  assert.deepEqual((await h.tableList(artist, { showId: 't1' })).map(b => [b.tableName, b.party]), [['Booth 1', 4]]);
+  await assert.rejects(h.tableList(fan, { showId: 't1' }), /Only the show’s host/);
+  await assert.rejects(h.tableCheckout(fan, { showId: 't1', tableId: 'b1', party: 2 }), /already booked/);
+  // a free table books at once
+  const f = await h.tableCheckout(fan, { showId: 't1', tableId: 'b2', party: 2 });
+  assert.equal(f.free, true); assert.equal(f.codes.length, 2);
+  // an abandoned checkout lets the table go
+  db.put('shows/t1', { ...db.read('shows/t1'), tables: [...db.read('shows/t1').tables, { id: 'b3', name: 'Booth 3', seats: 4, price: 10000 }] });
+  await h.tableCheckout(fan, { showId: 't1', tableId: 'b3', party: 2 });
+  await h.handleEvent({ type: 'checkout.session.expired', data: { object: stripe.calls.sessions.at(-1) } });
+  assert.equal(db.read('tableBookings/t1_b3'), undefined);
+  // two payments for one table: the second is refunded
+  await h.tableCheckout(fan, { showId: 't1', tableId: 'b3', party: 2 });
+  const s1 = stripe.calls.sessions.at(-1);
+  db.put('tableBookings/t1_b3', { ...db.read('tableBookings/t1_b3'), holdUntil: NOW - 1 });
+  await h.tableCheckout({ uid: 'fan2', name: 'Bo', email: 'b@t.dev' }, { showId: 't1', tableId: 'b3', party: 2 });
+  const s2 = stripe.calls.sessions.at(-1);
+  await h.handleEvent(paid(s2));
+  await h.handleEvent(paid(s1));
+  assert.equal(db.read('tableBookings/t1_b3').uid, 'fan2');
+  assert.equal(stripe.calls.refunds.at(-1).payment_intent, 'pi_' + s1.id);
+});
