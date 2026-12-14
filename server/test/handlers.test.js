@@ -1773,3 +1773,35 @@ test('sales tax report: tax by month for an artist or a group, paid sales only',
   assert.equal((await h.taxReport(artist, { groupId: 'rmp', year: when.getFullYear() })).rates.tickets, 4);
   await assert.rejects(h.taxReport(fan, { groupId: 'rmp' }), /admins/);
 });
+
+test('reschedule: tickets move with the show, holders are told, and can get a refund until the deadline', async () => {
+  const { db, stripe, h } = setup();
+  db.put('artists/art1', { name: 'Nova', tax: { tickets: 10 } });
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2 });
+  await h.handleEvent(paid(stripe.calls.sessions.at(-1)));
+  const codes = Object.values(Object.fromEntries([...db.store].filter(([k]) => k.startsWith('tickets/')))).filter(t => t.showId === 's1').map(t => t.code);
+  await assert.rejects(h.refundMoved(fan, { code: codes[0] }), /hasn’t been moved/);
+  await assert.rejects(h.rescheduleShow(fan, { showId: 's1', startsAt: NOW + 9 * 86400e3 }), /Only the show’s host/);
+  await assert.rejects(h.rescheduleShow(artist, { showId: 's1', startsAt: NOW - 1000 }), /at least an hour/);
+  const newAt = NOW + 9 * 86400e3;
+  const r = await h.rescheduleShow(artist, { showId: 's1', startsAt: newAt, note: 'Venue flooded.' });
+  assert.equal(r.told, 1);
+  assert.equal(r.refundUntil, Math.min(NOW + 14 * 86400e3, newAt - 3600e3));
+  const sh = db.read('shows/s1');
+  assert.equal(Number(new Date(sh.startsAt)), newAt);
+  assert.equal(sh.rescheduleNote, 'Venue flooded.');
+  assert.equal(Number(new Date(db.read(`tickets/${codes[0]}`).startsAt)), newAt);
+  // one ticket refunded: its price and tax, from the seller's account, the spot opens up
+  const rf = await h.refundMoved(fan, { code: codes[0] });
+  assert.equal(rf.refunded, 1650);
+  const re = stripe.calls.refunds.at(-1);
+  assert.equal(re.amount, 1650); assert.equal(re._account, 'acct_art');
+  assert.equal(db.read(`tickets/${codes[0]}`).status, 'refunded');
+  assert.equal(db.read('shows/s1').sold, 1);
+  assert.equal(db.read('shows/s1').gross, 1500);
+  await assert.rejects(h.refundMoved(fan, { code: codes[0] }), /already refunded/);
+  await assert.rejects(h.refundMoved({ uid: 'x', name: 'X' }, { code: codes[1] }), /isn’t your ticket/);
+  // after the deadline, no more
+  db.put('shows/s1', { ...db.read('shows/s1'), refundUntil: NOW - 1 });
+  await assert.rejects(h.refundMoved(fan, { code: codes[1] }), /closed/);
+});

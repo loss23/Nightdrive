@@ -2297,3 +2297,7 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
 }
 .taxrep-tools { align-items: flex-end; gap: 10px; flex-wrap: wrap; margin: 10px 0 18px; }
 .taxrep-tools .field { margin: 0; }
+/* a show that moved to a new date */
+.alert.moved { background: rgba(255, 212, 71, .08); border-left-color: var(--gold); color: var(--text); font-weight: 400; display: grid; gap: 8px; margin: 10px 0 14px; }
+.alert.moved b { color: var(--gold); }
+.alert.moved .row { align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

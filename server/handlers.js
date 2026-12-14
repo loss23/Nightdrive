@@ -1008,6 +1008,68 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { refundedPayments: refunded.size, tickets: tickets.size };
   }
 
+  // ---------- rescheduling ----------
+  // The host moves a show to a new date and time. Tickets keep working for the new date; everyone holding one is
+  // told, and anyone who got theirs before the move can get a refund on the show page until refundUntil
+  // (14 days, or until an hour before the new start if that's sooner).
+  async function rescheduleShow(user, { showId, startsAt, note = '' } = {}) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'Show not found.');
+    if (show.artistId !== user.uid) fail('permission-denied', 'Only the show’s host can move it.');
+    if (show.status === 'cancelled') fail('failed-precondition', 'This show was cancelled.');
+    const old = L.toMs(show.startsAt), at = Number(startsAt);
+    if (old < now() - 3 * 3600e3) fail('failed-precondition', 'This show already happened.');
+    if (!(at > now() + 3600e3)) fail('invalid-argument', 'Pick a new date and time at least an hour from now.');
+    if (at > now() + 2 * 365 * 86400e3) fail('invalid-argument', 'Pick a date within the next two years.');
+    if (Math.abs(at - old) < 60e3) fail('invalid-argument', 'That’s the same date and time.');
+    note = String(note || '').trim().slice(0, 300);
+    const refundUntil = Math.min(now() + 14 * 86400e3, at - 3600e3);
+    const stamp = new Date(at);
+    await db.doc(`shows/${showId}`).update({ startsAt: stamp, rescheduledFrom: show.rescheduledFrom || show.startsAt, rescheduledAt: now(), refundUntil, rescheduleNote: note,
+      // reminders go out again for the new date
+      reminded: {} });
+    // tickets, lineup invites and crew shifts carry the show's date
+    const tickets = (await db.collection('tickets').where('showId', '==', showId).get()).docs;
+    for (const d of tickets) if (d.data().status !== 'refunded') await d.ref.update({ startsAt: stamp });
+    for (const d of (await db.collection('lineup').where('showId', '==', showId).get()).docs) await d.ref.update({ startsAt: at });
+    if (await get(`crew/${showId}`)) await db.doc(`crew/${showId}`).update({ startsAt: at });
+    const holders = [...new Set(tickets.map(d => d.data()).filter(t => t.status === 'valid' && t.fanId).map(t => t.fanId))];
+    const when = new Date(at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
+    await notify(holders, { title: `Moved: ${show.title}`, body: `It’s now ${when}. Your ticket still works. Can’t make it? You can get a refund on the show page.${note ? ` ${note}` : ''}`, url: `/#/show/${showId}`, kind: 'cancel' });
+    const lineup = (await db.collection('lineup').where('showId', '==', showId).get()).docs.map(d => d.data()).filter(x => x.status !== 'declined').map(x => x.artistId);
+    if (lineup.length) await notify(lineup, { title: `Moved: ${show.title}`, body: `The host moved the show to ${when}.`, url: `/#/show/${showId}`, kind: 'lineup' });
+    return { startsAt: at, refundUntil, told: holders.length };
+  }
+  // A ticket holder who can't make the new date gets their money back (the ticket's price and tax).
+  async function refundMoved(user, { code } = {}) {
+    code = L.normalizeCode(code);
+    const tRef = db.doc(`tickets/${code}`);
+    const t = (await tRef.get()).data();
+    if (!t || t.fanId !== user.uid) fail('not-found', 'That isn’t your ticket.');
+    const show = await get(`shows/${t.showId}`);
+    if (!show?.rescheduledAt) fail('failed-precondition', 'This show hasn’t been moved.');
+    if (L.toMs(t.createdAt) > show.rescheduledAt) fail('failed-precondition', 'You got this ticket after the show was moved, so the usual refund rules apply.');
+    if (now() > (show.refundUntil || 0)) fail('failed-precondition', 'Refunds for the date change closed. Contact the host.');
+    if (t.status !== 'valid') fail('failed-precondition', t.status === 'used' ? 'This ticket was already used.' : 'This ticket was already refunded.');
+    const paid = !!t.paymentIntent && (t.price || 0) > 0, amount = paid ? (t.price || 0) + (t.tax || 0) : 0;
+    const ok = await db.runTransaction(async tx => {
+      const cur = await tx.get(tRef), sh = await tx.get(db.doc(`shows/${t.showId}`));
+      if (cur.data()?.status !== 'valid') return false;
+      const sd = sh.data();
+      tx.update(tRef, { status: 'refunded', refundedAt: ts(), refundReason: 'rescheduled' });
+      tx.update(db.doc(`shows/${t.showId}`), { sold: inc(-1), ...(paid ? { gross: inc(-(t.price || 0)) } : {}),
+        ...(t.tier && (sd.tierSold || {})[t.tier] ? { tierSold: { ...sd.tierSold, [t.tier]: Math.max(0, sd.tierSold[t.tier] - 1) } } : {}) });
+      return true;
+    });
+    if (!ok) fail('failed-precondition', 'This ticket was already refunded.');
+    if (paid) {
+      const acct = t.stripeAccount || (show.hostGroup ? (await get(`payouts/group_${show.hostGroup}`))?.stripeAccountId : (await get(`payouts/${show.artistId}`))?.stripeAccountId);
+      await refund(t.paymentIntent, acct, amount);
+    }
+    await notify([show.artistId], { title: `Refund after the date change: ${show.title}`, body: `${t.fanName || 'A fan'} can’t make the new date, so their ticket was refunded and the spot opened up.`, url: `/#/dash?tab=sales&show=${t.showId}`, kind: 'sales' }).catch(() => {});
+    return { refunded: amount, code };
+  }
+
   // ---------- VIP guest list ----------
   // An artist creates invites (invites/{id}, written by the browser under firestore.rules). Anyone with
   // the link can claim one spot; the claim is done here so limits can't be bypassed.
@@ -2735,5 +2797,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

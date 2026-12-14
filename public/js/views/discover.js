@@ -221,6 +221,9 @@ export async function show(ctx, params, id) {
   const left = showLeft(s, Date.now(), ctx.user?.uid || ''), hold = myHold(s, ctx.user?.uid);
   const past = toMs(s.startsAt) < Date.now() - 3 * 3600e3;
   const myT = mine.filter(t => t.showId === id && t.status !== 'refunded');
+  // moved shows: tickets from before the move can be refunded until refundUntil
+  const moved = !!s.rescheduledAt && s.status !== 'cancelled' && !past;
+  const canRefund = moved && Date.now() < (s.refundUntil || 0) ? myT.filter(t => t.status === 'valid' && toMs(t.createdAt) <= s.rescheduledAt) : [];
   const own = ctx.user?.uid === s.artistId, canPics = own || ctx.isAdmin;
   // not announced yet: fans see when it will be, with a countdown
   if (!isAnnounced(s) && !own && !ctx.isAdmin) {
@@ -263,6 +266,8 @@ export async function show(ctx, params, id) {
         <h1 class="poster tight">${s.title}</h1>
         ${s.tourId ? html`<p class="tourtag"><a href="#/tour/${s.tourId}">Part of ${s.tourName || 'a tour'}: see every date</a></p>` : ''}
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
+        ${moved ? html`<div class="alert moved" id="movedNote"><b>New date.</b> This show moved from ${fmt.date(s.rescheduledFrom)}, ${fmt.time(s.rescheduledFrom)}. ${s.rescheduleNote || ''}
+          ${canRefund.length ? html`<span class="row"><span>Tickets still work for the new date. Can’t make it? Get a refund until ${shortWhen(s.refundUntil)}.</span><button class="btn ghost sm" id="mvRefund">Get a refund</button></span>` : myT.length ? html`<span>Tickets still work for the new date.</span>` : ''}</div>` : ''}
         <dl class="facts">
           <div><dt>When</dt><dd>${fmt.date(s.startsAt)}${new Date(toMs(s.startsAt)).getFullYear() !== new Date().getFullYear() ? `, ${new Date(toMs(s.startsAt)).getFullYear()}` : ''}<br>${fmt.time(s.startsAt)}</dd></div>
           <div class="fwhere"><dt>Where</dt><dd><a href="${mapsLink(s)}" target="_blank" rel="noopener">${s.venue}</a>${s.address ? html` <span class="muted">${s.address}</span>` : ''}
@@ -293,7 +298,7 @@ export async function show(ctx, params, id) {
           ${past && s.status !== 'cancelled' ? html`<a class="btn" href="#/recap/${id}">See the recap</a>` : ''}
           ${s.hostGroup ? html`<a class="btn ghost" href="${hostHref(s)}">More from ${hostName(s)}</a>` : own ? '' : html`<span id="follow"></span>`}
           ${canPics && !own ? html`<button class="btn" id="picsBtn">Add pictures</button>` : ''}
-          ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a><a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
+          ${own ? html`<a class="btn ghost" href="#/dash?tab=shows&edit=${id}">Edit</a>${!past && s.status !== 'cancelled' ? html`<button class="btn ghost" type="button" id="moveBtn">Move date</button>` : ''}<a class="btn ghost" href="#/dash?tab=checkin&show=${id}">Check-in</a>` : ''}
         </div>
         ${s.hostGroup ? '' : (() => { const sp = spotifyInfo(artist?.spotify); return sp ? html`<h2 class="h2">Hear ${s.artistName} before the show</h2>${spotifyPlayer(sp, `${s.artistName} on Spotify`) || html`<a class="btn ghost" href="${sp.url}" target="_blank" rel="noopener">Listen on Spotify</a>`}` : ''; })()}
         ${others.length && !s.hostGroup ? html`<h2 class="h2">More from ${s.artistName}</h2><ul class="plain">${others.map(o => html`<li><a href="#/show/${o.id}">${fmt.date(o.startsAt)}: ${o.title}</a> <span class="muted">at ${o.venue}</span></li>`)}</ul>` : ''}
@@ -363,6 +368,47 @@ export async function show(ctx, params, id) {
   interestedButton(ctx, $('#keen'), { ...s, id });
   $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));
   $('#calBtn')?.addEventListener('click', () => cal.addShow({ ...s, id }));
+  // the host moves the date: everyone with a ticket is told and can get a refund
+  const moveFlow = () => {
+    const d0 = new Date(toMs(s.startsAt)), pad = n => String(n).padStart(2, '0');
+    const d = modal(html`<form class="stack" id="mvF"><h2 class="h2 flush">Move ${s.title}</h2>
+      <p class="muted">Now ${fmt.date(s.startsAt)}, ${fmt.time(s.startsAt)}.</p>
+      <div class="grid2"><label class="field"><span class="lbl">New date</span><input name="date" type="date" required min="${fmt.ymd(Date.now())}" value="${fmt.ymd(d0)}"></label>
+        <label class="field"><span class="lbl">Start time</span><input name="time" type="time" required value="${pad(d0.getHours())}:${pad(d0.getMinutes())}"></label></div>
+      <label class="field"><span class="lbl">Note to ticket holders (optional)</span><textarea name="note" rows="2" maxlength="300" placeholder="The venue had a power outage. Same lineup, same doors."></textarea></label>
+      <p class="hint">${s.sold ? `${s.sold} ticket${s.sold === 1 ? '' : 's'} sold. Everyone with one gets a notification, and their tickets work for the new date. ` : ''}Anyone who already has a ticket can get a full refund on this page for 14 days, or until an hour before the new start if that’s sooner. Refunds come out of your payouts.</p>
+      <div class="row end"><button class="btn ghost" type="button" data-close>Keep the date</button><button class="btn">Move the show</button></div></form>`);
+    $('#mvF', d).onsubmit = e => {
+      e.preventDefault();
+      busy(e.submitter, async () => {
+        const f = e.target, at = new Date(`${f.date.value}T${f.time.value}`).getTime();
+        const r = await ctx.api.rescheduleShow(id, at, f.note.value.trim());
+        d.close(); toast(`Moved to ${shortWhen(r.startsAt)}.${r.told ? ` ${r.told} ticket holder${r.told === 1 ? ' was' : 's were'} told.` : ''}`, 'good');
+        ctx.go(`#/show/${id}?r=${Date.now()}`);
+      });
+    };
+  };
+  $('#moveBtn')?.addEventListener('click', moveFlow);
+  if (params.move && own && $('#moveBtn')) moveFlow();
+  // a ticket holder who can't make the new date
+  $('#mvRefund')?.addEventListener('click', () => {
+    const amt = t => t.paymentIntent && t.price ? t.price + (t.tax || 0) : 0;
+    const d = modal(html`<form class="stack" id="rfF"><h2 class="h2 flush">Refund after the date change</h2>
+      <p class="muted">Pick the tickets you can’t use. Paid tickets go back to the card you used, usually within 5 to 10 days. This can’t be undone.</p>
+      <ul class="plain">${canRefund.map(t => html`<li><label class="check"><input type="checkbox" name="c" value="${t.code}" checked> <code>${t.code}</code> ${t.tierName || ''} <span class="muted">${amt(t) ? money(amt(t)) : 'free'}</span></label></li>`)}</ul>
+      <div class="row end"><button class="btn ghost" type="button" data-close>Keep my tickets</button><button class="btn danger">Refund</button></div></form>`);
+    $('#rfF', d).onsubmit = e => {
+      e.preventDefault();
+      const codes = [...e.target.querySelectorAll('[name=c]:checked')].map(x => x.value);
+      if (!codes.length) return toast('Pick at least one ticket.');
+      busy(e.submitter, async () => {
+        let total = 0;
+        for (const c of codes) total += (await ctx.api.refundMoved(c)).refunded;
+        d.close(); toast(`${codes.length} ticket${codes.length === 1 ? '' : 's'} refunded${total ? `: ${money(total)} back to your card` : ''}.`, 'good');
+        ctx.go(`#/show/${id}?r=${Date.now()}`);
+      });
+    };
+  });
   showReviews(ctx, $('#reviews'), { ...s, id }, myT).then(() => { if (params.review) $('#reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   const form = $('#buy');
   if (form) {

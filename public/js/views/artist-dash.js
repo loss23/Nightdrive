@@ -206,8 +206,8 @@ function showForm(s, ctx) {
         <option value="">${ctx.artist.name} (you)</option>${mine.map(g => html`<option value="${g}" ${s.hostGroup === g ? 'selected' : ''}>${ctx.groupMap[g].name}${ctx.groupMap[g].fullName ? ` (${ctx.groupMap[g].fullName})` : ''}</option>`)}</select>`,
         'Group shows appear under the group’s name, and every ticket sale is paid into the group’s payout account. Until the group sets up payouts, its paid shows can’t sell tickets (free shows can).') : ''; })()}
     <div class="grid2">
-      ${field('Date', html`<input name="date" type="date" required value="${d ? fmt.ymd(d) : ''}" min="${fmt.ymd(Date.now())}">`)}
-      ${field('Start time', html`<input name="time" type="time" required value="${d ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '20:00'}">`)}
+      ${field('Date', html`<input name="date" type="date" required value="${d ? fmt.ymd(d) : ''}" min="${fmt.ymd(Date.now())}" ${s.id && s.sold ? 'readonly' : ''}>`)}
+      ${field('Start time', html`<input name="time" type="time" required value="${d ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '20:00'}" ${s.id && s.sold ? 'readonly' : ''}>`, s.id && s.sold ? html`Tickets are sold, so the date is locked here. <a href="#/show/${s.id}?move=1">Move the date</a> to tell ticket holders and offer refunds.` : '')}
     </div>
     ${field('Venue', html`<input name="venue" required maxlength="80" value="${s.venue || ''}">`)}
     ${field('Venue address', html`<input name="address" maxlength="200" value="${s.address || ''}" placeholder="Street, city">`, 'Used to show your show to fans nearby.')}
@@ -359,7 +359,9 @@ function wireShowForm(ctx, s, root) {
       const payAtDoor = v.payAtDoor === 'on';
       if (payAtDoor && !tiers.length && !(doorPrice || price)) throw new Error('Set a ticket or door price to take reservations paid at the door.');
       const startsAt = new Date(`${v.date}T${v.time}`).getTime();
-      if (!(startsAt > Date.now())) throw new Error('Pick a date and time in the future.');
+      // with tickets sold, the date only changes through Move date (which tells ticket holders and offers refunds)
+      if (s.id && s.sold && Math.abs(startsAt - toMs(s.startsAt)) >= 60e3) throw new Error('Tickets are sold, so use Move date on the show page to change the date. Ticket holders are told and can get a refund.');
+      if (!(startsAt > Date.now()) && !(s.id && s.sold)) throw new Error('Pick a date and time in the future.');
       const publishAt = fromLocal(v.publishAt), onSaleAt = fromLocal(v.onSaleAt), presaleAt = fromLocal(v.presaleAt);
       if ([publishAt, onSaleAt, presaleAt].some(t => t && t >= startsAt)) throw new Error('Announcement and sale times have to be before the show starts.');
       if (presaleAt && !onSaleAt) throw new Error('Set when general sale starts, so the presale has an end.');

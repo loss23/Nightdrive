@@ -27,6 +27,7 @@ export function terms(ctx) {
       <li>If you had a ticket, you can review a show for 60 days after it starts. Reviews show your name and are public. Keep them honest and about the show; we may remove reviews that are abusive or off topic. Hosts can reply.</li>
       <li>Hosts can send updates to people with tickets to their shows and to their followers. These are about shows and releases, not ads for other businesses.</li>
       <li>Some shows let you reserve and pay at the door. A reservation holds your spot; you pay the door price when you arrive. You can hold one reservation per show.</li>
+      <li>If a host moves a show to a new date, your ticket works for the new date, and you can get a full refund (including any tax) on the show page for 14 days after the change, or until an hour before the new start if that’s sooner.</li>
       <li>Prices on Nightdrive are before sales tax. If the seller charges sales tax, it’s added at checkout (and at the door) and shown before you pay. When a purchase is refunded in full, its tax is too.</li>
     </ul>`],
     ['ages', 'Age-restricted shows', html`<p>Artists can mark a show 18+ or 21+. Nightdrive doesn’t check ages; the venue does. Bring a valid photo ID. If you’re turned away at the door for age, any refund is up to the artist or venue, so check the age label before you buy.</p>`],
