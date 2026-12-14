@@ -118,7 +118,7 @@ async function profileTab(ctx, pane, g, params) {
         ${canPay ? html`<div class="row"><button type="button" class="btn ${g.payoutsReady ? 'ghost' : ''} sm" id="gpayGo">${g.payoutsReady ? 'Open Stripe dashboard' : 'Set up payouts'}</button>${params.payouts ? html`<button type="button" class="btn ghost sm" id="gpayCheck">Check status</button>` : ''}</div>` : html`<p class="small muted">Only ${ownerName} and people with the payouts role can change the payout account.</p>`}
         <details class="feebox"><summary>Fees on group sales</summary>${feeTable(['ticket', 'merch'], brk)}</details>
       </div>
-      <div class="paybox"><b>Sales tax</b>${taxFields(g.tax)}</div>
+      <div class="paybox"><b>Sales tax</b>${taxFields(g.tax)}<a class="small" href="#/tax-report?group=${g.id}">See the group’s sales tax report</a></div>
       <details class="shopconnect" ${g.shopify?.domain || params.shop ? 'open' : ''}><summary>Shopify store (optional)</summary>
         <p class="muted">Show the group’s Shopify products on its page${g.id === 'rmp' ? ' and the RMP site' : ''}. Checkout, shipping and returns happen on Shopify.</p>
         <div class="grid2">

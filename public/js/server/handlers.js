@@ -751,6 +751,46 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { paid: false, refunded: !!p };
   }
 
+  // ---------- sales tax report ----------
+  // Tax collected by month for one seller: an artist or coordinator (their own shows and merch), or a group
+  // (shows it hosts and its merch). Paid, unrefunded sales only. For filing; Nightdrive doesn't file it.
+  async function taxReport(user, { groupId = '', year } = {}) {
+    year = Number(year) || new Date(now()).getFullYear();
+    if (!(year >= 2020 && year <= 2100)) fail('invalid-argument', 'Pick a year.');
+    let seller, shows, orders;
+    if (groupId) {
+      seller = await requireGroupAdmin(user, String(groupId));
+      shows = (await db.collection('shows').where('hostGroup', '==', groupId).get()).docs;
+      orders = (await db.collection('orders').where('groupId', '==', groupId).get()).docs.map(d => d.data());
+    } else {
+      seller = await get(`artists/${user.uid}`);
+      if (!seller) fail('permission-denied', 'Only artists and event coordinators have a sales tax report.');
+      shows = (await db.collection('shows').where('artistId', '==', user.uid).get()).docs.filter(d => !d.data().hostGroup);
+      orders = (await db.collection('orders').where('artistId', '==', user.uid).get()).docs.map(d => d.data()).filter(o => !o.groupId);
+    }
+    const from = new Date(year, 0, 1).getTime(), to = new Date(year + 1, 0, 1).getTime();
+    const months = Array.from({ length: 12 }, (_, m) => ({ month: `${year}-${String(m + 1).padStart(2, '0')}`,
+      tickets: { taxed: 0, untaxed: 0, tax: 0, taxCard: 0, taxCash: 0, n: 0 }, merch: { taxed: 0, untaxed: 0, tax: 0, n: 0 } }));
+    const at = x => L.toMs(x.paidAt || x.usedAt || x.createdAt);
+    for (const sd of shows) {
+      const tks = (await db.collection('tickets').where('showId', '==', sd.id).get()).docs.map(d => d.data());
+      for (const t of tks) {
+        const paidT = t.status !== 'refunded' && t.status !== 'void' && !(t.payAtDoor && !t.paidAt) && !(t.paper && t.status !== 'used') && (t.price || 0) > 0;
+        const c = at(t);
+        if (!paidT || !(c >= from && c < to)) continue;
+        const r = months[new Date(c).getMonth()].tickets, tax = t.tax || 0, cash = t.paidMethod === 'cash';
+        r.n++; r[tax ? 'taxed' : 'untaxed'] += t.price; r.tax += tax; r[cash ? 'taxCash' : 'taxCard'] += tax;
+      }
+    }
+    for (const o of orders) {
+      const c = at(o);
+      if (!['paid', 'shipped'].includes(o.status) || !(c >= from && c < to)) continue;
+      const r = months[new Date(c).getMonth()].merch;
+      r.n++; r[o.tax ? 'taxed' : 'untaxed'] += o.total || 0; r.tax += o.tax || 0;
+    }
+    return { year, seller: seller.name || '', rates: { tickets: L.sellerTax(seller, 'tickets'), merch: L.sellerTax(seller, 'merch') }, months };
+  }
+
   // ---------- printed tickets ----------
   // Hosts print paper tickets to sell by hand, through shops, or as comps. Each one is a real ticket with its own
   // code (type 'paper'), so it holds a spot and scans at the door like any other; the first scan wins.
@@ -2695,5 +2735,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

@@ -39,6 +39,7 @@ const ACTIONS = {
   paperBatches: (h, u, d) => h.paperBatches(u, d),
   voidPaper: (h, u, d) => h.voidPaper(u, d),
   paperOrder: (h, u, d) => h.paperOrder(u, d),
+  taxReport: (h, u, d) => h.taxReport(u, d),
   answerOpener: (h, u, d) => h.answerOpener(u, d),
   cancelShow: (h, u, d) => h.cancelShow(u, d),
   claimVip: (h, u, d) => h.claimVip(u, d),

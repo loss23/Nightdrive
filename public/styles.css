@@ -2283,3 +2283,17 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
 .pctin > span { font-weight: 700; color: var(--muted); }
 .taxfields .hint { margin-top: 2px; }
 .taxnote { font: 600 .5em/1 var(--body); color: var(--muted); letter-spacing: 0; white-space: nowrap; text-shadow: none; }
+/* sales tax report */
+.taxtbl tr.nosales td { color: var(--muted); }
+.taxtbl tfoot td { font-weight: 700; border-top: 1px solid var(--edge); padding: 8px 10px; }
+.phoneonly { display: none; }
+@media (min-width: 721px) { .taxtbl { min-width: 760px; } }
+@media (max-width: 720px) {
+  .taxtbl tr.nosales { display: none; }
+  .taxtbl tfoot, .taxtbl tfoot tr, .taxtbl tfoot td { display: block; width: 100%; }
+  .taxtbl tfoot tr { border-color: var(--magenta); }
+  .taxtbl tfoot td { border: 0; padding: 5px 0; text-align: right; }
+  .phoneonly { display: block; }
+}
+.taxrep-tools { align-items: flex-end; gap: 10px; flex-wrap: wrap; margin: 10px 0 18px; }
+.taxrep-tools .field { margin: 0; }

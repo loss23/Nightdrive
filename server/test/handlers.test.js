@@ -1746,3 +1746,30 @@ test('sales tax: the seller’s rate is added at checkout, kept out of the fee a
   assert.equal(g.tax, 40);
   assert.equal(stripe.calls.sessions.at(-1)._account, 'acct_rmp');
 });
+
+test('sales tax report: tax by month for an artist or a group, paid sales only', async () => {
+  const { db, stripe, h } = setup();
+  db.put('artists/art1', { name: 'Nova', tax: { tickets: 9, merch: 7.5 } });
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2 });
+  await h.handleEvent(paid(stripe.calls.sessions.at(-1)));
+  db.put('merch/m1', { artistId: 'art1', name: 'Tee', price: 2500, stock: 5 });
+  await h.checkout(fan, { kind: 'merch', items: [{ merchId: 'm1', qty: 2 }] });
+  await h.handleEvent(paid(stripe.calls.sessions.at(-1)));
+  // an unpaid merch checkout doesn't count
+  await h.checkout(fan, { kind: 'merch', items: [{ merchId: 'm1', qty: 1 }] });
+  db.put('shows/d1', { artistId: 'art1', artistName: 'Nova', title: 'Door', venue: 'Hall', startsAt: NOW + 3600e3, price: 1000, doorPrice: 2000, capacity: 10, sold: 0 });
+  await h.doorSale(artist, { showId: 'd1', qty: 1, method: 'cash' });
+  // (the test database stamps records with the real clock)
+  const when = new Date(Date.now());
+  const r = await h.taxReport(artist, { year: when.getFullYear() });
+  const m = r.months[when.getMonth()];
+  assert.deepEqual(m.tickets, { taxed: 5000, untaxed: 0, tax: 450, taxCard: 270, taxCash: 180, n: 3 });
+  assert.deepEqual(m.merch, { taxed: 5000, untaxed: 0, tax: 375, n: 1 });
+  assert.deepEqual(r.rates, { tickets: 9, merch: 7.5 });
+  // other months are empty; fans can't see a report; groups need an admin
+  assert.equal(r.months.reduce((a, x) => a + x.tickets.tax + x.merch.tax, 0), 825);
+  await assert.rejects(h.taxReport(fan, { year: when.getFullYear() }), /Only artists/);
+  db.put('groups/rmp', { name: 'RMP', admins: ['art1'], tax: { tickets: 4 } });
+  assert.equal((await h.taxReport(artist, { groupId: 'rmp', year: when.getFullYear() })).rates.tickets, 4);
+  await assert.rejects(h.taxReport(fan, { groupId: 'rmp' }), /admins/);
+});

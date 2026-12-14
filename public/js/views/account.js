@@ -199,7 +199,7 @@ export async function payouts(ctx, params) {
     ${feeTable([...(ctx.artist ? ['ticket', 'merch'] : []), ...(ctx.studio ? ['booking'] : [])], ctx.feeBreak)}
     ${ctx.artist ? html`<h2 class="h2" id="tax">Sales tax</h2>
       <form id="taxForm" class="card stack">${taxFields(ctx.artist.tax, { merch: ctx.artist.kind !== 'organizer' })}
-        <div class="row end"><button class="btn">Save sales tax</button></div></form>` : ''}
+        <div class="row end"><a class="btn ghost" href="#/tax-report">Sales tax report</a><button class="btn">Save sales tax</button></div></form>` : ''}
   </section>`);
   $('#taxForm')?.addEventListener('submit', e => {
     e.preventDefault();
