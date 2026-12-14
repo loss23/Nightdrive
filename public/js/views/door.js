@@ -38,7 +38,8 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
           ${doorPrice(cur) ? html`<button class="btn" name="m" value="cash">Took cash</button><button class="btn ghost" name="m" value="card">Card</button>` : html`<button class="btn" name="m" value="cash">Let them in</button>`}
         </form>
         <p class="hint">Cash sales are checked in right away. For card, the guest scans a code and pays on their phone.</p>
-      </details>`}
+      </details>
+      <details class="card sellbox" id="merchBox"><summary>Sell merch</summary><div id="merchArea"><p class="muted">Loading merch…</p></div></details>`}
       <p class="counts"><b id="cin">${usedStart}</b> of ${total} checked in</p>
       <div class="offstate" id="offState" aria-live="polite"></div>
       ${tickets ? html`<details><summary>Guest list</summary><ul class="plain guest">${tickets.map(t => html`<li><code>${t.code}</code> ${t.fanName || 'Guest'} ${statusChip(t.status)}</li>`)}</ul></details>` : ''}
@@ -70,6 +71,26 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
           if (st?.refunded) { done = true; d.close(); verdict(false, 'That payment was refunded: the show filled up first.'); return; }
         }
       };
+      // waits for a card payment the buyer makes on their phone; resolves true once paid
+      const waitForCard = (r, label, check) => new Promise(resolve => {
+        let done = false;
+        const d = modal(html`<div class="paywait"><h2 class="h2 flush">${label}: ${money(r.total)}</h2>
+          <p class="muted">Have them scan this with their phone camera and pay.</p>
+          <div class="qrbig">${raw(qrSvg(r.payLink, { logo: true, label: 'Payment code' }))}</div>
+          <p class="center" aria-live="polite">Waiting for payment…</p>
+          <div class="row end"><a class="btn ghost sm" href="${r.payLink}" target="_blank" rel="noopener">Pay on this phone</a><button class="btn ghost sm" data-close>Cancel</button></div></div>`);
+        d.addEventListener('close', () => { if (!done) { done = true; resolve(false); } });
+        (async () => {
+          const until = Date.now() + 30 * 60e3;
+          while (!done && Date.now() < until) {
+            await new Promise(res => setTimeout(res, 2500));
+            if (done) return;
+            const st = await check().catch(() => null);
+            if (st?.paid) { done = true; d.close(); resolve(true); return; }
+            if (st?.failed) { done = true; d.close(); verdict(false, 'That payment didn’t go through.'); resolve(false); return; }
+          }
+        })();
+      });
       const collect = r => {
         $('#result').innerHTML = String(html`<div class="verdict due"><b>Collect ${money(r.due)}</b>${r.fanName ? ` from ${r.fanName}` : ''}<span class="small">Reserved, pays at the door${r.tax ? `. Includes ${money(r.tax)} sales tax.` : ""}</span>
           <div class="row"><button class="btn sm" id="dueCash">Took cash</button><button class="btn ghost sm" id="dueCard">Card</button></div></div>`);
@@ -81,6 +102,53 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
         if (r.offline) $('#dueCard').hidden = true;
         $('#dueCard').onclick = e => busy(e.currentTarget, () => payByCard({ code: r.code }, r.fanName || 'Reservation'));
       };
+      // merch at the door: the host's merch (and the group's, for a group show), cash or card, tax on top
+      const mb = $('#merchBox', root);
+      if (mb) {
+        let items = null, mPct = 0;
+        const pick = {};
+        const key = (id, size) => `${id}|${size || ''}`;
+        const paint = () => {
+          const area = $('#merchArea');
+          if (!items.length) { area.innerHTML = String(html`<p class="muted">No merch listed${cur.hostGroup ? ' for this show’s host' : ''}. <a href="#/dash?tab=merch">Add merch</a>.</p>`); return; }
+          const lines = Object.entries(pick).filter(([, n]) => n > 0).map(([k, n]) => { const [id, size] = k.split('|'); const m = items.find(x => x.id === id); return { m, size, n }; });
+          const sub = lines.reduce((a, l) => a + l.m.price * l.n, 0), tax = taxOn(sub, mPct);
+          area.innerHTML = String(html`<ul class="plain merchsell">${items.map(m => {
+            const sizes = m.sizes?.length ? m.sizes : [''], out = m.stock != null && m.stock !== '' && Number(m.stock) <= 0;
+            return sizes.map(sz => { const k = key(m.id, sz), n = pick[k] || 0;
+              return html`<li class="${out ? 'out' : ''}"><span class="ms-what"><b>${m.name}</b>${sz ? html` <span class="chip">${sz}</span>` : ''}<span class="small muted">${money(m.price)}${m.stock != null && m.stock !== '' ? ` · ${m.stock} left` : ''}</span></span>
+                <span class="stepper"><button type="button" class="btn ghost sm" data-dec="${k}" aria-label="One less ${m.name}${sz ? ` ${sz}` : ''}" ${n ? '' : 'disabled'}>−</button><b aria-live="polite">${n}</b><button type="button" class="btn ghost sm" data-inc="${k}" aria-label="One more ${m.name}${sz ? ` ${sz}` : ''}" ${out ? 'disabled' : ''}>+</button></span></li>`; }); })}</ul>
+            <div class="row merchpay"><p class="total">${sub ? money(sub + tax) : '$0'}${sub && tax ? html` <span class="taxnote">incl. ${money(tax)} tax</span>` : ''}</p>
+              <button class="btn" type="button" id="mCash" ${sub ? '' : 'disabled'}>Took cash</button><button class="btn ghost" type="button" id="mCard" ${sub ? '' : 'disabled'}>Card</button></div>
+            <p class="hint">Needs signal. Stock goes down as you sell, and sales show on the night-of sheet.</p>`);
+          $$('[data-inc]', area).forEach(b => b.onclick = () => { pick[b.dataset.inc] = (pick[b.dataset.inc] || 0) + 1; paint(); });
+          $$('[data-dec]', area).forEach(b => b.onclick = () => { pick[b.dataset.dec] = Math.max(0, (pick[b.dataset.dec] || 0) - 1); paint(); });
+          const sell = method => busy($(method === 'cash' ? '#mCash' : '#mCard'), async () => {
+            const its = lines.map(l => ({ merchId: l.m.id, qty: l.n, ...(l.size ? { size: l.size } : {}) })), what = `${lines.reduce((a, l) => a + l.n, 0)} item${lines.length === 1 && lines[0].n === 1 ? '' : 's'}`;
+            if (method === 'cash') {
+              if (!await confirmBox(`Took ${money(sub + tax)} in cash for ${what}?`, 'Yes, sell')) return;
+              const r = await ctx.api.doorMerch({ showId: cur.id, items: its, method: 'cash' });
+              verdict(true, `Merch sold: ${money(r.total)} cash`, what);
+            } else {
+              const r = await ctx.api.doorMerch({ showId: cur.id, items: its, method: 'card' });
+              const ok = await waitForCard(r, `Merch, ${what}`, () => ctx.api.doorMerchStatus(cur.id, r.orderId));
+              if (!ok) return;
+              verdict(true, 'Merch paid by card', what);
+            }
+            for (const k of Object.keys(pick)) delete pick[k];
+            await load();
+          });
+          $('#mCash', area).onclick = () => sell('cash');
+          $('#mCard', area).onclick = () => sell('card');
+        };
+        const load = async () => {
+          const [mine, grp, g, a] = await Promise.all([ctx.api.listMerch(cur.artistId), cur.hostGroup ? ctx.api.groupMerch(cur.hostGroup) : [], cur.hostGroup ? ctx.api.getGroup(cur.hostGroup).catch(() => null) : null, ctx.api.getArtist(cur.artistId).catch(() => null)]);
+          items = [...grp, ...mine.filter(m => !m.groupId)].filter(m => m.active !== false);
+          mPct = sellerTax(g?.payoutsReady ? g : a, 'merch');
+          paint();
+        };
+        mb.addEventListener('toggle', () => { if (mb.open && !items) load().catch(e => { $('#merchArea').innerHTML = String(html`<p class="alert">${e.message}</p>`); }); });
+      }
       const sf = $('#sellf', root);
       if (sf) {
         // the price at the door for the chosen ticket type, plus the seller's sales tax (the group's when the group is paid)

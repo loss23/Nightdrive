@@ -240,7 +240,7 @@ async function ordersTab(ctx, pane, g) {
       ${orders.map(o => html`<tr><td>${fmt.date(o.createdAt)}<br><span class="small muted">${o.fanName || o.email || 'Fan'}</span></td>
         <td>${o.lines.map(l => `${l.qty} × ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td>
         <td>${o.shipping ? html`${o.shipping.name}<br><span class="small muted">${[o.shipping.address?.line1, o.shipping.address?.city, o.shipping.address?.state, o.shipping.address?.postal_code].filter(Boolean).join(', ')}</span>` : html`<span class="muted">Not given</span>`}</td>
-        <td>${o.status === 'shipped' ? html`Shipped${o.tracking ? html`<br><span class="small muted">${o.tracking}</span>` : ''}` : 'Paid, to ship'}</td>
+        <td>${o.status === 'shipped' ? html`Shipped${o.tracking ? html`<br><span class="small muted">${o.tracking}</span>` : ''}` : o.status === 'handed' ? 'Sold at the door' : 'Paid, to ship'}</td>
         <td class="acts">${o.status === 'paid' ? html`<button class="linkish" data-gship="${o.id}">Mark shipped</button>` : ''}</td></tr>`)}
     </tbody></table></div>` : empty(`No orders yet. Paid orders for ${g.name} merch show here, with the shipping address.`));
   $$('[data-gship]').forEach(b => b.onclick = () => {

@@ -11,7 +11,9 @@ export async function page(ctx, params, id) {
   const show = await ctx.api.getShow(id);
   if (!show) throw new Error('This show doesn’t exist.');
   if (show.artistId !== ctx.user.uid) throw new Error('Only the show’s host can see its night-of sheet.');
-  const [tickets, secrets] = await Promise.all([ctx.api.ticketsForShow(id), ctx.api.getSecrets(id)]);
+  const [tickets, secrets, orders] = await Promise.all([ctx.api.ticketsForShow(id), ctx.api.getSecrets(id),
+    // merch sold at the door this night (the host's own orders; a group's go through its admins)
+    (show.artistId === ctx.user?.uid ? ctx.api.ordersForArtist() : Promise.resolve([])).catch(() => [])]);
   if (ctx.stale()) return;
   const T = tally(ctx, show, tickets, secrets), { live } = T;
   const after = toMs(show.startsAt) < Date.now();
@@ -28,10 +30,15 @@ export async function page(ctx, params, id) {
   const how = {};
   for (const t of live) { const k = howSold(t); (how[k] ||= { n: 0, rev: 0 }); how[k].n++; how[k].rev += T.paidAmt(t); }
   const collected = T.card + T.cash;
+  const dm = orders.filter(o => o.door && o.showId === id && o.status === 'handed');
+  const M = { n: dm.reduce((a, o) => a + o.lines.reduce((b, l) => b + l.qty, 0), 0), card: dm.filter(o => o.paidMethod !== 'cash').reduce((a, o) => a + o.total, 0), cash: dm.filter(o => o.paidMethod === 'cash').reduce((a, o) => a + o.total, 0),
+    taxCash: dm.filter(o => o.paidMethod === 'cash').reduce((a, o) => a + (o.tax || 0), 0), tax: dm.reduce((a, o) => a + (o.tax || 0), 0) };
+  const items = {};
+  for (const o of dm) for (const l of o.lines) { const k = l.size ? `${l.name} (${l.size})` : l.name; (items[k] ||= { n: 0, rev: 0 }); items[k].n += l.qty; items[k].rev += l.unit * l.qty; }
   const drawer = secrets.drawer || {};
   const cashCosts = T.costs.filter(x => x.cash).reduce((a, x) => a + (x.amount || 0), 0);
   // cash sales tax goes in the drawer too
-  const expected = (drawer.float || 0) + T.cash + T.taxCash - cashCosts;
+  const expected = (drawer.float || 0) + T.cash + T.taxCash + M.cash + M.taxCash - cashCosts;
   const diff = drawer.counted != null && drawer.counted !== '' ? drawer.counted - expected : null;
   const when = `${fmt.date(show.startsAt)}, ${fmt.time(show.startsAt)}`;
   document.title = `Night-of sheet: ${show.title} | Nightdrive`;
@@ -74,11 +81,18 @@ export async function page(ctx, params, id) {
     </div>
 
     <div class="grid2 sheetgrid">
+      ${M.n ? html`<section><h2 class="h2">Merch at the door</h2>
+        <table class="tbl"><thead><tr><th>Item</th><th class="num">Sold</th><th class="num">Sales</th></tr></thead><tbody>
+          ${Object.entries(items).sort((a, b) => b[1].rev - a[1].rev).map(([k, v]) => html`<tr><td>${k}</td><td class="num">${v.n}</td><td class="num">${money(v.rev)}</td></tr>`)}</tbody>
+          <tfoot><tr><td>Total</td><td class="num">${M.n}</td><td class="num">${money(M.card + M.cash)}</td></tr></tfoot></table>
+        <p class="small muted">${money(M.card)} by card, ${money(M.cash)} in cash.${M.tax ? ` Plus ${money(M.tax)} sales tax.` : ''} Card merch sales have Nightdrive’s merch fee and Stripe’s card fee; they’re not in the ticket totals above.</p></section>` : ''}
+
       <section><h2 class="h2">Cash drawer</h2>
         <table class="tbl"><tbody>
           <tr><td>Starting cash</td><td class="num">${money(drawer.float || 0)}</td></tr>
           <tr><td>Cash taken at the door</td><td class="num">+ ${money(T.cash)}</td></tr>
           ${T.taxCash ? html`<tr><td>Sales tax taken in cash</td><td class="num">+ ${money(T.taxCash)}</td></tr>` : ''}
+          ${M.cash ? html`<tr><td>Merch sold for cash${M.taxCash ? ', with tax' : ''}</td><td class="num">+ ${money(M.cash + M.taxCash)}</td></tr>` : ''}
           ${cashCosts ? html`<tr><td>Costs paid in cash</td><td class="num">− ${money(cashCosts)}</td></tr>` : ''}</tbody>
           <tfoot><tr><td>Should be in the drawer</td><td class="num">${money(expected)}</td></tr>
           ${diff != null ? html`<tr class="${diff === 0 ? 'ok' : 'off'}"><td>Counted</td><td class="num">${money(drawer.counted)} <span class="small">(${diff === 0 ? 'right on' : diff > 0 ? `${money(diff)} over` : `${money(-diff)} short`})</span></td></tr>` : ''}</tfoot></table>

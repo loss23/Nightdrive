@@ -1805,3 +1805,32 @@ test('reschedule: tickets move with the show, holders are told, and can get a re
   db.put('shows/s1', { ...db.read('shows/s1'), refundUntil: NOW - 1 });
   await assert.rejects(h.refundMoved(fan, { code: codes[1] }), /closed/);
 });
+
+test('merch at the door: the door team sells the host’s merch for cash or card, with stock and tax', async () => {
+  const { db, stripe, h } = setup();
+  db.put('artists/art1', { name: 'Nova', tax: { merch: 10 } });
+  db.put('merch/m1', { artistId: 'art1', name: 'Tee', price: 2500, sizes: ['M'], stock: 3 });
+  db.put('merch/m2', { artistId: 'other', name: 'Hat', price: 2000 });
+  await assert.rejects(h.doorMerch(fan, { showId: 's1', items: [{ merchId: 'm1', qty: 1, size: 'M' }], method: 'cash' }), /door team/);
+  await assert.rejects(h.doorMerch(artist, { showId: 's1', items: [{ merchId: 'm2', qty: 1 }], method: 'cash' }), /host’s merch/);
+  // cash: recorded and stock taken at once, tax on top
+  const c = await h.doorMerch(artist, { showId: 's1', items: [{ merchId: 'm1', qty: 2, size: 'M' }], method: 'cash' });
+  assert.equal(c.total, 5500); assert.equal(c.tax, 500);
+  const o = db.read(`orders/${c.orderId}`);
+  assert.equal(o.status, 'handed'); assert.equal(o.door, true); assert.equal(o.showId, 's1'); assert.equal(o.paidMethod, 'cash');
+  assert.equal(db.read('merch/m1').stock, 1);
+  await assert.rejects(h.doorMerch(artist, { showId: 's1', items: [{ merchId: 'm1', qty: 2, size: 'M' }], method: 'cash' }), /Only 1/);
+  // card: a Checkout on the seller's account; paid -> handed over, not shipped
+  const k = await h.doorMerch(artist, { showId: 's1', items: [{ merchId: 'm1', qty: 1, size: 'M' }], method: 'card' });
+  const ses = stripe.calls.sessions.at(-1);
+  assert.equal(ses._account, 'acct_art'); assert.equal(ses.shipping_address_collection, undefined);
+  assert.equal(ses.payment_intent_data.application_fee_amount, 125);
+  assert.equal((await h.doorMerchStatus(artist, { showId: 's1', orderId: k.orderId })).paid, false);
+  await h.handleEvent(paid(ses));
+  assert.equal((await h.doorMerchStatus(artist, { showId: 's1', orderId: k.orderId })).paid, true);
+  assert.equal(db.read(`orders/${k.orderId}`).status, 'handed');
+  assert.equal(db.read('merch/m1').stock, 0);
+  // both count in the tax report
+  const when = new Date(Date.now());
+  assert.equal((await h.taxReport(artist, { year: when.getFullYear() })).months[when.getMonth()].merch.tax, 750);
+});

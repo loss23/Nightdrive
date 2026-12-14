@@ -339,7 +339,7 @@ export const api = {
   ticketsForArtist: async () => many(query(collection(db, 'tickets'), where('artistId', '==', need()), limit(5000))),
   ticketsForShow: showId => many(query(collection(db, 'tickets'), where('artistId', '==', need()), where('showId', '==', showId))),
   myOrders: async () => current ? (await many(query(collection(db, 'orders'), where('fanId', '==', current.uid)))).filter(o => !['pending', 'expired', 'failed'].includes(o.status)) : [],
-  ordersForArtist: async () => (await many(query(collection(db, 'orders'), where('artistId', '==', need())))).filter(o => ['paid', 'shipped'].includes(o.status)),
+  ordersForArtist: async () => (await many(query(collection(db, 'orders'), where('artistId', '==', need())))).filter(o => ['paid', 'shipped', 'handed'].includes(o.status)),
   getOrder: id => one(`orders/${id}`),
   markShipped: guard((id, tracking) => updateDoc(doc(db, 'orders', id), { status: 'shipped', tracking: tracking || '', shippedAt: serverTimestamp() })),
   // site admins query by group; group admins by their name on the order (no extra index needed)
@@ -389,6 +389,8 @@ export const api = {
   taxReport: (year, groupId = '') => call('taxReport')({ year, groupId }),
   rescheduleShow: (showId, startsAt, note = '') => call('rescheduleShow')({ showId, startsAt, note }),
   refundMoved: code => call('refundMoved')({ code }),
+  doorMerch: data => call('doorMerch')(data),
+  doorMerchStatus: (showId, orderId) => call('doorMerchStatus')({ showId, orderId }),
   voidPaper: (batchId, codes = null) => call('voidPaper')({ batchId, codes }),
   updateShowDetails: guard((showId, patch) => updateDoc(doc(db, 'shows', showId), patch)),
   myDoorTeams: async uid => { try { return await many(query(collection(db, 'doorStaff'), where('uid', '==', uid))); } catch { return []; } },

@@ -587,7 +587,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         else if (m.exists) tx.update(merchRefs[i], { sold: inc(order.lines[i].qty) });
       });
       tx.update(ref, {
-        status: 'paid', paidAt: ts(), paymentIntent: o.payment_intent, email: o.customer_details?.email || '', ...(account ? { stripeAccount: account } : {}),
+        status: order.door ? 'handed' : 'paid', paidAt: ts(), paymentIntent: o.payment_intent, email: o.customer_details?.email || '', ...(account ? { stripeAccount: account } : {}),
         shipping: ship ? { name: ship.name || '', address: ship.address || {} } : null,
       });
     });
@@ -741,6 +741,58 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     return codes;
   }
+  // Merch at the door: the host's merch (or the group's, for a group show), sold from the door screen by anyone on
+  // the door team. Cash is recorded right away; card is a Checkout the buyer opens on their phone. Either way it's an
+  // order (door: true, status 'handed' once paid) so stock, sales tax and reports work like online merch.
+  async function doorMerch(user, { showId, items, method } = {}) {
+    const show = await doorShow(user, showId);
+    if (!['cash', 'card'].includes(method)) fail('invalid-argument', 'Choose cash or card.');
+    const ids = [...new Set((items || []).map(i => i.merchId).filter(Boolean))].slice(0, 20);
+    const merch = {};
+    for (const id of ids) { const m = await get(`merch/${id}`); if (m) merch[id] = m; }
+    const ours = m => show.hostGroup ? m.groupId === show.hostGroup || (!m.groupId && m.artistId === show.artistId) : !m.groupId && m.artistId === show.artistId;
+    if (Object.values(merch).some(m => !ours(m))) fail('permission-denied', 'Only this show’s host’s merch can be sold here.');
+    const q = L.merchQuote(items, merch);
+    if (q.error) fail('failed-precondition', q.error);
+    const gAcct = q.groupId ? await groupAccount(q.groupId) : null;
+    if (q.groupId && !gAcct && method === 'card') fail('failed-precondition', 'Card sales of group merch start once the group finishes setting up payouts. Take cash for now.');
+    const artist = await get(`artists/${q.artistId}`), group = q.groupId ? await get(`groups/${q.groupId}`) : null;
+    const pct = L.sellerTax(gAcct ? group : artist, 'merch'), tax = L.taxOn(q.total, pct);
+    const orderRef = db.collection('orders').doc();
+    const base = { fanId: '', fanName: 'At the door', artistId: q.artistId, artistName: (gAcct && group?.name) || artist?.name || '', ...(q.groupId ? { groupId: q.groupId, groupAdmins: group?.admins || [] } : {}),
+      lines: q.lines, total: q.total, ...(tax ? { tax, taxPct: pct } : {}), door: true, showId, soldBy: user.uid, createdAt: ts() };
+    if (method === 'cash') {
+      // take the stock now, all or nothing
+      await db.runTransaction(async tx => {
+        const refs = q.lines.map(l => db.doc(`merch/${l.merchId}`)), snaps = [];
+        for (const r of refs) snaps.push(await tx.get(r));
+        snaps.forEach((m, i) => { const st = m.data()?.stock; if (st != null && st !== '' && Number(st) < q.lines[i].qty) fail('failed-precondition', `Only ${st} of ${q.lines[i].name} left.`); });
+        snaps.forEach((m, i) => tx.update(refs[i], { ...(m.data().stock != null && m.data().stock !== '' ? { stock: Number(m.data().stock) - q.lines[i].qty } : {}), sold: inc(q.lines[i].qty) }));
+        tx.set(orderRef, { ...base, status: 'handed', paidMethod: 'cash', paidAt: ts() });
+      });
+      return { ok: true, orderId: orderRef.id, total: q.total + tax, tax };
+    }
+    const acct = gAcct || await sellerAccount(q.artistId);
+    await orderRef.set({ ...base, status: 'pending', paidMethod: 'card' });
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [...q.lines.map(l => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.unit, product_data: { name: l.size ? `${l.name} (${l.size})` : l.name } } })), ...(tax ? [taxLine(tax, pct)] : [])],
+      payment_intent_data: { application_fee_amount: await feeFor('merch', gAcct ? `group_${q.groupId}` : q.artistId, q.total), metadata: { kind: 'merch', orderId: orderRef.id } },
+      metadata: { kind: 'merch', orderId: orderRef.id, door: '1', m_no: '1' },
+      success_url: `${appUrl}/#/paid?kind=door&id=${showId}${SID}`,
+      cancel_url: `${appUrl}/#/show/${showId}`,
+      expires_at: Math.floor(now() / 1000) + 30 * 60,
+    }, { stripeAccount: acct });
+    await orderRef.update({ sessionId: session.id, stripeAccount: acct });
+    await db.doc(`doorPay/${session.id}`).set({ url: session.url, showId, title: `${show.title}: merch`, total: q.total + tax, expiresAt: new Date(now() + 30 * 60e3) });
+    return { orderId: orderRef.id, sessionId: session.id, total: q.total + tax, tax, payLink: `${appUrl}/#/pay/${session.id}` };
+  }
+  async function doorMerchStatus(user, { showId, orderId } = {}) {
+    await doorShow(user, showId);
+    const o = /^[A-Za-z0-9_-]{4,64}$/.test(String(orderId || '')) ? await get(`orders/${orderId}`) : null;
+    if (!o || o.showId !== showId || !o.door) fail('not-found', 'Unknown sale.');
+    return { paid: o.status === 'handed', failed: ['failed', 'expired'].includes(o.status) };
+  }
   // the door screen waits on this after showing the guest the payment QR
   async function doorSaleStatus(user, { showId, sessionId } = {}) {
     await doorShow(user, showId);
@@ -784,7 +836,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     }
     for (const o of orders) {
       const c = at(o);
-      if (!['paid', 'shipped'].includes(o.status) || !(c >= from && c < to)) continue;
+      if (!['paid', 'shipped', 'handed'].includes(o.status) || !(c >= from && c < to)) continue;
       const r = months[new Date(c).getMonth()].merch;
       r.n++; r[o.tax ? 'taxed' : 'untaxed'] += o.total || 0; r.tax += o.tax || 0;
     }
@@ -2797,5 +2849,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }
