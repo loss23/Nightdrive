@@ -1,7 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import * as cal from './calendar.js';
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
-import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY, PASSPORT_PRESALE } from '../logic.js';
+import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY, PASSPORT_PRESALE, sellerTax, taxOn } from '../logic.js';
 import { setTimesBlock } from './settimes.js';
 import { goingBox, inviteFriendsFlow, inviteBanner, interestedButton } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
@@ -209,6 +209,10 @@ export async function show(ctx, params, id) {
   if (!s) throw new Error('This show doesn’t exist anymore.');
   const [artist, more, mine] = await Promise.all([ctx.api.getArtist(s.artistId), ctx.api.showsByArtist(s.artistId), ctx.api.myTickets()]);
   if (ctx.stale()) return;
+  // sales tax: the seller's rate (the group's for a group show), added on top at checkout
+  const tGroup = s.hostGroup ? await ctx.api.getGroup(s.hostGroup).catch(() => null) : null;
+  const tPct = sellerTax(tGroup?.payoutsReady ? tGroup : artist, 'tickets');
+  if (ctx.stale()) return;
   ctx.api.recordView(id);
   // an event coordinator's own Meta Pixel sees their event pages (and the sale, carried to the thank-you page)
   { const host = await ctx.api.getArtist(s.artistId).catch(() => null); if (ctx.stale()) return; if (host?.metaPixelId) addPixel(host.metaPixelId); }
@@ -370,11 +374,11 @@ export async function show(ctx, params, id) {
       const n = Number(form.qty.value), base = priceNow(s, t, Date.now(), n).price, min = applyPromo(base, promo), dp = applyPromo(custom ? t.doorPrice : door, promo);
       const pay = payCents(), unit = pay != null && pay >= min ? pay : min;
       if ($('#pwycHint')) { $('#pwycHint').textContent = pay != null && pay < min ? `The minimum is ${money(min)} a ticket.` : `The minimum is ${min ? money(min) : '$0'} a ticket. Paying more goes to the people putting on the show.`; $('#pwycHint').classList.toggle('bad', pay != null && pay < min); form.pay.placeholder = (min / 100).toFixed(min % 100 ? 2 : 0); }
-      if ($('#total')) $('#total').innerHTML = unit ? `${unit < base ? `<s class="muted">${money(base * n)}</s> ` : ''}${money(unit * n)}` : 'Free';
+      if ($('#total')) $('#total').innerHTML = unit ? `${unit < base ? `<s class="muted">${money(base * n)}</s> ` : ''}${money(unit * n)}${tPct ? ` <span class="taxnote">+ ${money(taxOn(unit, tPct) * n)} tax</span>` : ''}` : 'Free';
       const gift = form.isGift?.checked, btn = form.querySelector('button[value=buy]');
       if (btn) btn.textContent = gift ? (unit ? `Buy as a gift` : 'Get free tickets as a gift') : unit ? 'Buy tickets' : 'Get free tickets';
       if ($('#reserveBtn')) $('#reserveBtn').hidden = !!gift;
-      if ($('#reserveBtn')) $('#reserveBtn').textContent = dp ? `Reserve 1, pay ${money(dp)} at the door` : 'Reserve for free';
+      if ($('#reserveBtn')) $('#reserveBtn').textContent = dp ? `Reserve 1, pay ${money(dp + taxOn(dp, tPct))} at the door${tPct ? ' with tax' : ''}` : 'Reserve for free';
     };
     const payCents = () => { const v = form.pay?.value.trim(); if (!v) return null; const n = Math.round(parseFloat(v) * 100); return Number.isFinite(n) ? n : null; };
     form.pay?.addEventListener('input', redraw);
@@ -410,7 +414,7 @@ export async function show(ctx, params, id) {
         const pay = !atDoor ? payCents() : null;
         const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(pay != null ? { pay } : {}), ...(gift ? { gift } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}) });
         if (r.free && gift) ctx.go(`#/paid?kind=ticket&id=${id}&gift=1`);
-        else if (r.reserved) { toast(`Reserved. Pay ${money(r.due)} at the door; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
+        else if (r.reserved) { toast(`Reserved. Pay ${money(r.due + (r.dueTax || 0))} at the door${r.dueTax ? ` (with tax)` : ``}; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else location.href = r.url;
       });

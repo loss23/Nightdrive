@@ -1692,3 +1692,57 @@ test('printed tickets: hosts and venues print, the door scans them once, voiding
   assert.equal(led.length, 2);
   assert.ok(led.every(([, x]) => x.k === 'print' && x.a > 0 && x.a < 216));
 });
+
+test('sales tax: the seller’s rate is added at checkout, kept out of the fee and the ticket price, and collected at the door', async () => {
+  const { db, stripe, h } = setup();
+  db.put('artists/art1', { name: 'Nova', tax: { tickets: 9, merch: 7.5 } });
+  // online tickets: $15 x 2 + 9% tax ($1.35 each)
+  const r = await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2 });
+  assert.equal(r.tax, 270);
+  const s = stripe.calls.sessions.at(-1);
+  assert.deepEqual(s.line_items.map(l => [l.quantity, l.price_data.unit_amount, l.price_data.product_data.name]).at(-1), [1, 270, 'Sales tax (9%)']);
+  // Nightdrive's fee (6%) is on the $30, not the tax
+  assert.equal(s.payment_intent_data.application_fee_amount, 180);
+  await h.handleEvent(paid(s));
+  const tk = Object.values(Object.fromEntries([...db.store].filter(([k]) => k.startsWith('tickets/')))).find(t => t.showId === 's1');
+  assert.equal(tk.price, 1500); assert.equal(tk.tax, 135); assert.equal(tk.taxPct, 9);
+  assert.equal(db.read('shows/s1').gross, 3000);
+  // no rate, no tax line
+  db.put('artists/art1', { name: 'Nova' });
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1 });
+  assert.equal(stripe.calls.sessions.at(-1).line_items.length, 1);
+  db.put('artists/art1', { name: 'Nova', tax: { tickets: 9, merch: 7.5 } });
+  // merch: 7.5% on the order
+  db.put('merch/m1', { artistId: 'art1', name: 'Tee', price: 2500, stock: 5 });
+  const m = await h.checkout(fan, { kind: 'merch', items: [{ merchId: 'm1', qty: 2 }] });
+  const ms = stripe.calls.sessions.at(-1);
+  assert.equal(m.tax, 375); assert.equal(db.read(`orders/${m.orderId}`).tax, 375);
+  assert.equal(ms.line_items.at(-1).price_data.unit_amount, 375);
+  assert.equal(ms.payment_intent_data.application_fee_amount, 250);
+  // the door: a reservation owes price + tax; cash and card walk-ups add it too
+  db.put('shows/d1', { artistId: 'art1', artistName: 'Nova', title: 'Door', venue: 'Hall', startsAt: NOW + 3600e3, price: 1000, doorPrice: 2000, payAtDoor: true, capacity: 10, sold: 0 });
+  const res = await h.checkout(fan, { kind: 'ticket', showId: 'd1', qty: 1, payAtDoor: true });
+  assert.equal(res.dueTax, 180);
+  const ask = await h.checkIn(artist, { code: res.codes[0], showId: 'd1' });
+  assert.equal(ask.due, 2180); assert.match(ask.reason, /\$21\.80 \(\$20 \+ \$1\.80 tax\)/);
+  assert.equal((await h.doorList(artist, { showId: 'd1' })).tickets[0].due, 2180);
+  await h.checkIn(artist, { code: res.codes[0], showId: 'd1', collect: 'cash' });
+  assert.equal(db.read(`tickets/${res.codes[0]}`).tax, 180);
+  const w = await h.doorSale(artist, { showId: 'd1', qty: 2, method: 'cash' });
+  assert.equal(w.total, 4360); assert.equal(w.tax, 360);
+  assert.equal(db.read(`tickets/${w.codes[0]}`).tax, 180);
+  const wc = await h.doorSale(artist, { showId: 'd1', qty: 1, method: 'card' });
+  assert.equal(wc.total, 2180);
+  const ds = stripe.calls.sessions.at(-1);
+  assert.equal(ds.payment_intent_data.application_fee_amount, 120);
+  await h.handleEvent(paid(ds));
+  const walk = Object.values(Object.fromEntries([...db.store].filter(([k]) => k.startsWith('tickets/')))).find(t => t.showId === 'd1' && t.paidMethod === 'card');
+  assert.equal(walk.price, 2000); assert.equal(walk.tax, 180);
+  // a group-hosted show uses the group's rate
+  db.put('groups/rmp', { name: 'RMP', tax: { tickets: 4 }, payoutsReady: true });
+  db.put('payouts/group_rmp', { stripeAccountId: 'acct_rmp', ready: true });
+  db.put('shows/g1', { artistId: 'art1', artistName: 'Nova', hostGroup: 'rmp', hostName: 'RMP', title: 'G', venue: 'Hall', startsAt: NOW + 86400e3, price: 1000, capacity: 10, sold: 0 });
+  const g = await h.checkout(fan, { kind: 'ticket', showId: 'g1', qty: 1 });
+  assert.equal(g.tax, 40);
+  assert.equal(stripe.calls.sessions.at(-1)._account, 'acct_rmp');
+});

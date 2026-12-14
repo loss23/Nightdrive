@@ -367,3 +367,12 @@ export const printFee = (qty, price, pct) => {
   const t = Math.max(0, Math.floor(qty)) * feeFor(price, pct);
   return t > 0 ? Math.max(PRINT_MIN, t) : 0;
 };
+
+// ---------- sales tax ----------
+// Sellers (artists, coordinators, groups) set their own rate for tickets and for merch on their profile
+// (tax: { tickets, merch }, in percent). It's added at checkout and paid out with the sale; the seller files it.
+// Nightdrive's fee is worked out on the price before tax.
+export const TAX_MAX = 20;
+export const taxRate = v => { const n = Number(v); return Number.isFinite(n) && n > 0 && n <= TAX_MAX ? Math.round(n * 1000) / 1000 : 0; };
+export const taxOn = (amount, pct) => Math.round((Number(amount) || 0) * taxRate(pct) / 100);
+export const sellerTax = (seller, kind) => taxRate(seller?.tax?.[kind]);

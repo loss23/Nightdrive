@@ -29,9 +29,13 @@ export function tally(ctx, show, tickets, secrets = {}) {
   const card = live.filter(t => !isCash(t)).reduce((a, t) => a + paidAmt(t), 0);
   const cash = live.filter(isCash).reduce((a, t) => a + paidAmt(t), 0);
   const owed = live.filter(t => t.payAtDoor && !t.paidAt).reduce((a, t) => a + (t.due || 0), 0);
+  // sales tax collected on top of the price: the seller's to file, kept out of the sales, fees and split
+  const taxAmt = t => paidAmt(t) > 0 ? t.tax || 0 : 0;
+  const taxCard = live.filter(t => !isCash(t)).reduce((a, t) => a + taxAmt(t), 0), taxCash = live.filter(isCash).reduce((a, t) => a + taxAmt(t), 0);
   const pct = feePct('ticket', ctx.feeBreak);
   const payments = {};
-  for (const t of live) if (!isCash(t) && paidAmt(t) > 0) { const k = t.paymentIntent || t.sessionId || t.code; payments[k] = (payments[k] || 0) + paidAmt(t); }
+  // Stripe's card fee is on the whole payment, tax included
+  for (const t of live) if (!isCash(t) && paidAmt(t) > 0) { const k = t.paymentIntent || t.sessionId || t.code; payments[k] = (payments[k] || 0) + paidAmt(t) + taxAmt(t); }
   const ndFee = feeFor(card, pct), stripeFee = Object.values(payments).reduce((a, v) => a + stripeFeeEstimate(v), 0);
   const net = Math.max(0, card - ndFee - stripeFee) + cash;
   const costs = secrets.costs || [], costTotal = costs.reduce((a, x) => a + (x.amount || 0), 0);
@@ -39,13 +43,13 @@ export function tally(ctx, show, tickets, secrets = {}) {
   const splits = secrets.splits || [];
   const owedTo = x => x.type === 'flat' ? x.amount || 0 : Math.round(toSplit * (x.amount || 0) / 100);
   const splitTotal = splits.reduce((a, x) => a + owedTo(x), 0);
-  return { live, card, cash, owed, pct, ndFee, stripeFee, net, costs, costTotal, toSplit, splits, owedTo, splitTotal, hostKeeps: Math.max(0, toSplit - splitTotal), paidAmt, isCash };
+  return { live, card, cash, owed, tax: taxCard + taxCash, taxCard, taxCash, pct, ndFee, stripeFee, net, costs, costTotal, toSplit, splits, owedTo, splitTotal, hostKeeps: Math.max(0, toSplit - splitTotal), paidAmt, isCash };
 }
 
 function csv(show, tickets) {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Code', 'Ticket type', 'How sold', 'Paid', 'Regular price', 'Promo code', 'Early bird', 'Status', 'Name', 'Bought', 'Checked in']];
-  for (const t of tickets) rows.push([t.code, t.tierName || (t.type === 'vip' ? 'Guest list' : 'General admission'), howSold(t), (paidAmt(t) / 100).toFixed(2), t.listPrice != null ? (t.listPrice / 100).toFixed(2) : '', t.promo || '', t.early ? 'Yes' : '', t.status, t.fanName || '', toMs(t.createdAt) ? new Date(toMs(t.createdAt)).toISOString() : '', toMs(t.usedAt) ? new Date(toMs(t.usedAt)).toISOString() : '']);
+  const rows = [['Code', 'Ticket type', 'How sold', 'Paid', 'Sales tax', 'Regular price', 'Promo code', 'Early bird', 'Status', 'Name', 'Bought', 'Checked in']];
+  for (const t of tickets) rows.push([t.code, t.tierName || (t.type === 'vip' ? 'Guest list' : 'General admission'), howSold(t), (paidAmt(t) / 100).toFixed(2), paidAmt(t) > 0 && t.tax ? (t.tax / 100).toFixed(2) : '', t.listPrice != null ? (t.listPrice / 100).toFixed(2) : '', t.promo || '', t.early ? 'Yes' : '', t.status, t.fanName || '', toMs(t.createdAt) ? new Date(toMs(t.createdAt)).toISOString() : '', toMs(t.usedAt) ? new Date(toMs(t.usedAt)).toISOString() : '']);
   const blob = new Blob([rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' });
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `${show.title.replace(/[^\w-]+/g, '-').slice(0, 40)}-sales.csv` });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -58,7 +62,7 @@ export async function salesTab(ctx, params) {
   const next = list.filter(s => toMs(s.startsAt) > now - 6 * 3600e3 && s.status !== 'cancelled').sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))[0];
   const cur = list.find(s => s.id === params.show) || next || list[0];
   const [tickets, secrets, views, waiting] = await Promise.all([ctx.api.ticketsForShow(cur.id), ctx.api.getSecrets(cur.id), ctx.api.countViews(cur.id), ctx.api.waitlistFor(cur.id).catch(() => [])]);
-  const T = tally(ctx, cur, tickets, secrets), { live, card, cash, owed, pct, ndFee, stripeFee, net } = T;
+  const T = tally(ctx, cur, tickets, secrets), { live, card, cash, owed, pct, ndFee, stripeFee, net, tax } = T;
   const refunded = tickets.filter(t => t.status === 'refunded').length;
   const checked = live.filter(t => t.status === 'used').length;
 
@@ -117,7 +121,7 @@ export async function salesTab(ctx, params) {
         <div><dt>Checked in</dt><dd>${checked}</dd><span class="hint">${pctOf(checked, live.length)}% of tickets</span></div>
         <div><dt>Last 7 days</dt><dd>${last7}</dd><span class="hint">tickets${views ? `, ${views} page views` : ''}</span></div>
       </dl>
-      <p class="hint">Fees are estimates: Nightdrive keeps ${pct}% of card sales (${money(ndFee)}) and Stripe about ${money(stripeFee)}. Cash has no fees. ${refunded ? `${refunded} refunded ticket${refunded === 1 ? ' is' : 's are'} left out.` : ''}</p>
+      <p class="hint">Fees are estimates: Nightdrive keeps ${pct}% of card sales (${money(ndFee)}) and Stripe about ${money(stripeFee)}. Cash has no fees. ${tax ? `Sales tax collected on top: ${money(tax)} (${money(T.taxCard)} by card, ${money(T.taxCash)} in cash). It isn’t in these totals; it’s yours to file. ` : ''}${refunded ? `${refunded} refunded ticket${refunded === 1 ? ' is' : 's are'} left out.` : ''}</p>
 
       <h2 class="h2">Sales by day</h2>
       ${sold.length ? html`<div class="daybars" role="img" aria-label="Tickets sold each day, ${days[0].label} to ${days.at(-1).label}. Most in one day: ${peak}.">

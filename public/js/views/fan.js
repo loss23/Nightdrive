@@ -63,7 +63,7 @@ export async function me(ctx, params) {
   const friendAsks = friendList.filter(f => f.status === 'pending' && f.from !== ctx.user.uid).length + invs.filter(i => i.status === 'new' && toMs(i.startsAt) > Date.now()).length;
   if (tab === 'merch') body = orders.length ? html`<table class="tbl"><thead><tr><th>Date</th><th>Artist</th><th>Items</th><th class="num">Total</th><th>Status</th></tr></thead><tbody>
       ${orders.sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)).map(o => html`<tr><td>${fmt.date(o.createdAt)}</td><td><a href="#/artist/${o.artistId}">${o.artistName}</a></td>
-        <td>${o.lines.map(l => `${l.qty}× ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td><td class="num">${money(o.total)}</td>
+        <td>${o.lines.map(l => `${l.qty}× ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td><td class="num">${money(o.total + (o.tax || 0))}${o.tax ? html`<br><span class="small muted">incl. ${money(o.tax)} tax</span>` : ''}</td>
         <td>${statusChip(o.status)}${o.tracking ? html`<br><span class="small muted">${o.tracking}</span>` : ''}</td></tr>`)}</tbody></table>`
     : empty('No merch orders yet.');
 

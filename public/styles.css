@@ -2277,3 +2277,9 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
 #paidBox .note.bad { border-left-color: var(--bad); }
 .paidnote { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 #feeLine { margin: 4px 0 0; }
+/* sales tax rate inputs */
+.pctin { display: flex; align-items: center; gap: 8px; }
+.pctin input { max-width: 8em; }
+.pctin > span { font-weight: 700; color: var(--muted); }
+.taxfields .hint { margin-top: 2px; }
+.taxnote { font: 600 .5em/1 var(--body); color: var(--muted); letter-spacing: 0; white-space: nowrap; text-shadow: none; }

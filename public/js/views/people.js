@@ -1,7 +1,7 @@
 // Artists directory, artist page (follow, shows, merch) and the merch cart.
 import * as cal from './calendar.js';
 import { html, $, $$, money, toast, busy, avatar, confirmBox, spotifyInfo, spotifyPlayer } from '../ui.js';
-import { toMs, isAnnounced } from '../logic.js';
+import { toMs, isAnnounced, sellerTax, taxOn } from '../logic.js';
 import { giveawayCards } from './giveaways.js';
 import { friendButton } from './friends.js';
 import { bookButton } from './booking.js';
@@ -284,6 +284,8 @@ export async function cart(ctx) {
   if (ctx.stale()) return;
   c.items = c.items.filter(l => merch[l.merchId]);
   const total = c.items.reduce((s, l) => s + merch[l.merchId].price * l.qty, 0);
+  // sales tax at the seller's rate, added at checkout (the same rounding the server uses)
+  const tPct = sellerTax(a, 'merch'), tax = taxOn(total, tPct);
   ctx.main.innerHTML = String(html`<section class="page narrow">
     <h1 class="poster">Cart</h1>
     ${c.items.length ? html`<p class="muted">Merch from <a href="${gid ? `#/group/${gid}` : `#/artist/${c.artistId}`}">${a?.name || 'this seller'}</a></p>
@@ -291,7 +293,9 @@ export async function cart(ctx) {
       ${c.items.map((l, i) => html`<tr><td>${merch[l.merchId].name}${l.size ? html` <span class="muted">(${l.size})</span>` : ''}</td>
         <td><input class="qty" type="number" min="1" max="20" value="${l.qty}" data-i="${i}" aria-label="Quantity"></td>
         <td class="num">${money(merch[l.merchId].price * l.qty)}</td><td><button class="linkish" data-rm="${i}">Remove</button></td></tr>`)}
-      </tbody><tfoot><tr><th colspan="2">Total before shipping</th><th class="num">${money(total)}</th><th></th></tr></tfoot></table>
+      </tbody><tfoot>${tax ? html`<tr><td colspan="2">Subtotal</td><td class="num">${money(total)}</td><td></td></tr>
+        <tr><td colspan="2">Sales tax (${tPct}%)</td><td class="num">${money(tax)}</td><td></td></tr>` : ''}
+        <tr><th colspan="2">Total before shipping</th><th class="num">${money(total + tax)}</th><th></th></tr></tfoot></table>
       <div class="row end"><button class="btn" id="pay">Check out</button></div>
       <p class="small muted agree" style="text-align:right">By checking out, you agree to the <a href="#/terms">Terms of Use</a>.</p>
       <p class="hint">You’ll add your shipping address at checkout.</p>`

@@ -3,7 +3,7 @@
 import { html, money } from '../ui.js';
 import { FEES, STRIPE_PCT, STRIPE_FIXED, ARTIST_FREE_CANCEL_HOURS, HOLD_MINUTES, MAX_TICKETS_PER_ORDER, PRINT_MIN } from '../logic.js';
 
-export const EFFECTIVE = 'December 10, 2026';
+export const EFFECTIVE = 'December 14, 2026';
 const CONTACT = 'Remunerativerecords@gmail.com';
 
 export function terms(ctx) {
@@ -27,6 +27,7 @@ export function terms(ctx) {
       <li>If you had a ticket, you can review a show for 60 days after it starts. Reviews show your name and are public. Keep them honest and about the show; we may remove reviews that are abusive or off topic. Hosts can reply.</li>
       <li>Hosts can send updates to people with tickets to their shows and to their followers. These are about shows and releases, not ads for other businesses.</li>
       <li>Some shows let you reserve and pay at the door. A reservation holds your spot; you pay the door price when you arrive. You can hold one reservation per show.</li>
+      <li>Prices on Nightdrive are before sales tax. If the seller charges sales tax, it’s added at checkout (and at the door) and shown before you pay. When a purchase is refunded in full, its tax is too.</li>
     </ul>`],
     ['ages', 'Age-restricted shows', html`<p>Artists can mark a show 18+ or 21+. Nightdrive doesn’t check ages; the venue does. Bring a valid photo ID. If you’re turned away at the door for age, any refund is up to the artist or venue, so check the age label before you buy.</p>`],
     ['merch', 'Merch', html`<p>Merch is sold and shipped by the artist. You enter your shipping address at checkout, and the artist ships your order. Questions about delivery, sizes, returns or exchanges go to the artist; we’ll help put you in touch.</p>
@@ -45,6 +46,7 @@ export function terms(ctx) {
       <li>When you cancel a show, ticket buyers are refunded in full and our fee on those sales is returned too.</li>
       <li><b>Printed tickets:</b> hosts, co-hosts and venues can print paper tickets for a show. Printing costs the same percentage as our ticket fee (${FEES.ticketPct}%, or the host’s lower rate if they have a price break) of each ticket’s printed price, paid by card before the tickets are made, with a ${money(PRINT_MIN)} minimum per print because card payments have one. Comps and free tickets print free, and so does anyone whose ticket fee is set to 0%. Printing the same tickets again is free. The fee isn’t refunded when you void printed tickets or cancel the show, but if the tickets can’t be made after you pay (for example, the show sold out while you were paying), you get it back. Whoever sells printed tickets keeps that money; Nightdrive takes no other cut of it.</li>
       <li>You’re responsible for your shows, products and sessions: describing them accurately, delivering them, honoring age limits and venue rules, and any taxes on your sales.</li>
+      <li><b>Sales tax:</b> you can set a sales tax rate for tickets and for merch in your payout settings (groups set theirs in the group’s settings). It’s added on top of your prices at checkout and at the door, paid out to you with each sale, and returned when a sale is refunded in full. Our fee is worked out on the price before tax. You choose the rate, and you’re responsible for registering, collecting the right amount, and filing and paying it to your state and city. Nightdrive doesn’t file or pay sales tax for you.</li>
       <li>Shows and merch under a group’s name (like RMP) are paid only into the group’s own payout account, never to the member who posted them. Until the group’s payout account is ready, its paid shows and merch can’t be sold. Only the group’s owner, people the owner gives the payouts role, and Nightdrive’s admins can set up or change a group’s payout account. The fee rates are the same.</li>
       <li>If you connect a Shopify store, those sales happen on Shopify under your store’s terms, and Nightdrive takes no fee on them. Only connect a public Storefront access token, never a private or Admin token.</li>
     </ul>`],

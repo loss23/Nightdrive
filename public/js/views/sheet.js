@@ -30,7 +30,8 @@ export async function page(ctx, params, id) {
   const collected = T.card + T.cash;
   const drawer = secrets.drawer || {};
   const cashCosts = T.costs.filter(x => x.cash).reduce((a, x) => a + (x.amount || 0), 0);
-  const expected = (drawer.float || 0) + T.cash - cashCosts;
+  // cash sales tax goes in the drawer too
+  const expected = (drawer.float || 0) + T.cash + T.taxCash - cashCosts;
   const diff = drawer.counted != null && drawer.counted !== '' ? drawer.counted - expected : null;
   const when = `${fmt.date(show.startsAt)}, ${fmt.time(show.startsAt)}`;
   document.title = `Night-of sheet: ${show.title} | Nightdrive`;
@@ -57,7 +58,7 @@ export async function page(ctx, params, id) {
           ${Object.entries(how).sort((a, b) => b[1].rev - a[1].rev || b[1].n - a[1].n).map(([k, v]) => html`<tr><td>${k}</td><td class="num">${v.n}</td><td class="num">${money(v.rev)}</td></tr>`)}
           ${!live.length ? html`<tr><td colspan="3" class="muted">No tickets yet.</td></tr>` : ''}</tbody>
           <tfoot><tr><td>Total</td><td class="num">${live.length}</td><td class="num">${money(collected)}</td></tr></tfoot></table>
-        <p class="small muted">${money(T.card)} by card, ${money(T.cash)} in cash.${T.owed ? ` ${money(T.owed)} in reservations was never paid.` : ''}</p></section>
+        <p class="small muted">${money(T.card)} by card, ${money(T.cash)} in cash.${T.owed ? ` ${money(T.owed)} in reservations was never paid.` : ''}${T.tax ? ` Plus ${money(T.tax)} sales tax collected (${money(T.taxCash)} of it in cash), set aside to file.` : ''}</p></section>
 
       <section><h2 class="h2">Fees and costs</h2>
         <table class="tbl"><tbody>
@@ -77,6 +78,7 @@ export async function page(ctx, params, id) {
         <table class="tbl"><tbody>
           <tr><td>Starting cash</td><td class="num">${money(drawer.float || 0)}</td></tr>
           <tr><td>Cash taken at the door</td><td class="num">+ ${money(T.cash)}</td></tr>
+          ${T.taxCash ? html`<tr><td>Sales tax taken in cash</td><td class="num">+ ${money(T.taxCash)}</td></tr>` : ''}
           ${cashCosts ? html`<tr><td>Costs paid in cash</td><td class="num">− ${money(cashCosts)}</td></tr>` : ''}</tbody>
           <tfoot><tr><td>Should be in the drawer</td><td class="num">${money(expected)}</td></tr>
           ${diff != null ? html`<tr class="${diff === 0 ? 'ok' : 'off'}"><td>Counted</td><td class="num">${money(drawer.counted)} <span class="small">(${diff === 0 ? 'right on' : diff > 0 ? `${money(diff)} over` : `${money(-diff)} short`})</span></td></tr>` : ''}</tfoot></table>

@@ -501,7 +501,7 @@ async function merch(ctx, params) {
       <h2 class="h2">Orders to ship (${toShip.length})</h2>
       ${toShip.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Ordered</th><th>Ship to</th><th>Items</th><th class="num">Total</th><th></th></tr></thead><tbody>
         ${toShip.map(o => html`<tr><td>${fmt.date(o.createdAt)}</td><td>${o.shipping?.name || o.fanName}<br><span class="small muted">${addr(o.shipping?.address)}</span></td>
-          <td>${o.lines.map(l => `${l.qty}× ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td><td class="num">${money(o.total)}</td>
+          <td>${o.lines.map(l => `${l.qty}× ${l.name}${l.size ? ` (${l.size})` : ''}`).join(', ')}</td><td class="num">${money(o.total)}${o.tax ? html`<br><span class="small muted">+ ${money(o.tax)} tax</span>` : ''}</td>
           <td><button class="btn sm" data-ship="${o.id}">Mark shipped</button></td></tr>`)}</tbody></table></div>` : empty('Nothing to ship right now.')}
       <h2 class="h2">Items</h2>
       ${editing ? merchForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=merch&new=1">Add an item</a></div>`}

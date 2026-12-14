@@ -1,6 +1,6 @@
 // Pieces shared across views.
 import { html, raw, fmt, money, toast, busy, modal, $ } from '../ui.js';
-import { toMs, FEES, FEE_KEYS, feePct, feeFor, stripeFeeEstimate, netEstimate, STRIPE_PCT, STRIPE_FIXED, priceRange, saleState, isAnnounced } from '../logic.js';
+import { toMs, FEES, FEE_KEYS, feePct, feeFor, stripeFeeEstimate, netEstimate, STRIPE_PCT, STRIPE_FIXED, priceRange, saleState, isAnnounced, taxRate, TAX_MAX } from '../logic.js';
 import { isRmp } from '../brand.js';
 
 // Groups (RMP and any an admin creates). app.js keeps this map current.
@@ -142,6 +142,26 @@ export const sellerPct = (kind, brk) => feePct(kind, brk);
 const untilText = brk => (brk.until ? ` until ${new Date(toMs(brk.until)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : '');
 
 // a full breakdown: for the payouts page and group payouts
+// Sales tax rates a seller adds at checkout (tax: { tickets, merch }, in percent). merch: false for coordinators.
+export function taxFields(tax = {}, { merch = true } = {}) {
+  const box = (k, label) => html`<label class="field"><span class="lbl">${label}</span>
+    <span class="pctin"><input name="tax_${k}" type="number" inputmode="decimal" min="0" max="${TAX_MAX}" step="0.001" value="${taxRate(tax?.[k]) || ''}" placeholder="0"><span aria-hidden="true">%</span></span></label>`;
+  return html`<div class="taxfields">
+    <div class="grid2">${box('tickets', 'Sales tax on tickets')}${merch ? box('merch', 'Sales tax on merch') : ''}</div>
+    <p class="hint">Added on top of your prices at checkout, for online sales and at the door, and paid out to you with each sale. You file and pay it to your state and city. Leave it blank for no tax. Not sure of your rate? Your state’s department of revenue has a rate lookup, or ask your accountant.</p></div>`;
+}
+// reads taxFields back: { tickets, merch } with blanks as 0; throws on a bad number
+export function readTax(form, { merch = true } = {}) {
+  const one = (k, label) => {
+    const v = String(form[`tax_${k}`]?.value ?? '').trim();
+    if (!v) return 0;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0 || n > TAX_MAX) throw new Error(`${label} has to be between 0% and ${TAX_MAX}%.`);
+    return taxRate(n);
+  };
+  return { tickets: one('tickets', 'Sales tax on tickets'), ...(merch ? { merch: one('merch', 'Sales tax on merch') } : {}) };
+}
+
 export function feeTable(kinds, brk) {
   return html`<div class="tblwrap"><table class="tbl fees"><thead><tr><th>Sale</th><th class="num">Nightdrive fee</th><th class="num">Example</th><th class="num">You get about</th></tr></thead><tbody>
     ${kinds.map(k => {

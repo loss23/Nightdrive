@@ -1,7 +1,7 @@
 // Door team: artists send a link; whoever opens it and signs in can check tickets in, and nothing else.
 // Also the shared scanner panel used by the artist's Check-in page and the door team's Scan page.
 import { html, $, $$, fmt, toast, busy, confirmBox, timeAgo, money, modal, raw } from '../ui.js';
-import { toMs, normalizeCode, doorPrice, MAX_TICKETS_PER_ORDER, tiersOf, tierLeft } from '../logic.js';
+import { toMs, normalizeCode, doorPrice, MAX_TICKETS_PER_ORDER, tiersOf, tierLeft, sellerTax, taxOn } from '../logic.js';
 import { qrSvg } from '../qr.js';
 import { empty, field, statusChip } from './parts.js';
 import * as offline from '../door-offline.js';
@@ -71,7 +71,7 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
         }
       };
       const collect = r => {
-        $('#result').innerHTML = String(html`<div class="verdict due"><b>Collect ${money(r.due)}</b>${r.fanName ? ` from ${r.fanName}` : ''}<span class="small">Reserved, pays at the door</span>
+        $('#result').innerHTML = String(html`<div class="verdict due"><b>Collect ${money(r.due)}</b>${r.fanName ? ` from ${r.fanName}` : ''}<span class="small">Reserved, pays at the door${r.tax ? `. Includes ${money(r.tax)} sales tax.` : ""}</span>
           <div class="row"><button class="btn sm" id="dueCash">Took cash</button><button class="btn ghost sm" id="dueCard">Card</button></div></div>`);
         navigator.vibrate?.([40, 60, 40]);
         $('#dueCash').onclick = e => busy(e.currentTarget, async () => {
@@ -83,20 +83,28 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
       };
       const sf = $('#sellf', root);
       if (sf) {
-        // the price at the door for the chosen ticket type
+        // the price at the door for the chosen ticket type, plus the seller's sales tax (the group's when the group is paid)
+        let tPct = 0;
         const unit = () => sf.tier ? Number(sf.tier.selectedOptions[0]?.dataset.price || 0) : doorPrice(cur);
-        sf.qty.onchange = () => { $('#sellTotal').textContent = unit() ? money(unit() * sf.qty.value) : 'Free'; };
-        if (sf.tier) { sf.tier.onchange = sf.qty.onchange; sf.qty.onchange(); }
+        const owed = qty => unit() * qty + taxOn(unit(), tPct) * qty;
+        sf.qty.onchange = () => { const q = Number(sf.qty.value); $('#sellTotal').innerHTML = unit() ? `${money(owed(q))}${tPct ? ` <span class="taxnote">incl. ${money(taxOn(unit(), tPct) * q)} tax</span>` : ''}` : 'Free'; };
+        sf.qty.onchange();
+        if (sf.tier) sf.tier.onchange = sf.qty.onchange;
+        (async () => {
+          const g = cur.hostGroup ? await ctx.api.getGroup(cur.hostGroup).catch(() => null) : null;
+          tPct = sellerTax(g?.payoutsReady ? g : await ctx.api.getArtist(cur.artistId).catch(() => null), 'tickets');
+          if (tPct && document.body.contains(sf)) sf.qty.onchange();
+        })();
         sf.onsubmit = e => {
           e.preventDefault();
           const qty = Number(sf.qty.value), how = e.submitter?.value;
           busy(e.submitter, async () => {
             const tier = sf.tier?.value || '';
             if (how === 'card') return payByCard({ qty, tier }, `${qty} ticket${qty > 1 ? 's' : ''}`);
-            if (unit() && !await confirmBox(`Took ${money(unit() * qty)} in cash for ${qty} ticket${qty > 1 ? 's' : ''}?`, 'Yes, sell')) return;
+            if (unit() && !await confirmBox(`Took ${money(owed(qty))} in cash for ${qty} ticket${qty > 1 ? 's' : ''}${tPct ? ', with tax' : ''}?`, 'Yes, sell')) return;
             let r;
             try { r = await ctx.api.doorSale({ showId: cur.id, qty, method: 'cash', tier }); }
-            catch (err) { if (!offline.isNetworkError(err)) throw err; offline.queueSale(cur.id, { qty, tier }); r = { total: unit() * qty, offline: true }; paintOff(); }
+            catch (err) { if (!offline.isNetworkError(err)) throw err; offline.queueSale(cur.id, { qty, tier }); r = { total: owed(qty), offline: true }; paintOff(); }
             verdict(true, `Sold ${qty} at the door: let them in`, `${r.total ? `${money(r.total)} cash` : ''}${r.offline ? `${r.total ? '. ' : ''}Saved on this phone; it’s recorded when there’s signal.` : ''}`);
             bump(qty);
             sf.qty.value = '1'; sf.qty.onchange();

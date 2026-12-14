@@ -1,6 +1,6 @@
 // Sign in, choosing roles, payouts setup, and demo-mode stand-ins for Stripe pages.
 import { html, $, $$, money, toast, busy, geocode, cityAutocomplete, placeFrom, raw, loader } from '../ui.js';
-import { field, feeTable } from './parts.js';
+import { field, feeTable, taxFields, readTax } from './parts.js';
 import { toMs } from '../logic.js';
 import { artistForm, wireArtistForm } from './artist-dash.js';
 import { studioForm, wireStudioForm } from './studio-dash.js';
@@ -197,7 +197,18 @@ export async function payouts(ctx, params) {
     <p class="hint">This one payout account covers your ${who} earnings.</p>
     <h2 class="h2">Fees</h2>
     ${feeTable([...(ctx.artist ? ['ticket', 'merch'] : []), ...(ctx.studio ? ['booking'] : [])], ctx.feeBreak)}
+    ${ctx.artist ? html`<h2 class="h2" id="tax">Sales tax</h2>
+      <form id="taxForm" class="card stack">${taxFields(ctx.artist.tax, { merch: ctx.artist.kind !== 'organizer' })}
+        <div class="row end"><button class="btn">Save sales tax</button></div></form>` : ''}
   </section>`);
+  $('#taxForm')?.addEventListener('submit', e => {
+    e.preventDefault();
+    busy(e.submitter, async () => {
+      const tax = readTax(e.target, { merch: ctx.artist.kind !== 'organizer' });
+      await ctx.api.saveArtist({ tax: { ...(ctx.artist.tax || {}), ...tax } }); await ctx.refresh();
+      toast(tax.tickets || tax.merch ? 'Sales tax saved. It’s added at checkout from now on.' : 'Sales tax turned off.', 'good');
+    });
+  });
   $('#go').onclick = e => busy(e.currentTarget, async () => { const r = await ctx.api.startPayouts(); location.href = r.url; });
 }
 

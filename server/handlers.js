@@ -284,6 +284,12 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (!r || r.off || r.artistId !== show.artistId || (r.showId && r.showId !== showId)) return null;
     return { ref: code, refName: String(r.name || '').slice(0, 60) };
   }
+  // the seller's sales tax rate on tickets: the group's when the group is paid, otherwise the host's
+  async function ticketTax(show, gAcct) {
+    return L.sellerTax(gAcct && show.hostGroup ? await get(`groups/${show.hostGroup}`) : await get(`artists/${show.artistId}`), 'tickets');
+  }
+  // the extra Checkout line for sales tax
+  const taxLine = (amount, pct) => ({ quantity: 1, price_data: { currency: 'usd', unit_amount: amount, product_data: { name: `Sales tax (${pct}%)` } } });
   async function ticketCheckout(user, data = {}) {
     let { showId, qty, tier: tierId = '' } = data;
     qty = Number(qty);
@@ -310,7 +316,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const r = L.ticketQuote(show, qty, now(), true, tierId, promo, user.uid);
       if (r.error) fail('failed-precondition', r.error);
       if (!r.unit) return { free: true, codes: await issueTickets({ showId, qty, unit: 0, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit, extra: refd }) };
-      return { reserved: true, due: r.total, codes: await issueTickets({ showId, qty, unit: 0, due: r.unit, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit, extra: refd }) };
+      const rPct = await ticketTax(show, show.hostGroup ? await groupAccount(show.hostGroup) : null), dueTax = L.taxOn(r.unit, rPct);
+      return { reserved: true, due: r.total, dueTax, codes: await issueTickets({ showId, qty, unit: 0, due: r.unit, dueTax, taxPct: rPct, user, paymentIntent: null, tier: r.tier, promo: r.promo, listUnit: r.listUnit, extra: refd }) };
     }
     const q = L.ticketQuote(show, qty, now(), false, tierId, promo, user.uid, data.pay);
     if (q.error) fail('failed-precondition', q.error);
@@ -322,15 +329,17 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
     if (show.hostGroup && !gAcct) fail('failed-precondition', `Tickets go on sale once ${show.hostName || 'the group'} finishes setting up payouts.`);
     const acct = gAcct || await sellerAccount(show.artistId);
+    const pct = await ticketTax(show, gAcct), ut = L.taxOn(q.unit, pct);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
-      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${q.tier.id === L.GA ? show.hostName || show.artistName : q.tier.name}${q.early ? ' (early bird)' : ''}${q.pwyc ? ' (pay what you can)' : ''}${gift ? ' (gift)' : ''}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}${q.promo ? ` · promo code ${q.promo}` : ''}` } } }],
+      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${q.tier.id === L.GA ? show.hostName || show.artistName : q.tier.name}${q.early ? ' (early bird)' : ''}${q.pwyc ? ' (pay what you can)' : ''}${gift ? ' (gift)' : ''}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}${q.promo ? ` · promo code ${q.promo}` : ''}` } } },
+        ...(ut ? [taxLine(ut * qty, pct)] : [])],
       payment_intent_data: {
         application_fee_amount: await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, q.total),
         metadata: { kind: 'ticket', showId },
       },
       customer_email: user.email || undefined,
-      metadata: { kind: 'ticket', showId, qty: String(qty), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), ...(refd ? { ref: refd.ref, refName: refd.refName } : {}), ...(gift ? { gift: '1', giftTo: gift.email, giftNote: gift.note } : {}), ...(q.pwyc ? { pwyc: String(q.min) } : {}), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
+      metadata: { kind: 'ticket', showId, qty: String(qty), ...(ut ? { tax: String(ut), taxPct: String(pct) } : {}), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), ...(refd ? { ref: refd.ref, refName: refd.refName } : {}), ...(gift ? { gift: '1', giftTo: gift.email, giftNote: gift.note } : {}), ...(q.pwyc ? { pwyc: String(q.min) } : {}), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
       success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${gift ? '&gift=1' : ''}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
     }, { stripeAccount: acct });
@@ -339,7 +348,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const sRef = db.doc(`checkoutStarts/${user.uid}_${showId}`), had = (await sRef.get()).data();
       await sRef.set({ uid: user.uid, showId, showTitle: show.title || '', at: now(), nudged: !!had?.nudged });
     } catch { /* never block a checkout on this */ }
-    return { url: session.url, value: q.total, contentIds: [showId], numItems: qty };
+    return { url: session.url, value: q.total, tax: ut * qty, contentIds: [showId], numItems: qty };
   }
 
   // Presales: before general sale, only followers (or people with the code) can buy; before the presale, nobody.
@@ -393,7 +402,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // due: owed at the door (pay-at-door reservations). door: sold at the door ({ by, method }), so already checked in.
   // tier: the ticket type ({ id, name, qty }); none for guest list and giveaway tickets. extra: more ticket fields.
   // early: sold at the early-bird price. promo: the promo code used. listUnit: the price before the promo.
-  async function issueTickets({ showId, qty, unit, user, paymentIntent, sessionId, stripeAccount, due = 0, door = null, tier = null, extra = null, noCap = false, early = false, promo = '', listUnit = null, hook = true }) {
+  async function issueTickets({ showId, qty, unit, user, paymentIntent, sessionId, stripeAccount, due = 0, tax = 0, dueTax = 0, taxPct = 0, door = null, tier = null, extra = null, noCap = false, early = false, promo = '', listUnit = null, hook = true }) {
     const showRef = db.doc(`shows/${showId}`), secRef = db.doc(`showSecrets/${showId}`);
     const codes = [];
     const ok = await db.runTransaction(async tx => {
@@ -422,6 +431,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
           showTitle: show.title, artistName: show.hostName || show.artistName, venue: show.venue, startsAt: show.startsAt, ages: show.ages || "",
           price: unit, status: door ? 'used' : 'valid', paymentIntent: paymentIntent || null, sessionId: sessionId || null, stripeAccount: stripeAccount || null, createdAt: ts(),
           ...(due ? { due, payAtDoor: true } : {}),
+          // sales tax per ticket, on top of the price (tax: paid; dueTax: to collect at the door)
+          ...(tax ? { tax, taxPct } : {}), ...(dueTax ? { dueTax, taxPct } : {}),
           ...(t ? { tier: t.id, tierName: t.name } : {}), ...(extra || {}),
           ...(early ? { early: true } : {}), ...(promo ? { promo } : {}), ...(listUnit != null && listUnit !== (due || unit) ? { listPrice: listUnit } : {}),
           ...(door ? { door: true, paidMethod: door.method, paidAt: ts(), usedAt: ts(), usedBy: door.by } : {}),
@@ -457,11 +468,13 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const artist = await get(`artists/${q.artistId}`), group = q.groupId ? await get(`groups/${q.groupId}`) : null;
     if (artist?.kind === 'organizer' && !gAcct) fail('failed-precondition', 'This item isn’t for sale.');
     const orderRef = db.collection('orders').doc();
-    await orderRef.set({ fanId: user.uid, fanName: user.name || '', artistId: q.artistId, artistName: (gAcct && group?.name) || artist?.name || '', ...(q.groupId ? { groupId: q.groupId, groupAdmins: group?.admins || [] } : {}), lines: q.lines, total: q.total, status: 'pending', createdAt: ts() });
+    // sales tax: the group's rate when the group is paid, otherwise the artist's
+    const pct = L.sellerTax(gAcct ? group : artist, 'merch'), tax = L.taxOn(q.total, pct);
+    await orderRef.set({ fanId: user.uid, fanName: user.name || '', artistId: q.artistId, artistName: (gAcct && group?.name) || artist?.name || '', ...(q.groupId ? { groupId: q.groupId, groupAdmins: group?.admins || [] } : {}), lines: q.lines, total: q.total, ...(tax ? { tax, taxPct: pct } : {}), status: 'pending', createdAt: ts() });
     try {
       const session = await stripe.checkout.sessions.create({
         mode: 'payment',
-        line_items: q.lines.map(l => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.unit, product_data: { name: l.size ? `${l.name} (${l.size})` : l.name } } })),
+        line_items: [...q.lines.map(l => ({ quantity: l.qty, price_data: { currency: 'usd', unit_amount: l.unit, product_data: { name: l.size ? `${l.name} (${l.size})` : l.name } } })), ...(tax ? [taxLine(tax, pct)] : [])],
         shipping_address_collection: { allowed_countries: ['US', 'CA'] },
         payment_intent_data: { application_fee_amount: await feeFor('merch', gAcct ? `group_${q.groupId}` : q.artistId, q.total), metadata: { kind: 'merch', orderId: orderRef.id } },
         customer_email: user.email || undefined,
@@ -470,7 +483,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         cancel_url: q.groupId ? `${appUrl}/#/group/${q.groupId}` : `${appUrl}/#/artist/${q.artistId}`,
       }, { stripeAccount: acct });
       await orderRef.update({ sessionId: session.id, stripeAccount: acct });
-      return { url: session.url, orderId: orderRef.id, value: q.total, contentIds: q.lines.map(l => l.merchId), numItems: q.lines.reduce((n, l) => n + l.qty, 0) };
+      return { url: session.url, orderId: orderRef.id, value: q.total, tax, contentIds: q.lines.map(l => l.merchId), numItems: q.lines.reduce((n, l) => n + l.qty, 0) };
     } catch (e) {
       await orderRef.update({ status: 'failed' });
       throw e;
@@ -542,9 +555,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   }
 
   async function ticketsPaid(o, account) {
-    const qty = Number(o.metadata.qty);
-    const unit = Math.round(o.amount_total / qty);
-    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : null, hook: false });
+    const qty = Number(o.metadata.qty), tax = Number(o.metadata.tax) || 0;
+    const unit = Math.round((o.amount_total - tax * qty) / qty);
+    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, tax, taxPct: Number(o.metadata.taxPct) || 0, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : null, hook: false });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     await db.doc(`checkoutStarts/${o.metadata.uid}_${o.metadata.showId}`).delete().catch(() => {});
     if (o.metadata.gift === '1') await makeGifts({ uid: o.metadata.uid, name: o.metadata.name }, codes, { email: o.metadata.giftTo || '', note: o.metadata.giftNote || '' }).catch(e => console.error('gift links', e));
@@ -635,8 +648,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (tk.status !== 'valid') return { ok: false, reason: 'This ticket was refunded.' };
       // pay-at-door reservation: collect first (cash here; card goes through doorSale)
       const owes = tk.due && !tk.paidAt;
-      if (owes && collect !== 'cash') return { ok: false, needsPay: true, due: tk.due, code, fanName: tk.fanName, reason: `Pay at the door: collect ${L.money(tk.due)}.` };
-      tx.update(tRef, { status: 'used', usedAt: ts(), usedBy: user.uid, ...(owes ? { price: tk.due, paidAt: ts(), paidMethod: 'cash' } : {}) });
+      const owed = (tk.due || 0) + (tk.dueTax || 0);
+      if (owes && collect !== 'cash') return { ok: false, needsPay: true, due: owed, tax: tk.dueTax || 0, code, fanName: tk.fanName, reason: `Pay at the door: collect ${L.money(owed)}${tk.dueTax ? ` (${L.money(tk.due)} + ${L.money(tk.dueTax)} tax)` : ''}.` };
+      tx.update(tRef, { status: 'used', usedAt: ts(), usedBy: user.uid, ...(owes ? { price: tk.due, paidAt: ts(), paidMethod: 'cash', ...(tk.dueTax ? { tax: tk.dueTax } : {}) } : {}) });
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1), ...(owes ? { doorCash: inc(tk.due) } : {}) });
       return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', paperNo: tk.paperNo || 0, checkedIn: (show.checkedIn || 0) + 1 };
     });
@@ -654,7 +668,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const show = await doorShow(user, showId);
     const rows = (await db.collection('tickets').where('showId', '==', showId).get()).docs.map(d => d.data())
       .filter(t => t.status !== 'refunded')
-      .map(t => ({ code: t.code, status: t.status, name: t.fanName || '', tier: t.tierName || '', vip: t.type === 'vip', giveaway: t.type === 'giveaway', guestOf: t.inviteLabel || '', due: t.due && !t.paidAt ? t.due : 0, ...(t.paperNo ? { paperNo: t.paperNo } : {}) }));
+      .map(t => ({ code: t.code, status: t.status, name: t.fanName || '', tier: t.tierName || '', vip: t.type === 'vip', giveaway: t.type === 'giveaway', guestOf: t.inviteLabel || '', due: t.due && !t.paidAt ? t.due + (t.dueTax || 0) : 0, ...(t.paperNo ? { paperNo: t.paperNo } : {}) }));
     return { showId, title: show.title, at: now(), tickets: rows };
   }
 
@@ -683,45 +697,47 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (q.error) fail('failed-precondition', q.error);
       unit = q.unit; total = q.total; tierId = q.tier.id;
     }
+    // sales tax on top, collected in cash too (the door screen shows the total to ask for)
+    const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
+    const pct = tk ? tk.taxPct || 0 : await ticketTax(show, gAcct), ut = tk ? tk.dueTax || 0 : L.taxOn(unit, pct), tax = ut * qty;
     if (method === 'cash' || !total) {
-      if (code) return checkIn(user, { code, showId, collect: 'cash' });
-      const codes = await issueTickets({ showId, qty, unit, user: { uid: '', name: total ? 'Walk-up (cash)' : 'Walk-up' }, door: { by: user.uid, method: total ? 'cash' : 'free' }, tier: { id: tierId } });
+      if (code) return { ...(await checkIn(user, { code, showId, collect: 'cash' })), total: total + tax, tax };
+      const codes = await issueTickets({ showId, qty, unit, tax: total ? ut : 0, taxPct: pct, user: { uid: '', name: total ? 'Walk-up (cash)' : 'Walk-up' }, door: { by: user.uid, method: total ? 'cash' : 'free' }, tier: { id: tierId } });
       if (!codes) fail('failed-precondition', 'Sold out.');
-      return { ok: true, codes, total, checkedIn: (show.checkedIn || 0) + qty };
+      return { ok: true, codes, total: total ? total + tax : 0, tax: total ? tax : 0, checkedIn: (show.checkedIn || 0) + qty };
     }
     if (method !== 'card') fail('invalid-argument', 'Choose cash or card.');
-    const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
     if (show.hostGroup && !gAcct) fail('failed-precondition', `Card sales start once ${show.hostName || 'the group'} finishes setting up payouts. Take cash for now.`);
     const acct = gAcct || await sellerAccount(show.artistId);
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
-      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: unit, product_data: { name: `${show.title} · at the door`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }],
+      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: unit, product_data: { name: `${show.title} · at the door`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}` } } }, ...(tax ? [taxLine(tax, pct)] : [])],
       payment_intent_data: { application_fee_amount: await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, total), metadata: { kind: 'door', showId } },
-      metadata: { kind: 'door', showId, qty: String(qty), code: code || '', tier: code ? '' : tierId, by: user.uid, m_no: '1' },
+      metadata: { kind: 'door', showId, qty: String(qty), ...(ut ? { tax: String(ut), taxPct: String(pct) } : {}), code: code || '', tier: code ? '' : tierId, by: user.uid, m_no: '1' },
       success_url: `${appUrl}/#/paid?kind=door&id=${showId}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
       expires_at: Math.floor(now() / 1000) + 30 * 60,
     }, { stripeAccount: acct });
     // a short link for the QR code the guest scans (Checkout links are too long for a quick scan)
-    await db.doc(`doorPay/${session.id}`).set({ url: session.url, showId, title: show.title, total, expiresAt: new Date(now() + 30 * 60e3) });
-    return { url: session.url, sessionId: session.id, total, payLink: `${appUrl}/#/pay/${session.id}` };
+    await db.doc(`doorPay/${session.id}`).set({ url: session.url, showId, title: show.title, total: total + tax, expiresAt: new Date(now() + 30 * 60e3) });
+    return { url: session.url, sessionId: session.id, total: total + tax, tax, payLink: `${appUrl}/#/pay/${session.id}` };
   }
   async function doorPaid(o, account) {
-    const m = o.metadata;
+    const m = o.metadata, tax = Number(m.tax) || 0;
     if (m.code) {
       const ref = db.doc(`tickets/${m.code}`);
       const ok = await db.runTransaction(async tx => {
         const t = await tx.get(ref);
         if (!t.exists || t.data().paidAt || t.data().status !== 'valid') return false;
-        tx.update(ref, { status: 'used', usedAt: ts(), usedBy: m.by, price: t.data().due, paidAt: ts(), paidMethod: 'card', paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account || null });
-        tx.update(db.doc(`shows/${m.showId}`), { checkedIn: inc(1), gross: inc(o.amount_total) });
+        tx.update(ref, { status: 'used', usedAt: ts(), usedBy: m.by, price: t.data().due, ...(tax ? { tax } : {}), paidAt: ts(), paidMethod: 'card', paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account || null });
+        tx.update(db.doc(`shows/${m.showId}`), { checkedIn: inc(1), gross: inc(o.amount_total - tax) });
         return true;
       });
       if (!ok) { await refund(o.payment_intent, account); return 'refunded'; }
       return [m.code];
     }
     const qty = Number(m.qty);
-    const codes = await issueTickets({ showId: m.showId, qty, unit: Math.round(o.amount_total / qty), user: { uid: '', name: 'Walk-up (card)' }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, door: { by: m.by, method: 'card' }, tier: { id: m.tier || L.GA } });
+    const codes = await issueTickets({ showId: m.showId, qty, unit: Math.round((o.amount_total - tax * qty) / qty), tax, taxPct: Number(m.taxPct) || 0, user: { uid: '', name: 'Walk-up (card)' }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, door: { by: m.by, method: 'card' }, tier: { id: m.tier || L.GA } });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     return codes;
   }

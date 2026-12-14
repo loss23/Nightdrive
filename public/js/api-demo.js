@@ -17,7 +17,8 @@ const rid = () => Math.random().toString(36).slice(2, 12);
 const stripe = {
   accounts: {
     create: async o => { const id = 'acct_' + rid(); db.put(`demo_accounts/${id}`, { ready: false, metadata: o.metadata || {} }); return { id }; },
-    retrieve: async id => ({ id, details_submitted: !!db.read(`demo_accounts/${id}`)?.ready, charges_enabled: !!db.read(`demo_accounts/${id}`)?.ready, metadata: {} }),
+    // accounts made here start unfinished; the seeded demo sellers' accounts (not in demo_accounts) are set up
+    retrieve: async id => { const d = db.read(`demo_accounts/${id}`), ready = d ? !!d.ready : true; return { id, details_submitted: ready, charges_enabled: ready, metadata: {} }; },
     createLoginLink: async () => ({ url: '#/payouts?dash=1' }),
   },
   accountLinks: { create: async o => ({ url: `#/demo-onboard/${o.account}` }) },

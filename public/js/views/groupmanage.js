@@ -3,7 +3,7 @@
 // Site admins can manage every group.
 import { html, $, $$, fmt, toast, busy, avatar, confirmBox, modal, shrinkImage, timeAgo } from '../ui.js';
 import { toMs } from '../logic.js';
-import { field, tabs, empty, feeTable } from './parts.js';
+import { field, tabs, empty, feeTable, taxFields, readTax } from './parts.js';
 import { groupSalesTab, messagesTab } from './sales.js';
 import { groupMediaTab } from './media.js';
 
@@ -118,6 +118,7 @@ async function profileTab(ctx, pane, g, params) {
         ${canPay ? html`<div class="row"><button type="button" class="btn ${g.payoutsReady ? 'ghost' : ''} sm" id="gpayGo">${g.payoutsReady ? 'Open Stripe dashboard' : 'Set up payouts'}</button>${params.payouts ? html`<button type="button" class="btn ghost sm" id="gpayCheck">Check status</button>` : ''}</div>` : html`<p class="small muted">Only ${ownerName} and people with the payouts role can change the payout account.</p>`}
         <details class="feebox"><summary>Fees on group sales</summary>${feeTable(['ticket', 'merch'], brk)}</details>
       </div>
+      <div class="paybox"><b>Sales tax</b>${taxFields(g.tax)}</div>
       <details class="shopconnect" ${g.shopify?.domain || params.shop ? 'open' : ''}><summary>Shopify store (optional)</summary>
         <p class="muted">Show the group’s Shopify products on its page${g.id === 'rmp' ? ' and the RMP site' : ''}. Checkout, shipping and returns happen on Shopify.</p>
         <div class="grid2">
@@ -149,7 +150,7 @@ async function profileTab(ctx, pane, g, params) {
     busy(e.submitter, async () => {
       const f = e.target, v = Object.fromEntries(new FormData(f));
       if (v.site && !/^https?:\/\//.test(v.site)) throw new Error('The website needs to start with https://');
-      const upd = { name: v.name.trim(), fullName: v.fullName.trim(), description: v.description.trim(), site: v.site.trim(), color: v.color };
+      const upd = { name: v.name.trim(), fullName: v.fullName.trim(), description: v.description.trim(), site: v.site.trim(), color: v.color, tax: readTax(f) };
       const { cleanDomain, checkSettings, testStore } = await import('../shopify.js');
       const shopify = { domain: cleanDomain(v.sdomain), token: v.stoken.trim(), collection: v.scollection.trim().toLowerCase() };
       if (shopify.domain || shopify.token) {
