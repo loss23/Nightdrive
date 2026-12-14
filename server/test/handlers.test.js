@@ -1834,3 +1834,58 @@ test('merch at the door: the door team sells the host’s merch for cash or card
   const when = new Date(Date.now());
   assert.equal((await h.taxReport(artist, { year: when.getFullYear() })).months[when.getMonth()].merch.tax, 750);
 });
+
+test('passes: one price for several shows, a ticket at each, one code that checks in once per show', async () => {
+  const { db, stripe, h } = setup();
+  db.put('artists/art1', { name: 'Nova', tax: { tickets: 10 } });
+  db.put('shows/s2', { artistId: 'art1', artistName: 'Nova', title: 'Two', venue: 'Hall', startsAt: NOW + 9 * 86400e3, price: 2000, capacity: 50, sold: 0 });
+  db.put('shows/x', { artistId: 'other', title: 'Not mine', venue: 'Hall', startsAt: NOW + 9 * 86400e3, price: 2000 });
+  await assert.rejects(h.savePass(fan, { name: 'P', price: 3000, showIds: ['s1', 's2'] }), /Only artists/);
+  await assert.rejects(h.savePass(artist, { name: 'P', price: 3000, showIds: ['s1'] }), /Pick 2/);
+  await assert.rejects(h.savePass(artist, { name: 'P', price: 3000, showIds: ['s1', 'x'] }), /your own shows/);
+  const { id } = await h.savePass(artist, { name: 'Spring run', price: 3001, showIds: ['s2', 's1'], qty: 10 });
+  const pass = db.read(`passes/${id}`);
+  assert.deepEqual(pass.showIds, ['s1', 's2']); assert.equal(pass.separate, 3500);
+  // buy 1: Checkout on the seller's account, the ticket fee on the pass price, tax on top
+  const r = await h.passCheckout(fan, { passId: id, qty: 1 });
+  assert.equal(r.tax, 300);
+  const ses = stripe.calls.sessions.at(-1);
+  assert.equal(ses._account, 'acct_art'); assert.equal(ses.payment_intent_data.application_fee_amount, 180);
+  await h.handleEvent(paid(ses));
+  await h.handleEvent(paid(ses, {}));
+  const mine = await h.myPasses(fan);
+  assert.equal(mine.length, 1); assert.equal(mine[0].shows.length, 2);
+  const code = mine[0].code;
+  assert.equal(db.read('shows/s1').sold, 1); assert.equal(db.read('shows/s2').sold, 1);
+  assert.equal(db.read('shows/s1').gross + db.read('shows/s2').gross, 3001);
+  assert.equal(db.read(`passes/${id}`).sold, 1);
+  // the pass code checks in once at each show
+  const a1 = await h.checkIn(artist, { code, showId: 's1' });
+  assert.equal(a1.ok, true); assert.equal(a1.pass, 'Spring run');
+  assert.equal((await h.checkIn(artist, { code, showId: 's1' })).reason, 'Already checked in.');
+  assert.equal((await h.checkIn(artist, { code, showId: 's2' })).ok, true);
+  db.put('shows/s9', { artistId: 'art1', artistName: 'Nova', title: 'Nine', venue: 'Hall', startsAt: NOW + 9 * 86400e3, price: 1000 });
+  assert.match((await h.checkIn(artist, { code, showId: 's9' })).reason, /isn’t for this show/);
+  // the door's offline list has the pass code too
+  assert.ok((await h.doorList(artist, { showId: 's1' })).tickets.some(t => t.code === code));
+  // tickets on a pass can't be sent alone
+  const tk = Object.values(Object.fromEntries([...db.store].filter(([k]) => k.startsWith('tickets/')))).find(t => t.passCode === code && t.showId === 's2');
+  await assert.rejects(h.transferTicket(fan, { code: tk.code }), /can’t be sent one at a time/);
+  // a second pass, then one show is cancelled: only that show's share comes back
+  await h.passCheckout(fan, { passId: id, qty: 1 });
+  await h.handleEvent(paid(stripe.calls.sessions.at(-1)));
+  const before = stripe.calls.refunds.length;
+  await h.cancelShow(artist, { showId: 's2' });
+  const rf = stripe.calls.refunds.slice(before);
+  assert.equal(rf.length, 2);
+  assert.ok(rf.every(x => x.amount === 1501 + 150));
+  // a full show refunds the whole pass
+  db.put('shows/s3', { artistId: 'art1', artistName: 'Nova', title: 'Three', venue: 'Hall', startsAt: NOW + 9 * 86400e3, price: 1000, capacity: 1, sold: 0 });
+  const p2 = await h.savePass(artist, { name: 'Two more', price: 1500, showIds: ['s1', 's3'] });
+  await h.passCheckout(fan, { passId: p2.id, qty: 1 });
+  const s3 = stripe.calls.sessions.at(-1);
+  db.put('shows/s3', { ...db.read('shows/s3'), sold: 1 });
+  await h.handleEvent(paid(s3));
+  assert.equal(stripe.calls.refunds.at(-1).payment_intent, 'pi_' + s3.id);
+  assert.equal(stripe.calls.refunds.at(-1).amount, undefined);
+});

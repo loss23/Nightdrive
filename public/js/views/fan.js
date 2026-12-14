@@ -43,7 +43,7 @@ export async function me(ctx, params) {
     const haveT = new Set(tickets.filter(t => t.status !== 'refunded').map(t => t.showId));
     const saved = myGoing.filter(g => g.status === 'interested' && toMs(g.startsAt) > Date.now() - 6 * 3600e3 && !haveT.has(g.showId)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
     const savedBand = saved.length ? html`<section class="savedshows"><h2 class="h2">Saved shows</h2><ul class="plain">${saved.map(g => html`<li class="row between wrap"><span><a href="#/show/${g.showId}"><b>${g.showTitle}</b></a><br><span class="small muted">${fmt.date(g.startsAt)}${g.venue ? ` at ${g.venue}` : ''}</span></span><span class="row"><a class="btn sm" href="#/show/${g.showId}">Get tickets</a><button class="btn ghost sm" data-unsave="${g.showId}">Remove</button></span></li>`)}</ul></section>` : '';
-    body = html`${waitBand}${nudge}<div class="row end calrow"><button class="btn ghost sm" data-mycal>Put my shows on my calendar</button></div>${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
+    body = html`${waitBand}${nudge}<div id="myPasses"></div><div class="row end calrow"><button class="btn ghost sm" data-mycal>Put my shows on my calendar</button></div>${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
       : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`)}${savedBand}`;
   }
@@ -129,6 +129,7 @@ export async function me(ctx, params) {
     busy(b, async () => { await ctx.api.cancelTransfer(b.dataset.untransfer); toast('The ticket is still yours.', 'good'); ctx.go(`#/me?tab=tickets&r=${Date.now()}`); });
   });
   if (unread && tab === 'tickets') toast(`${unread} new update${unread === 1 ? '' : 's'} in Updates.`);
+  if (tab === 'tickets') import('./passes.js').then(m => m.myPassesBand(ctx, $('#myPasses'))).catch(() => {});
   $$('.qrbtn').forEach(b => b.onclick = () => {
     const t = tickets.find(x => x.code === b.dataset.code);
     modal(html`<div class="qrbig">
@@ -169,6 +170,7 @@ export async function paid(ctx, params) {
   let msg = 'Payment received.', next = '#/me';
   if (kind === 'ticket') { msg = 'You’re going. Your tickets are in My stuff.'; next = '#/me?tab=tickets'; }
   if (kind === 'door') { msg = 'Paid. Show this screen at the door and head in.'; next = `#/show/${id}`; }
+  if (kind === 'pass') { msg = 'You have the pass. Its QR code is in My stuff, and it works at every show on it.'; next = '#/me?tab=tickets'; }
   if (kind === 'merch') { localStorage.removeItem('bl_cart'); msg = 'Order placed. The artist will ship it to the address you entered.'; next = '#/me?tab=merch'; }
   if (kind === 'booking') {
     msg = 'Deposit paid. Your session is booked.'; next = '#/dash?tab=sessions';

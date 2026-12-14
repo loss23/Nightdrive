@@ -2312,3 +2312,26 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
 .merchpay { align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .merchpay .total { margin: 0 auto 6px 4px; font-size: 32px; }
 .ms-what .chip { justify-self: start; }
+/* multi-show passes */
+.passbanner { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 10px 14px; margin: 8px 0 12px; border: 1px solid var(--cyan); border-radius: 12px; background: rgba(168, 117, 255, .08); color: var(--text); text-decoration: none; }
+.passbanner b { color: var(--cyan); }
+.passbanner span { color: var(--muted); font-size: 14px; }
+.passbanner:hover { background: rgba(168, 117, 255, .16); }
+.passpage .save { color: var(--good); font-weight: 700; }
+.passlist { display: grid; gap: 8px; margin: 18px 0; counter-reset: pshow; }
+.passshow { display: grid; grid-template-columns: 7.5em 1fr; gap: 12px; align-items: baseline; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.passshow .pdate { color: var(--gold); }
+.passshow .pwhat { display: grid; }
+.mypasses { margin: 0 0 18px; }
+.passcard { display: grid; grid-template-columns: 120px 1fr; gap: 16px; align-items: start; }
+.pc-qr { display: grid; gap: 6px; justify-items: center; }
+.pc-qr .qrbtn { width: 120px; background: #fff; border-radius: 10px; padding: 6px; border: 0; }
+.pc-qr .qrbtn svg { width: 100%; height: auto; display: block; }
+.passcard .h3 { font-weight: 800; font-size: 19px; }
+.passcard ul { display: grid; gap: 6px; margin-top: 8px; }
+.passrows { display: grid; gap: 10px; }
+.passrows li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.passrows p { margin: 4px 0 0; }
+.pickshows { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 40vh; overflow: auto; }
+@media (max-width: 520px) { .passcard { grid-template-columns: 96px 1fr; } .pc-qr .qrbtn { width: 96px; } .passshow { grid-template-columns: 1fr; gap: 2px; } }
+.pc-qr code { white-space: nowrap; font-size: 13px; letter-spacing: .04em; }

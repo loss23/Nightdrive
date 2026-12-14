@@ -774,6 +774,17 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
+    // Multi-show passes: public listings, written by the payment server (savePass). passHolds are the passes people
+    // bought (one code that checks in at each show), seen by the holder and the host.
+    match /passes/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /passHolds/{code} {
+      allow read: if signedIn() && (resource.data.fanId == request.auth.uid || resource.data.hostId == request.auth.uid);
+      allow write: if false;
+    }
+
     match /payments/{id} {
       allow read, write: if false;
     }

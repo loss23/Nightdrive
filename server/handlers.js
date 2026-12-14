@@ -515,6 +515,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (kind === 'ticket') return ticketsPaid(o, event.account);
       if (kind === 'door') return doorPaid(o, event.account);
       if (kind === 'merch') return merchPaid(o, event.account);
+      if (kind === 'pass') return passPaid(o, event.account);
       if (kind === 'print') return printPaid(o);
     }
   }
@@ -638,7 +639,15 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (!show) fail('not-found', 'Show not found.');
     if (show.artistId !== user.uid && !(await canScan(user.uid, show.artistId, showId)))
       fail('permission-denied', 'You’re not on the door team for this show. Ask the artist for a door link.');
-    const tRef = db.doc(`tickets/${code}`);
+    let tRef = db.doc(`tickets/${code}`), viaPass = '';
+    // a pass's QR: check in the pass's ticket for this show
+    if (!(await tRef.get()).exists) {
+      const ph = await get(`passHolds/${code}`);
+      if (ph) {
+        if (!ph.tickets?.[showId]) return { ok: false, reason: `This pass (${ph.passName}) isn’t for this show.` };
+        viaPass = ph.passName; code = ph.tickets[showId]; tRef = db.doc(`tickets/${code}`);
+      }
+    }
     const res = await db.runTransaction(async tx => {
       const t = await tx.get(tRef);
       if (!t.exists || t.data().showId !== showId) return { ok: false, reason: 'No ticket with that code for this show.' };
@@ -652,7 +661,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (owes && collect !== 'cash') return { ok: false, needsPay: true, due: owed, tax: tk.dueTax || 0, code, fanName: tk.fanName, reason: `Pay at the door: collect ${L.money(owed)}${tk.dueTax ? ` (${L.money(tk.due)} + ${L.money(tk.dueTax)} tax)` : ''}.` };
       tx.update(tRef, { status: 'used', usedAt: ts(), usedBy: user.uid, ...(owes ? { price: tk.due, paidAt: ts(), paidMethod: 'cash', ...(tk.dueTax ? { tax: tk.dueTax } : {}) } : {}) });
       tx.update(db.doc(`shows/${showId}`), { checkedIn: inc(1), ...(owes ? { doorCash: inc(tk.due) } : {}) });
-      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', paperNo: tk.paperNo || 0, checkedIn: (show.checkedIn || 0) + 1 };
+      return { ok: true, fanName: tk.fanName, code, vip: tk.type === 'vip', guestOf: tk.inviteLabel || '', tierName: tk.tierName || '', giveaway: tk.type === 'giveaway', paperNo: tk.paperNo || 0, pass: viaPass || tk.passName || '', checkedIn: (show.checkedIn || 0) + 1 };
     });
     if (res.ok) {
       const tk = await get(`tickets/${code}`);
@@ -668,7 +677,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const show = await doorShow(user, showId);
     const rows = (await db.collection('tickets').where('showId', '==', showId).get()).docs.map(d => d.data())
       .filter(t => t.status !== 'refunded')
-      .map(t => ({ code: t.code, status: t.status, name: t.fanName || '', tier: t.tierName || '', vip: t.type === 'vip', giveaway: t.type === 'giveaway', guestOf: t.inviteLabel || '', due: t.due && !t.paidAt ? t.due + (t.dueTax || 0) : 0, ...(t.paperNo ? { paperNo: t.paperNo } : {}) }));
+      .map(t => ({ code: t.code, status: t.status, name: t.fanName || '', tier: t.tierName || '', vip: t.type === 'vip', giveaway: t.type === 'giveaway', guestOf: t.inviteLabel || '', due: t.due && !t.paidAt ? t.due + (t.dueTax || 0) : 0, ...(t.paperNo ? { paperNo: t.paperNo } : {}), ...(t.passCode ? { pass: t.passName || 'Pass' } : {}) }));
+    // a pass's own code checks in its ticket for this show
+    for (const r of [...rows]) { const t = r.pass && (await get(`tickets/${r.code}`)); if (t?.passCode) rows.push({ ...r, code: t.passCode, of: r.code }); }
     return { showId, title: show.title, at: now(), tickets: rows };
   }
 
@@ -1052,12 +1063,138 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     for (const d of tickets.docs) {
       const t = d.data();
       if (t.status === 'refunded') continue;
-      if (t.paymentIntent && !refunded.has(t.paymentIntent)) { await refund(t.paymentIntent, t.stripeAccount || fallbackAcct); refunded.add(t.paymentIntent); }
+      // a pass covers other shows too: refund only this show's share of it
+      if (t.passCode && t.paymentIntent) { if (t.price) await refund(t.paymentIntent, t.stripeAccount || fallbackAcct, (t.price || 0) + (t.tax || 0)); }
+      else if (t.paymentIntent && !refunded.has(t.paymentIntent)) { await refund(t.paymentIntent, t.stripeAccount || fallbackAcct); refunded.add(t.paymentIntent); }
       await d.ref.update({ status: 'refunded' });
     }
     await notify(tickets.docs.map(d => d.data().fanId), { title: `Cancelled: ${show.title}`, body: 'The host cancelled this show. Paid tickets are being refunded to your card.', url: '/#/me', kind: 'cancel' });
     await deliver(show.artistId, 'event.cancelled', f => hookData({ ...show, id: showId, status: 'cancelled' }, f, { extra: { refunded_payments: refunded.size, tickets_refunded: tickets.size } }));
     return { refundedPayments: refunded.size, tickets: tickets.size };
+  }
+
+  // ---------- multi-show passes ----------
+  // A host bundles 2-20 of their upcoming shows into one pass (passes/{id}, written here). Buying one makes a ticket
+  // at each show (type 'pass', so each holds a spot and works on its own) and a pass code (passHolds/{code}) whose QR
+  // checks in once at each show. All or nothing: if a show is full when the payment lands, the pass is refunded.
+  const PASS_MAX_SHOWS = 20;
+  async function passShows(user, ids, hostGroup) {
+    ids = [...new Set((ids || []).map(String))];
+    if (ids.length < 2 || ids.length > PASS_MAX_SHOWS) fail('invalid-argument', `Pick 2 to ${PASS_MAX_SHOWS} shows.`);
+    const shows = [];
+    for (const id of ids) {
+      const sh = await get(`shows/${id}`);
+      if (!sh || sh.artistId !== user.uid) fail('permission-denied', 'A pass can only include your own shows.');
+      if (sh.status === 'cancelled') fail('failed-precondition', `${sh.title} was cancelled.`);
+      if (L.toMs(sh.startsAt) < now()) fail('failed-precondition', `${sh.title} already started.`);
+      if ((sh.hostGroup || '') !== (hostGroup || '')) fail('invalid-argument', hostGroup ? 'Every show on a group pass has to be hosted by the group.' : 'Group-hosted shows go on a group pass, not with your own shows.');
+      shows.push({ ...sh, id });
+    }
+    return shows.sort((a, b) => L.toMs(a.startsAt) - L.toMs(b.startsAt));
+  }
+  async function savePass(user, { id = '', name, desc = '', price, showIds, qty = 0, hostGroup = '', on = true } = {}) {
+    if (!await get(`artists/${user.uid}`)) fail('permission-denied', 'Only artists and event coordinators can sell passes.');
+    name = String(name || '').trim().slice(0, 80);
+    if (!name) fail('invalid-argument', 'Give the pass a name.');
+    price = Math.round(Number(price));
+    if (!(price >= 100 && price <= 200000)) fail('invalid-argument', 'The pass price has to be between $1 and $2,000.');
+    qty = Math.max(0, Math.min(100000, Math.floor(Number(qty) || 0)));
+    hostGroup = String(hostGroup || '');
+    if (hostGroup && !(await get(`artists/${user.uid}`))?.groups?.includes(hostGroup)) fail('permission-denied', 'You’re not in that group.');
+    const shows = await passShows(user, showIds, hostGroup);
+    const ref = id ? db.doc(`passes/${id}`) : db.collection('passes').doc();
+    const cur = id ? await get(`passes/${id}`) : null;
+    if (id && (!cur || cur.hostId !== user.uid)) fail('not-found', 'That pass doesn’t exist.');
+    if (cur?.sold && cur.showIds.some(x => !shows.find(sh => sh.id === x))) fail('failed-precondition', 'Passes have been sold, so shows can be added but not taken off.');
+    if (cur?.sold && qty && qty < cur.sold) fail('failed-precondition', `${cur.sold} passes are already sold.`);
+    const doc = { hostId: user.uid, hostName: shows[0].hostName || shows[0].artistName || '', hostGroup, name, desc: String(desc || '').trim().slice(0, 1000), price, qty,
+      showIds: shows.map(sh => sh.id), firstAt: L.toMs(shows[0].startsAt), lastAt: L.toMs(shows.at(-1).startsAt),
+      // what the shows cost one by one (for "save $X")
+      separate: shows.reduce((a, sh) => a + (L.tiersOf(sh)[0]?.price ?? sh.price ?? 0), 0), on: !!on, updatedAt: now() };
+    if (cur) await ref.update(doc); else await ref.set({ ...doc, sold: 0, createdAt: now() });
+    return { id: ref.id };
+  }
+  async function passCheckout(user, { passId, qty = 1 } = {}) {
+    const pass = passId && await get(`passes/${passId}`);
+    if (!pass || !pass.on) fail('not-found', 'That pass isn’t on sale.');
+    qty = Number(qty);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 4) fail('invalid-argument', 'Choose 1 to 4 passes.');
+    if (pass.firstAt < now()) fail('failed-precondition', 'The first show on this pass already started, so it isn’t on sale.');
+    if (pass.qty && (pass.sold || 0) + qty > pass.qty) fail('failed-precondition', pass.qty - (pass.sold || 0) > 0 ? `Only ${pass.qty - (pass.sold || 0)} left.` : 'Sold out.');
+    for (const id of pass.showIds) {
+      const sh = await get(`shows/${id}`);
+      if (!sh || sh.status === 'cancelled') fail('failed-precondition', 'A show on this pass was cancelled. The host needs to update the pass.');
+      const left = L.showLeft(sh, now(), user.uid);
+      if (left !== null && left < qty) fail('failed-precondition', `${sh.title} is ${left ? `down to ${left} spot${left === 1 ? '' : 's'}` : 'sold out'}, so the pass can’t be sold.`);
+    }
+    const gAcct = pass.hostGroup ? await groupAccount(pass.hostGroup) : null;
+    if (pass.hostGroup && !gAcct) fail('failed-precondition', 'Passes go on sale once the group finishes setting up payouts.');
+    const acct = gAcct || await sellerAccount(pass.hostId);
+    const pct = L.sellerTax(gAcct ? await get(`groups/${pass.hostGroup}`) : await get(`artists/${pass.hostId}`), 'tickets'), ut = L.taxOn(pass.price, pct);
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: pass.price, product_data: { name: `${pass.name} (pass)`, description: `${pass.showIds.length} shows, ${pass.hostName}` } } }, ...(ut ? [taxLine(ut * qty, pct)] : [])],
+      payment_intent_data: { application_fee_amount: await feeFor('ticket', gAcct ? `group_${pass.hostGroup}` : pass.hostId, pass.price * qty), metadata: { kind: 'pass', passId } },
+      customer_email: user.email || undefined,
+      metadata: { kind: 'pass', passId, qty: String(qty), uid: user.uid, name: (user.name || '').slice(0, 80), ...(ut ? { tax: String(ut), taxPct: String(pct) } : {}), m_no: '1' },
+      success_url: `${appUrl}/#/paid?kind=pass&id=${passId}${SID}`,
+      cancel_url: `${appUrl}/#/pass/${passId}`,
+    }, { stripeAccount: acct });
+    return { url: session.url, value: pass.price * qty, tax: ut * qty };
+  }
+  // split an amount across n shows: whole cents, the rest on the last one
+  const splitCents = (total, n) => Array.from({ length: n }, (_, i) => i < n - 1 ? Math.floor(total / n) : total - Math.floor(total / n) * (n - 1));
+  async function passPaid(o, account) {
+    const m = o.metadata, qty = Number(m.qty), unitTax = Number(m.tax) || 0;
+    const passRef = db.doc(`passes/${m.passId}`);
+    const made = await db.runTransaction(async tx => {
+      const ps = await tx.get(passRef);
+      if (!ps.exists) return null;
+      const pass = ps.data();
+      // the same payment twice makes the passes once
+      const dup = await tx.get(db.collection('passHolds').where('sessionId', '==', o.id));
+      if (!dup.empty) return dup.docs.map(d => d.id);
+      const refs = pass.showIds.map(id => db.doc(`shows/${id}`)), snaps = [];
+      for (const r of refs) snaps.push(await tx.get(r));
+      for (const sn of snaps) {
+        const sh = sn.data();
+        if (!sh || sh.status === 'cancelled') return null;
+        const left = L.showLeft(sh, now(), m.uid);
+        if (left !== null && left < qty) return null;
+      }
+      const prices = splitCents(pass.price, refs.length), taxes = splitCents(unitTax, refs.length), codes = [];
+      for (let k = 0; k < qty; k++) {
+        const pcode = L.ticketCode(rand), tickets = {};
+        snaps.forEach((sn, i) => {
+          const sh = sn.data(), code = L.ticketCode(rand);
+          tickets[refs[i].id] = code;
+          tx.create(db.doc(`tickets/${code}`), { code, showId: refs[i].id, artistId: sh.artistId, fanId: m.uid, fanName: m.name || '', showTitle: sh.title, artistName: sh.hostName || sh.artistName, venue: sh.venue, startsAt: sh.startsAt, ages: sh.ages || '',
+            price: prices[i], ...(taxes[i] ? { tax: taxes[i], taxPct: Number(m.taxPct) || 0 } : {}), status: 'valid', type: 'pass', passId: m.passId, passName: pass.name, passCode: pcode,
+            paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account || null, createdAt: ts() });
+        });
+        tx.create(db.doc(`passHolds/${pcode}`), { code: pcode, passId: m.passId, passName: pass.name, hostId: pass.hostId, fanId: m.uid, fanName: m.name || '', tickets, sessionId: o.id, paymentIntent: o.payment_intent, createdAt: ts() });
+        codes.push(pcode);
+      }
+      snaps.forEach((sn, i) => tx.update(refs[i], { sold: inc(qty), gross: inc(prices[i] * qty) }));
+      tx.update(passRef, { sold: inc(qty) });
+      return codes;
+    });
+    if (!made) { await refund(o.payment_intent, account); return 'refunded'; }
+    return made;
+  }
+  // the passes someone holds, with each show and its ticket's status
+  async function myPasses(user) {
+    const holds = (await db.collection('passHolds').where('fanId', '==', user.uid).get()).docs.map(d => d.data());
+    const out = [];
+    for (const h of holds) {
+      const shows = [];
+      for (const [sid, code] of Object.entries(h.tickets)) {
+        const [sh, t] = [await get(`shows/${sid}`), await get(`tickets/${code}`)];
+        shows.push({ id: sid, title: sh?.title || '', venue: sh?.venue || '', startsAt: L.toMs(sh?.startsAt), status: t?.status || 'refunded', cancelled: sh?.status === 'cancelled' });
+      }
+      out.push({ code: h.code, passId: h.passId, passName: h.passName, shows: shows.sort((a, b) => a.startsAt - b.startsAt) });
+    }
+    return out;
   }
 
   // ---------- rescheduling ----------
@@ -1813,6 +1950,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     code = L.normalizeCode(code);
     const tk = code && await get(`tickets/${code}`);
     if (!tk || tk.fanId !== user.uid) fail('not-found', 'That ticket isn’t yours.');
+    if (tk.passCode) fail('failed-precondition', 'Tickets on a pass can’t be sent one at a time.');
     if (tk.status !== 'valid') fail('failed-precondition', 'Only unused tickets can be sent.');
     const show = await get(`shows/${tk.showId}`);
     if (!show || show.status === 'cancelled' || L.toMs(show.startsAt) < now() - 3 * 3600e3) fail('failed-precondition', 'This show isn’t taking transfers.');
@@ -2849,5 +2987,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

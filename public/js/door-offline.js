@@ -22,10 +22,12 @@ export async function prepare(api, showId) {
   return { at: r.at, count: r.tickets.length };
 }
 
+// A pass's code and its ticket for this show are one entry: marking either marks both.
+const twins = (l, code) => { const t = l.tickets[code]; return [code, ...(t?.of ? [t.of] : []), ...Object.values(l.tickets).filter(x => x.of === code).map(x => x.code)]; };
 // After an online check-in, keep the saved copy in step so a second scan offline is caught.
 export function markUsed(showId, code) {
   const l = saved(showId);
-  if (l?.tickets[code]) { l.tickets[code].status = 'used'; l.tickets[code].due = 0; write(LK(showId), l); }
+  if (l?.tickets[code]) { for (const c of twins(l, code)) if (l.tickets[c]) { l.tickets[c].status = 'used'; l.tickets[c].due = 0; } write(LK(showId), l); }
 }
 
 // Checks a code against the saved list. Same shape as the server's checkIn answer, plus offline: true.
@@ -37,10 +39,10 @@ export function checkOffline(showId, code, collect = '') {
   if (t.status === 'used') return { ok: false, offline: true, reason: 'Already checked in.', fanName: t.name, vip: t.vip };
   if (t.status === 'void') return { ok: false, offline: true, reason: `This printed ticket was voided${t.paperNo ? ` (No. ${t.paperNo})` : ''}. Don’t let it in.` };
   if (t.due && collect !== 'cash') return { ok: false, offline: true, needsPay: true, due: t.due, code, fanName: t.name, reason: 'Pay at the door.' };
-  t.status = 'used'; t.due = 0;
+  for (const c of twins(l, code)) if (l.tickets[c]) { l.tickets[c].status = 'used'; l.tickets[c].due = 0; }
   write(LK(showId), l);
   write(QK(showId), [...queued(showId), { code, at: Date.now(), collect }]);
-  return { ok: true, offline: true, code, fanName: t.name, vip: t.vip, guestOf: t.guestOf, tierName: t.tier, giveaway: t.giveaway, paperNo: t.paperNo || 0 };
+  return { ok: true, offline: true, code, fanName: t.name, vip: t.vip, guestOf: t.guestOf, tierName: t.tier, giveaway: t.giveaway, paperNo: t.paperNo || 0, pass: t.pass || '' };
 }
 
 // Sends check-ins made offline. Returns { sent, conflicts: [{ code, name, reason }] }; anything that still

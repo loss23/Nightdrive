@@ -265,6 +265,7 @@ export async function show(ctx, params, id) {
           : html`<a class="sartist" href="#/artist/${s.artistId}">${s.artistName}</a>${rmpBadge(s.artistName)}${groupBadges(s.groups, ctx, s.artistName, true)}`}
         <h1 class="poster tight">${s.title}</h1>
         ${s.tourId ? html`<p class="tourtag"><a href="#/tour/${s.tourId}">Part of ${s.tourName || 'a tour'}: see every date</a></p>` : ''}
+        <div id="passBanner"></div>
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
         ${moved ? html`<div class="alert moved" id="movedNote"><b>New date.</b> This show moved from ${fmt.date(s.rescheduledFrom)}, ${fmt.time(s.rescheduledFrom)}. ${s.rescheduleNote || ''}
           ${canRefund.length ? html`<span class="row"><span>Tickets still work for the new date. Can’t make it? Get a refund until ${shortWhen(s.refundUntil)}.</span><button class="btn ghost sm" id="mvRefund">Get a refund</button></span>` : myT.length ? html`<span>Tickets still work for the new date.</span>` : ''}</div>` : ''}
@@ -368,6 +369,7 @@ export async function show(ctx, params, id) {
   interestedButton(ctx, $('#keen'), { ...s, id });
   $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));
   $('#calBtn')?.addEventListener('click', () => cal.addShow({ ...s, id }));
+  if (!past && s.status !== 'cancelled') import('./passes.js').then(m => m.showBanner(ctx, $('#passBanner'), id)).catch(() => {});
   // the host moves the date: everyone with a ticket is told and can get a refund
   const moveFlow = () => {
     const d0 = new Date(toMs(s.startsAt)), pad = n => String(n).padStart(2, '0');
