@@ -1969,3 +1969,21 @@ test('private shows: a password gates tickets for everyone but the host', async 
   const r = await h.checkout(fan, { kind: 'ticket', showId: 'p8', qty: 1 });
   assert.ok(r.codes?.length || r.free);
 });
+
+test('day sheet: the host writes it, the lineup and team read it and get told, others can’t', async () => {
+  const { db, h } = setup();
+  db.put('lineup/s1_a-kilo', { showId: 's1', artistId: 'a-kilo', artistName: 'Kilo', status: 'accepted' });
+  db.put('lineup/s1_a-maybe', { showId: 's1', artistId: 'a-maybe', artistName: 'Maybe', status: 'invited' });
+  const kilo = { uid: 'a-kilo', name: 'Kilo' };
+  await assert.rejects(h.saveDaySheet(kilo, { showId: 's1' }), /Only the host/);
+  const r = await h.saveDaySheet(artist, { showId: 's1', tell: true,
+    schedule: [{ at: NOW + 7200e3, what: 'Doors' }, { at: NOW + 3600e3, what: 'Load-in' }, { at: 0, what: 'skip' }],
+    contacts: [{ role: 'Sound', name: 'Ray', phone: '555-0100' }], notes: { parking: 'Lot behind the venue', wifi: 'NovaNet / pass123' } });
+  assert.equal(r.told, 1);
+  const d = await h.daySheet(kilo, { showId: 's1' });
+  assert.deepEqual(d.sheet.schedule.map(x => x.what), ['Load-in', 'Doors']);
+  assert.equal(d.sheet.notes.parking, 'Lot behind the venue');
+  assert.deepEqual(d.lineup.map(x => x.name), ['Kilo']);
+  await assert.rejects(h.daySheet({ uid: 'a-maybe', name: 'M' }, { showId: 's1' }), /for the host, the lineup/);
+  await assert.rejects(h.daySheet(fan, { showId: 's1' }), /for the host, the lineup/);
+});

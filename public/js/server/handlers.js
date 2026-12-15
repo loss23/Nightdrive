@@ -1290,6 +1290,49 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       .map(b => ({ tableId: b.tableId, tableName: b.tableName, name: b.name, party: b.party, price: b.price, codes: b.codes }));
   }
 
+  // ---------- day sheets ----------
+  // One page per show for everyone working it: the schedule (load-in, soundcheck, doors, sets), contacts, and notes.
+  // The host writes it (daySheets/{showId}); accepted lineup acts and the show's team read it.
+  async function sheetAccess(user, showId) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'Show not found.');
+    if (show.artistId === user.uid) return { show, host: true };
+    const lu = await get(`lineup/${showId}_${user.uid}`);
+    if (lu?.status === 'accepted' || await teamRole(user.uid, showId)) return { show, host: false };
+    fail('permission-denied', 'The day sheet is for the host, the lineup and the show’s team.');
+  }
+  const cut = (v, n) => String(v ?? '').trim().slice(0, n);
+  async function daySheet(user, { showId } = {}) {
+    const { show, host } = await sheetAccess(user, showId);
+    const sheet = await get(`daySheets/${showId}`);
+    const lineup = (await db.collection('lineup').where('showId', '==', showId).get()).docs.map(d => d.data()).filter(x => x.status === 'accepted').map(x => ({ id: x.artistId, name: x.artistName }));
+    return { host, sheet: sheet || null, lineup,
+      show: { id: showId, title: show.title, venue: show.venue, address: show.address || '', city: show.city || '', startsAt: L.toMs(show.startsAt), hostName: show.hostName || show.artistName || '',
+        setTimes: (show.setTimes || []).map(x => ({ name: x.name, at: L.toMs(x.at), end: L.toMs(x.end) })), otherArtists: show.otherArtists || [] } };
+  }
+  async function saveDaySheet(user, { showId, schedule = [], contacts = [], notes = {}, tell = false } = {}) {
+    const { show, host } = await sheetAccess(user, showId);
+    if (!host) fail('permission-denied', 'Only the host can change the day sheet.');
+    if (!Array.isArray(schedule) || schedule.length > 30 || !Array.isArray(contacts) || contacts.length > 12) fail('invalid-argument', 'Too many rows.');
+    const doc = {
+      showId, artistId: show.artistId,
+      schedule: schedule.map(r => ({ at: Number(r.at) || 0, what: cut(r.what, 80) })).filter(r => r.at && r.what).sort((a, b) => a.at - b.at),
+      contacts: contacts.map(c => ({ role: cut(c.role, 40), name: cut(c.name, 60), phone: cut(c.phone, 30) })).filter(c => c.name || c.phone),
+      notes: Object.fromEntries(['loadIn', 'parking', 'hospitality', 'wifi', 'other'].map(k => [k, cut(notes?.[k], 1000)])),
+      updatedAt: now(),
+    };
+    await db.doc(`daySheets/${showId}`).set(doc);
+    let told = 0;
+    if (tell) {
+      const lu = (await db.collection('lineup').where('showId', '==', showId).get()).docs.map(d => d.data()).filter(x => x.status === 'accepted').map(x => x.artistId);
+      const team = Object.keys((await get(`showTeams/${showId}`))?.members || {});
+      const to = [...new Set([...lu, ...team])].filter(u => u !== user.uid);
+      if (to.length) await notify(to, { title: `Day sheet: ${show.title}`, body: 'The host updated the schedule and details for the show.', url: `/#/daysheet/${showId}`, kind: 'lineup' });
+      told = to.length;
+    }
+    return { ok: true, told };
+  }
+
   // ---------- rescheduling ----------
   // The host moves a show to a new date and time. Tickets keep working for the new date; everyone holding one is
   // told, and anyone who got theirs before the move can get a refund on the show page until refundUntil
@@ -3081,5 +3124,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

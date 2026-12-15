@@ -66,7 +66,8 @@ async function lineup(ctx, s, canEdit) {
   const others = s.otherArtists || [];
   if (!canEdit && !accepted.length && !others.length) { box.remove(); return; }
   const host = s.hostGroup || s.hostKind === 'organizer' ? null : { id: s.artistId, name: s.artistName };
-  box.innerHTML = String(html`<h2 class="h2">Artists performing</h2>
+  const onBill = canEdit || accepted.some(l => l.artistId === ctx.user?.uid);
+  box.innerHTML = String(html`<div class="row between"><h2 class="h2">Artists performing</h2>${onBill ? html`<a class="btn ghost sm" href="#/daysheet/${s.id}">Day sheet</a>` : ''}</div>
     <ul class="performers">
       ${host ? html`<li><a href="#/artist/${host.id}">${host.name}</a><span class="ptag">Host</span></li>` : ''}
       ${accepted.map(l => html`<li><a href="#/artist/${l.artistId}">${l.artistName}</a>${canEdit ? html`<button class="linkish" data-rml="${l.id}" aria-label="Remove ${l.artistName}">Remove</button>` : ''}</li>`)}

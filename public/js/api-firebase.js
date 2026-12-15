@@ -400,6 +400,8 @@ export const api = {
   passesByHost: id => many(query(collection(db, 'passes'), where('hostId', '==', id))),
   tableCheckout: (showId, tableId, party, password = '') => call('tableCheckout')({ showId, tableId, party, password }),
   tableList: showId => call('tableList')({ showId }),
+  daySheet: showId => call('daySheet')({ showId }),
+  saveDaySheet: data => call('saveDaySheet')(data),
   passesForShow: showId => many(query(collection(db, 'passes'), where('showIds', 'array-contains', showId))),
   voidPaper: (batchId, codes = null) => call('voidPaper')({ batchId, codes }),
   updateShowDetails: guard((showId, patch) => updateDoc(doc(db, 'shows', showId), patch)),

@@ -21,6 +21,7 @@ import * as printTk from './views/print.js';
 import * as taxRep from './views/taxreport.js';
 import * as passes from './views/passes.js';
 import * as tablesV from './views/tables.js';
+import * as daySheetV from './views/daysheet.js';
 import * as recap from './views/recap.js';
 import * as legal from './views/legal.js';
 import { registerApp, installButton, canInstall, install } from './install.js';
@@ -123,6 +124,7 @@ const routes = [
   [/^\/tax-report$/, taxRep.page],
   [/^\/pass\/([A-Za-z0-9_-]+)$/, passes.page],
   [/^\/tables\/([A-Za-z0-9_-]+)$/, tablesV.editor],
+  [/^\/daysheet\/([A-Za-z0-9_-]+)$/, daySheetV.page],
   [/^\/recap\/([A-Za-z0-9_-]+)$/, recap.page],
   [/^\/spotlight$/, spotlight.page],
   [/^\/cities$/, places.cities],

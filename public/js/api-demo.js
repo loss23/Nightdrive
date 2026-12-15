@@ -322,6 +322,8 @@ export const api = {
   passesByHost: async id => all('passes', p => p.hostId === id),
   tableCheckout: s(async (showId, tableId, party, password = '') => server.tableCheckout(user(), { showId, tableId, party, password })),
   tableList: async showId => server.tableList(user(), { showId }),
+  daySheet: async showId => server.daySheet(user(), { showId }),
+  saveDaySheet: s(async data => server.saveDaySheet(user(), data)),
   passesForShow: async showId => all('passes', p => (p.showIds || []).includes(showId)),
   voidPaper: s(async (batchId, codes = null) => server.voidPaper(user(), { batchId, codes })),
   updateShowDetails: s(async (showId, patch) => { const cur = db.read(`shows/${showId}`); db.put(`shows/${showId}`, { ...cur, ...patch }); }),

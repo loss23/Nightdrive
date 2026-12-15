@@ -796,6 +796,10 @@ service cloud.firestore {
       allow read: if signedIn() && (resource.data.artistId == request.auth.uid || resource.data.uid == request.auth.uid);
       allow write: if false;
     }
+    // Day sheets: read and written through the payment server (host writes; lineup and team read)
+    match /daySheets/{showId} {
+      allow read, write: if false;
+    }
     match /passHolds/{code} {
       allow read: if signedIn() && (resource.data.fanId == request.auth.uid || resource.data.hostId == request.auth.uid);
       allow write: if false;
