@@ -80,7 +80,7 @@ export async function me(ctx, params) {
         <p class="muted">How Nightdrive looks on this device. You can also change it at the bottom of any page.</p>
         <div class="themes" role="radiogroup" aria-labelledby="lookH">${raw(themePicker('look'))}</div></section>
       <section class="card" aria-labelledby="langH"><h2 class="h2 flush" id="langH">Language</h2>
-        <p class="muted">Shows, tickets and your stuff in English or Spanish. Artists’ own words stay as they wrote them.</p>
+        <p class="muted">Nightdrive in English or Spanish, for fans and for hosts’ tools. What people write themselves stays as they wrote it.</p>
         <div class="row langpick" data-noi18n>${LANGS.map(([k, n]) => html`<button type="button" class="btn ${k === currentLang() ? '' : 'ghost'} sm" data-lang="${k}" lang="${k}" aria-pressed="${k === currentLang()}">${n}</button>`)}</div></section>
       <p class="small"><a href="#/bookings">Booking requests</a>: artists you’ve asked to book, and their answers.</p>
       <section class="card" aria-labelledby="pushH" id="pushCard"><h2 class="h2 flush" id="pushH">Notifications</h2>
