@@ -2113,3 +2113,28 @@ test('ticket designs: hosts style their show’s tickets', async () => {
   await h.saveTicketLook(artist, { showId: 's1', look: null });
   assert.equal(db.read('ticketLooks/s1'), undefined);
 });
+
+test('admin gift cards: make a batch to give away or sell in person, spend one, cancel one', async () => {
+  const { db, stripe, h } = setup();
+  db.put('admins/stu1', { name: 'Owner' });
+  await assert.rejects(h.makeGiftCards(fan, { amount: 2500, qty: 2 }), /admins/);
+  await assert.rejects(h.makeGiftCards(owner, { amount: 2500, qty: 0 }), /1 to 100/);
+  await assert.rejects(h.makeGiftCards(owner, { amount: 2500, kind: 'sold', soldFor: 3000 }), /more than/);
+  const b = await h.makeGiftCards(owner, { amount: 2500, qty: 3, kind: 'sold', soldFor: 2000, method: 'cash', label: 'Holiday market' });
+  assert.equal(b.cards.length, 3); assert.equal(new Set(b.codes).size, 3);
+  // not in the admin's own "bought" list
+  assert.equal((await h.myCredit(owner)).bought.length, 0);
+  // a fan adds one and spends it; the seller is paid from the site's balance (no charge to tie it to)
+  await h.redeemGift(fan, { code: b.codes[0] });
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1, useCredit: true });
+  const tr = stripe.calls.transfers.at(-1);
+  assert.equal(tr.amount, 1500 - 90); assert.equal(tr.source_transaction, undefined);
+  // cancel one that was never handed out; it stops working
+  await h.voidGift(owner, { code: b.codes[1] });
+  await assert.rejects(h.redeemGift(fan, { code: b.codes[1] }), /cancelled/);
+  await assert.rejects(h.voidGift(owner, { code: b.codes[0] }), /already added/);
+  const list = await h.giftBatches(owner);
+  assert.equal(list[0].used, 1); assert.equal(list[0].void, 1);
+  const adm = await h.giftAdmin(owner);
+  assert.equal(adm.inPerson, 5000); assert.equal(adm.collected, 4000); assert.equal(adm.sold, 0); // the cancelled one doesn't count
+});

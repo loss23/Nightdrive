@@ -376,28 +376,91 @@ async function membersTab(ctx, pane, params) {
 // Gift cards: Nightdrive sells them on its own Stripe account and pays sellers when credit is spent.
 // The site's balance has to cover those payments, so this shows what's outstanding next to what's available.
 async function giftsTab(ctx, pane) {
-  const draw = g => {
+  const KIND = { giveaway: 'Giveaway', sold: 'Sold in person' }, METHOD = { cash: 'cash', card: 'card', other: 'other' };
+  const draw = (g, batches) => {
     pane.innerHTML = String(html`<section class="card form">
       <h2 class="h2 flush">Gift cards</h2>
       <p class="muted">People buy Nightdrive credit from Nightdrive and spend it on tickets to any show. When credit is spent, Nightdrive keeps its usual fee and sends the rest to the seller from the site’s Stripe balance.</p>
       <p><b>${g.on ? 'On sale.' : 'Not on sale.'}</b> ${g.on ? 'Anyone can buy gift cards on the Gift cards page.' : 'Codes already sold can still be added and spent.'}</p>
       <div class="row"><button class="btn ${g.on ? 'ghost' : ''}" id="gToggle">${g.on ? 'Stop selling gift cards' : 'Start selling gift cards'}</button></div>
     </section>
+    <form class="card form stack" id="gMake">
+      <h2 class="h2 flush">Make gift cards</h2>
+      <p class="muted">For giveaways, or to sell in person at a show or a market. You get the codes to print or hand out. These work even when online sales are off.</p>
+      <fieldset class="gamts"><legend class="lbl">What they’re for</legend>
+        <label class="gamt"><input type="radio" name="kind" value="giveaway" checked><span>Giveaway</span></label>
+        <label class="gamt"><input type="radio" name="kind" value="sold"><span>Sold in person</span></label></fieldset>
+      <div class="grid2">
+        <label class="field"><span class="lbl">Each card is worth ($)</span><input name="amount" type="number" inputmode="numeric" min="5" max="500" step="1" value="25" required></label>
+        <label class="field"><span class="lbl">How many</span><input name="qty" type="number" inputmode="numeric" min="1" max="100" value="1" required></label>
+      </div>
+      <div class="grid2" id="gSoldBox" hidden>
+        <label class="field"><span class="lbl">Price each ($)</span><input name="soldFor" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Same as the card"><span class="hint">Lower for a deal, like $20 for a $25 card.</span></label>
+        <label class="field"><span class="lbl">Paid with</span><select name="method"><option value="cash">Cash</option><option value="card">Card reader</option><option value="other">Something else</option></select></label>
+      </div>
+      <label class="field"><span class="lbl">Label (only admins see it)</span><input name="label" maxlength="60" placeholder="Holiday market, radio giveaway…"></label>
+      <div class="grid2">
+        <label class="field"><span class="lbl">For (optional, printed on the card)</span><input name="toName" maxlength="60" placeholder="A winner’s name"></label>
+        <label class="field"><span class="lbl">Note (optional, printed on the card)</span><input name="note" maxlength="140" placeholder="Thanks for coming out."></label>
+      </div>
+      <p class="small muted" id="gCost"></p>
+      <button class="btn" id="gMakeBtn">Make gift cards</button>
+    </form>
+    ${batches.length ? html`<section class="card"><h2 class="h2 flush">Gift cards made by admins</h2>
+      <ul class="plain gbatches">${batches.map(b => html`<li>
+        <div><b>${b.qty} × ${money(b.amount)}</b> · ${KIND[b.kind]}${b.kind === 'sold' ? html` for ${money(b.soldFor || 0)} each, ${METHOD[b.method] || 'other'}` : ''}${b.label ? html` · ${b.label}` : ''}
+          <br><span class="small muted">${fmt.date(b.at)}${b.byName ? `, by ${b.byName}` : ''}. ${b.used} added to someone’s credit${b.void ? `, ${b.void} cancelled` : ''}.</span></div>
+        <div class="row"><a class="btn sm" href="#/gift-cards/print?batch=${b.id}">Print</a><button class="btn ghost sm" type="button" data-codes="${b.id}">Codes</button></div>
+        <div class="gb-codes" id="codes-${b.id}" hidden></div></li>`)}</ul></section>` : ''}
     <section class="card">
       <h2 class="h2 flush">Money held for credit</h2>
       <ul class="plain kv">
-        <li><span>Gift cards sold</span><b>${money(g.sold)} (${g.cards})</b></li>
-        <li><span>Sold, not added to anyone’s credit yet</span><b>${money(g.unredeemed)}</b></li>
+        <li><span>Gift cards sold online</span><b>${money(g.sold)} (${g.cards})</b></li>
+        <li><span>Given away by admins</span><b>${money(g.given || 0)}</b></li>
+        <li><span>Sold in person (worth / collected)</span><b>${money(g.inPerson || 0)} / ${money(g.collected || 0)}</b></li>
+        <li><span>Not added to anyone’s credit yet</span><b>${money(g.unredeemed)}</b></li>
         <li><span>Credit people have now</span><b>${money(g.balances)}</b></li>
         <li><span>Owed to sellers, waiting</span><b class="${g.waiting.length ? 'bad' : ''}">${money(g.waiting.reduce((a, w) => a + w.owed, 0))}</b></li>
         <li><span>Site’s available Stripe balance</span><b>${g.available == null ? 'Unknown' : money(g.available)}</b></li>
       </ul>
-      <p class="small muted">Credit that hasn’t been spent yet (${money(g.unredeemed + g.balances)}) will be paid out to sellers later. With automatic daily payouts, gift card money goes to the bank and the balance may not cover those payments. In Stripe, you can keep a minimum balance under Settings, Payouts.</p>
+      <p class="small muted">Credit that hasn’t been spent yet (${money(g.unredeemed + g.balances)}) will be paid out to sellers later. Cards made here have no online payment behind them: when they’re spent, sellers are paid from the site’s Stripe balance, so money collected in person has to get there too. With automatic daily payouts, the balance may not cover those payments. In Stripe, you can keep a minimum balance under Settings, Payouts.</p>
       ${g.waiting.length ? html`<h3 class="h3">Waiting to be paid</h3><ul class="plain">${g.waiting.map(w => html`<li><b>${money(w.owed)}</b> · ${w.title || 'Tickets'} <span class="small muted">${fmt.date(w.at)}, tried ${w.tries}×${w.error ? `: ${w.error}` : ''}</span></li>`)}</ul>
         <div class="row"><button class="btn" id="gRetry">Try these payments again</button></div>` : ''}
     </section>`);
-    $('#gToggle').onclick = e => busy(e.currentTarget, async () => { draw(await ctx.api.setGiftCards(!g.on)); toast(g.on ? 'Gift cards are off sale.' : 'Gift cards are on sale.', 'good'); });
-    $('#gRetry')?.addEventListener('click', e => busy(e.currentTarget, async () => { const n = await ctx.api.retryCredit(); draw(n); toast(n.waiting.length ? `${n.waiting.length} still waiting.` : 'All paid.', n.waiting.length ? 'bad' : 'good'); }));
+    const reload = async () => draw(await ctx.api.giftAdmin(), await ctx.api.giftBatches());
+    $('#gToggle').onclick = e => busy(e.currentTarget, async () => { await ctx.api.setGiftCards(!g.on); await reload(); toast(g.on ? 'Gift cards are off sale.' : 'Gift cards are on sale.', 'good'); });
+    $('#gRetry')?.addEventListener('click', e => busy(e.currentTarget, async () => { const n = await ctx.api.retryCredit(); await reload(); toast(n.waiting.length ? `${n.waiting.length} still waiting.` : 'All paid.', n.waiting.length ? 'bad' : 'good'); }));
+    const f = $('#gMake');
+    const sum = () => {
+      const sold = f.kind.value === 'sold', amt = Math.round(Number(f.amount.value) * 100) || 0, n = Math.round(Number(f.qty.value)) || 0;
+      $('#gSoldBox').hidden = !sold;
+      const price = sold ? (f.soldFor.value === '' ? amt : Math.round(Number(f.soldFor.value) * 100)) : 0;
+      $('#gCost').textContent = n && amt ? `${n} card${n === 1 ? '' : 's'}, ${money(n * amt)} of credit in all.${sold ? ` You collect ${money(n * price)}.` : ' Nightdrive covers what’s spent.'}` : '';
+      $('#gMakeBtn').textContent = n > 1 ? `Make ${n} gift cards` : 'Make gift card';
+    };
+    f.addEventListener('input', sum); f.addEventListener('change', sum); sum();
+    f.onsubmit = e => {
+      e.preventDefault();
+      const sold = f.kind.value === 'sold', amount = Math.round(Number(f.amount.value) * 100);
+      busy(e.submitter, async () => {
+        const b = await ctx.api.makeGiftCards({ amount, qty: Number(f.qty.value), kind: f.kind.value, label: f.label.value, toName: f.toName.value, note: f.note.value,
+          ...(sold ? { soldFor: f.soldFor.value === '' ? amount : Math.round(Number(f.soldFor.value) * 100), method: f.method.value } : {}) });
+        toast(`${b.qty} gift card${b.qty === 1 ? '' : 's'} made.`, 'good');
+        ctx.go(`#/gift-cards/print?batch=${b.id}`);
+      });
+    };
+    $$('[data-codes]').forEach(btn => btn.onclick = () => busy(btn, async () => {
+      const box = $(`#codes-${btn.dataset.codes}`);
+      if (!box.hidden) { box.hidden = true; return; }
+      const b = await ctx.api.giftBatch(btn.dataset.codes);
+      box.innerHTML = String(html`<ul class="plain">${b.cards.map(c => html`<li class="row between"><code>${c.code}</code><span class="row">${c.status === 'redeemed' ? html`<span class="chip used">Added</span>` : c.status === 'void' ? html`<span class="chip cancelled">Cancelled</span>` : html`<span class="chip valid">Not used</span><button class="linkish small" type="button" data-cp="${c.code}">Copy</button><button class="linkish small" type="button" data-void="${c.code}">Cancel</button>`}</span></li>`)}</ul>`);
+      box.hidden = false;
+      $$('[data-cp]', box).forEach(x => x.onclick = () => navigator.clipboard.writeText(x.dataset.cp).then(() => toast('Code copied.', 'good'), () => toast(x.dataset.cp)));
+      $$('[data-void]', box).forEach(x => x.onclick = async () => {
+        if (!await confirmBox(`Cancel ${x.dataset.void}? It stops working right away. Only do this for a card nobody has.`, 'Cancel this card')) return;
+        busy(x, async () => { await ctx.api.voidGift(x.dataset.void); toast('Cancelled.', 'good'); await reload(); });
+      });
+    }));
   };
-  draw(await ctx.api.giftAdmin());
+  draw(await ctx.api.giftAdmin(), await ctx.api.giftBatches());
 }

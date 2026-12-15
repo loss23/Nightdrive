@@ -2584,7 +2584,7 @@ html.kiosk-on body { padding: 0 !important; }
 .gp-fine { font-size: .95em; color: #5e5275; margin: 0; }
 .gp-cutrow { display: flex; align-items: center; gap: 1.6em; align-self: start; }
 .gp-scissors { font-size: 1.6em; color: #8a7fa3; }
-.gp-wallet { width: 23.4em; height: 14.75em; flex: none; border-radius: 1em; padding: 1.4em 1.6em; display: grid; align-content: space-between; color: #fff; outline: .12em dashed #8a7fa3; outline-offset: .5em;
+.gp-wallet { width: 23.4em; height: 14.75em; flex: none; border-radius: 1em; padding: 1.3em 1.5em; display: grid; grid-template-columns: 1fr 7.4em; grid-template-rows: 1fr auto auto; column-gap: 1em; align-content: space-between; color: #fff; outline: .12em dashed #8a7fa3; outline-offset: .5em;
   background: radial-gradient(130% 110% at 85% 120%, #ff9a3d 0%, #ff4fa3 34%, #5b1a8c 66%, #160726 100%); }
 .gp-wallet .gc-brand { font-size: 1.2em; }
 .gp-wamt { font-family: var(--display); font-size: 3.4em; line-height: 1; }
@@ -2604,3 +2604,25 @@ html.kiosk-on body { padding: 0 !important; }
   html.printing-gift body, html.printing-gift main { min-height: 0 !important; height: auto !important; padding: 0 !important; margin: 0 !important; }
   html.printing-gift .giftprint { margin: 0 !important; padding: 0 !important; }
 }
+
+.gp-wtop { display: grid; align-content: start; gap: .1em; }
+.gp-wfor { font-weight: 700; font-size: 1.05em; }
+.gp-wqr { grid-column: 2; grid-row: 1 / span 3; align-self: center; background: #fff; border-radius: .5em; padding: .35em; }
+.gp-wqr svg { display: block; width: 100%; height: auto; }
+.gp-wallet code { grid-column: 1; }
+.gp-wurl { grid-column: 1; font-size: .78em; }
+.gp-wsheet { grid-template-rows: 1fr auto; gap: 1.6em; }
+.gp-wgrid { display: grid; grid-template-columns: repeat(2, 23.4em); grid-auto-rows: 14.75em; gap: 1.6em 2.4em; justify-content: center; align-content: start; padding-top: .6em; }
+#gpOut { display: grid; gap: 24px; }
+.gp-tools .gamts { margin: 4px 0; }
+.gbatches { display: grid; gap: 12px; }
+.gbatches > li { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.gbatches > li:first-child { border-top: 0; padding-top: 0; }
+.gb-codes li { padding: 4px 0; }
+@media print {
+  html.printing-gift #gpOut { display: block; }
+  html.printing-gift .gp-sheet { break-after: page; }
+  html.printing-gift .gp-sheet:last-child { break-after: auto; }
+}
+.gp-wallet { grid-template-columns: 1fr 6.6em; }
+.gp-wallet code { white-space: nowrap; font-size: .82em; letter-spacing: .03em; padding: .15em .4em; justify-self: start; }

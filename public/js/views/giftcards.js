@@ -104,15 +104,28 @@ export async function page(ctx, params) {
 // and a wallet-size card to cut out. Only the buyer can open it (their codes come from their own account).
 export async function printPage(ctx, params) {
   if (!ctx.requireUser()) return;
-  const c = await ctx.api.myCredit().catch(() => ({ bought: [] }));
+  // one card the person bought (?code=), or a batch an admin made (?batch=)
+  let cards = [], batch = null;
+  if (params.batch) {
+    batch = await ctx.api.giftBatch(params.batch).catch(() => null);
+    cards = (batch?.cards || []).filter(g => g.status === 'paid');
+  } else {
+    const c = await ctx.api.myCredit().catch(() => ({ bought: [] }));
+    const g = c.bought.find(x => x.code === cleanGiftCode(params.code || ''));
+    if (g) cards = [g];
+  }
   if (ctx.stale()) return;
-  const g = c.bought.find(x => x.code === cleanGiftCode(params.code || ''));
-  if (!g) { ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster tight">Print a gift card</h1><p>That isn’t one of the gift cards you bought.</p><a class="btn" href="#/gift-cards">Your gift cards</a></section>`); return; }
+  if (!cards.length) {
+    ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster tight">Print a gift card</h1><p>${batch ? 'Every card in this batch was used or cancelled.' : params.batch ? 'Only site admins can print these.' : 'That isn’t one of the gift cards you bought.'}</p><a class="btn" href="${params.batch ? '#/admin?tab=gifts' : '#/gift-cards'}">${params.batch ? 'Back to admin' : 'Your gift cards'}</a></section>`);
+    return;
+  }
   const { qrSvg } = await import('../qr.js');
-  const url = linkFor(g.code);
-  let ink = false;
+  let ink = false, layout = batch && cards.length > 1 ? 'wallet' : 'page';
   try { ink = localStorage.getItem('nd_gift_ink') === '1'; } catch {}
-  const sheet = () => html`<div class="gp-sheet ${ink ? 'ink' : ''}">
+  const qr = g => raw(qrSvg(linkFor(g.code), { label: 'Scan to add this gift card' }));
+  const wallet = g => html`<div class="gp-wallet"><div class="gp-wtop"><span class="gc-brand">Nightdrive</span><span class="gp-wamt">${money(g.amount)}</span>${g.toName ? html`<span class="gp-wfor">For ${g.toName}</span>` : ''}</div>
+    <div class="gp-wqr">${qr(g)}</div><code>${g.code}</code><span class="gp-wurl">Scan, or add it at nightdrive.life · Gift cards</span></div>`;
+  const page = g => html`<div class="gp-sheet ${ink ? 'ink' : ''}">
     <div class="gp-front">
       <span class="gc-brand">Nightdrive</span>
       <span class="gp-amt">${money(g.amount)}</span>
@@ -121,28 +134,44 @@ export async function printPage(ctx, params) {
       ${g.note ? html`<p class="gp-note">${g.note}</p>` : ''}
     </div>
     <div class="gp-how">
-      <div class="gp-qr">${raw(qrSvg(url, { label: 'Scan to add this gift card' }))}</div>
+      <div class="gp-qr">${qr(g)}</div>
       <div><h2>How to use it</h2>
         <ol><li>Scan the code, or go to <b>nightdrive.life</b> and open Gift cards.</li><li>Sign in and add this code: <code class="gp-code">${g.code}</code></li><li>Pick any show. At checkout, use your Nightdrive credit.</li></ol>
         <p class="gp-fine">Good for tickets to any show on Nightdrive. It doesn’t expire. Can’t be exchanged for cash unless the law requires it. Keep the code private: anyone who has it can add it.</p></div>
     </div>
-    <div class="gp-cutrow"><span class="gp-scissors" aria-hidden="true">✂</span>
-      <div class="gp-wallet"><span class="gc-brand">Nightdrive</span><span class="gp-wamt">${money(g.amount)}</span><code>${g.code}</code><span class="gp-wurl">nightdrive.life · Gift cards</span></div>
+    <div class="gp-cutrow"><span class="gp-scissors" aria-hidden="true">✂</span>${wallet(g)}
       <p class="gp-fine">Cut along the dashed line for a card that fits a wallet.</p></div>
   </div>`;
+  // 8 wallet cards to a sheet, with the rules once at the bottom
+  const walletPages = () => Array.from({ length: Math.ceil(cards.length / 8) }, (_, p) => html`<div class="gp-sheet gp-wsheet ${ink ? 'ink' : ''}">
+    <div class="gp-wgrid">${cards.slice(p * 8, p * 8 + 8).map(wallet)}</div>
+    <p class="gp-fine">Cut along the dashed lines. Good for tickets to any show on Nightdrive. Doesn’t expire. Can’t be exchanged for cash unless the law requires it. Anyone who has a code can add it.</p></div>`);
+  const out = () => layout === 'wallet' ? walletPages() : cards.map(page);
+  const pages = () => layout === 'wallet' ? Math.ceil(cards.length / 8) : cards.length;
   ctx.main.innerHTML = String(html`<section class="page giftprint">
     <div class="noprint gp-tools">
-      <a class="linkish" href="#/gift-cards">Back to gift cards</a>
-      <h1 class="poster tight">Print a gift card</h1>
-      ${g.used ? html`<p class="note">This gift card was already used, so the code won’t work again.</p>` : ''}
-      <p class="muted">Prints on one letter-size page. Hand over the top, and cut out the small card for a wallet.</p>
+      <a class="linkish" href="${batch ? '#/admin?tab=gifts' : '#/gift-cards'}">${batch ? 'Back to admin' : 'Back to gift cards'}</a>
+      <h1 class="poster tight">${cards.length > 1 ? `Print ${cards.length} gift cards` : 'Print a gift card'}</h1>
+      ${cards[0].used ? html`<p class="note">This gift card was already used, so the code won’t work again.</p>` : ''}
+      ${batch && batch.cards.length > cards.length ? html`<p class="small muted">${batch.cards.length - cards.length} used or cancelled card${batch.cards.length - cards.length === 1 ? ' is' : 's are'} left out.</p>` : ''}
+      ${cards.length > 1 ? html`<fieldset class="gamts"><legend class="lbl">Layout</legend>
+        <label class="gamt"><input type="radio" name="gpLayout" value="wallet" ${layout === 'wallet' ? 'checked' : ''}><span>Wallet cards, 8 a page</span></label>
+        <label class="gamt"><input type="radio" name="gpLayout" value="page" ${layout === 'page' ? 'checked' : ''}><span>A full page each</span></label></fieldset>` : ''}
+      <p class="muted" id="gpWhat"></p>
       <label class="check"><input type="checkbox" id="gpInk" ${ink ? 'checked' : ''}> Save ink: white background, colored lines</label>
       <div class="row"><button class="btn" id="gpPrint" type="button">Print</button></div>
       <p class="hint">In the print window, turn on “Background graphics” to get the colors.</p>
     </div>
-    <div id="gpOut">${sheet()}</div>
+    <div id="gpOut"></div>
   </section>`);
-  $('#gpInk').onchange = e => { ink = e.target.checked; try { localStorage.setItem('nd_gift_ink', ink ? '1' : '0'); } catch {} $('#gpOut').innerHTML = String(sheet()); };
+  const paint = () => {
+    $('#gpOut').innerHTML = String(html`${out()}`);
+    const n = pages();
+    $('#gpWhat').textContent = layout === 'wallet' ? `${n} letter-size page${n === 1 ? '' : 's'}. Cut along the dashed lines.` : `${n === 1 ? 'One letter-size page' : `${n} letter-size pages, one per card`}. Hand over the top, and cut out the small card for a wallet.`;
+  };
+  paint();
+  $$('[name=gpLayout]').forEach(r => r.onchange = () => { layout = r.value; paint(); });
+  $('#gpInk').onchange = e => { ink = e.target.checked; try { localStorage.setItem('nd_gift_ink', ink ? '1' : '0'); } catch {} paint(); };
   $('#gpPrint').onclick = () => { document.documentElement.classList.add('printing-gift'); window.addEventListener('afterprint', () => document.documentElement.classList.remove('printing-gift'), { once: true }); (document.fonts?.ready || Promise.resolve()).then(() => setTimeout(() => window.print(), 60)); };
   window.addEventListener('hashchange', () => document.documentElement.classList.remove('printing-gift'), { once: true });
 }

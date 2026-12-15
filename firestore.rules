@@ -818,6 +818,9 @@ service cloud.firestore {
       allow read: if isMe(uid);
       allow write: if false;
     }
+    match /giftBatches/{id} {
+      allow read, write: if false;
+    }
     match /creditSpends/{id} {
       allow read, write: if false;
     }

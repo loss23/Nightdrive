@@ -573,6 +573,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const added = await db.runTransaction(async tx => {
       const cs = await tx.get(cardRef), cr = await tx.get(credRef);
       const card = cs.exists ? cs.data() : null;
+      if (card?.status === 'void') fail('failed-precondition', 'This gift card was cancelled.');
       if (!card || (card.status !== 'paid' && card.status !== 'redeemed')) fail('not-found', 'That code doesn’t match a gift card.');
       if (card.status === 'redeemed') fail('failed-precondition', card.redeemedBy === user.uid ? 'You already added this gift card.' : 'This gift card was already used.');
       const cur = cr.exists ? cr.data() : {};
@@ -586,7 +587,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   async function myCredit(user) {
     const cr = await get(`credit/${user.uid}`);
     const bought = (await db.collection('giftCards').where('buyerUid', '==', user.uid).get()).docs.map(d => d.data())
-      .filter(g => g.status === 'paid' || g.status === 'redeemed')
+      .filter(g => (g.status === 'paid' || g.status === 'redeemed') && g.source !== 'admin')
       .map(g => ({ code: g.code, amount: g.amount, toName: g.toName || '', note: g.note || '', used: g.status === 'redeemed', mine: g.redeemedBy === user.uid, at: L.toMs(g.paidAt || g.createdAt) }))
       .sort((a, b) => b.at - a.at);
     return { balance: cr?.balance || 0, log: cr?.log || [], bought, on: await giftsOn() };
@@ -711,14 +712,67 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   async function giftAdmin(user) {
     if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only site admins can see this.');
     const [cards, creds, spends] = await Promise.all([db.collection('giftCards').get(), db.collection('credit').get(), db.collection('creditSpends').get()]);
-    const sold = cards.docs.map(d => d.data()).filter(g => g.status === 'paid' || g.status === 'redeemed');
+    const live = cards.docs.map(d => d.data()).filter(g => g.status === 'paid' || g.status === 'redeemed');
+    const sold = live.filter(g => g.source !== 'admin'), made = live.filter(g => g.source === 'admin');
     const waiting = spends.docs.map(d => d.data()).filter(s => s.status === 'waiting')
       .map(s => ({ id: s.id, title: s.title, owed: s.net - (s.netBack || 0) - (s.transfers || []).reduce((a, t) => a + t.amount, 0), error: s.error || '', at: s.at, tries: s.tries || 0 }));
     let available = null;
     try { available = ((await stripe.balance.retrieve()).available || []).filter(b => b.currency === 'usd').reduce((a, b) => a + b.amount, 0); } catch {}
     return { on: await giftsOn(), sold: sold.reduce((a, g) => a + g.amount, 0), cards: sold.length,
-      unredeemed: sold.filter(g => g.status === 'paid').reduce((a, g) => a + g.amount, 0),
+      unredeemed: live.filter(g => g.status === 'paid').reduce((a, g) => a + g.amount, 0),
+      given: made.filter(g => g.kind === 'giveaway').reduce((a, g) => a + g.amount, 0),
+      inPerson: made.filter(g => g.kind === 'sold').reduce((a, g) => a + g.amount, 0),
+      collected: made.filter(g => g.kind === 'sold').reduce((a, g) => a + (g.soldFor || 0), 0),
       balances: creds.docs.reduce((a, d) => a + (d.data().balance || 0), 0), waiting, available };
+  }
+  // Admins make gift cards to give away or to sell in person (cash or a card reader outside Nightdrive).
+  // No Stripe charge is behind them, so when they're spent the seller is paid from the site's balance.
+  const isAdmin = async user => !!(await get(`admins/${user.uid}`));
+  async function makeGiftCards(user, { amount, qty = 1, kind = 'giveaway', label = '', toName = '', note = '', soldFor = null, method = 'cash' } = {}) {
+    if (!(await isAdmin(user))) fail('permission-denied', 'Only site admins can make gift cards.');
+    amount = Math.round(Number(amount)); qty = Math.round(Number(qty));
+    if (!L.giftAmountOk(amount)) fail('invalid-argument', `Pick an amount from ${L.money(L.GIFT_MIN)} to ${L.money(L.GIFT_MAX)}, in whole dollars.`);
+    if (!(qty >= 1 && qty <= 100)) fail('invalid-argument', 'Make 1 to 100 at a time.');
+    if (!['giveaway', 'sold'].includes(kind)) fail('invalid-argument', 'Pick giveaway or sold in person.');
+    const price = kind === 'sold' ? Math.round(Number(soldFor ?? amount)) : 0;
+    if (kind === 'sold' && !(price >= 0 && price <= amount)) fail('invalid-argument', 'The price can’t be more than the card is worth.');
+    if (!['cash', 'card', 'other'].includes(method)) method = 'other';
+    label = String(label || '').trim().slice(0, 60); toName = String(toName || '').trim().slice(0, 60); note = String(note || '').trim().slice(0, 140);
+    const bref = db.collection('giftBatches').doc(), codes = [];
+    while (codes.length < qty) { const c = L.giftCode(rand); if (!codes.includes(c) && !(await get(`giftCards/${c}`))) codes.push(c); }
+    await db.runTransaction(async batch => {
+    for (const code of codes) batch.set(db.doc(`giftCards/${code}`), { code, amount, buyerUid: user.uid, buyerName: 'Nightdrive', toName, note, status: 'paid', source: 'admin', kind, batch: bref.id,
+      ...(kind === 'sold' ? { soldFor: price, method } : {}), charge: '', createdAt: ts(), paidAt: ts() });
+    batch.set(bref, { id: bref.id, amount, qty, kind, label, toName, note, ...(kind === 'sold' ? { soldFor: price, method } : {}), by: user.uid, byName: user.name || '', at: now(), codes });
+    });
+    return giftBatch(user, { id: bref.id });
+  }
+  async function giftBatch(user, { id } = {}) {
+    if (!(await isAdmin(user))) fail('permission-denied', 'Only site admins can see this.');
+    const b = await get(`giftBatches/${id}`);
+    if (!b) fail('not-found', 'Batch not found.');
+    const cards = await Promise.all(b.codes.map(c => get(`giftCards/${c}`)));
+    return { ...b, cards: cards.filter(Boolean).map(g => ({ code: g.code, amount: g.amount, status: g.status, toName: g.toName || '', note: g.note || '' })) };
+  }
+  async function giftBatches(user) {
+    if (!(await isAdmin(user))) fail('permission-denied', 'Only site admins can see this.');
+    const [bs, cs] = await Promise.all([db.collection('giftBatches').get(), db.collection('giftCards').where('source', '==', 'admin').get()]);
+    const st = {};
+    for (const d of cs.docs) { const g = d.data(); (st[g.batch] ||= { used: 0, void: 0 }); if (g.status === 'redeemed') st[g.batch].used++; if (g.status === 'void') st[g.batch].void++; }
+    return bs.docs.map(d => d.data()).sort((a, b) => b.at - a.at).slice(0, 50).map(b => ({ id: b.id, amount: b.amount, qty: b.qty, kind: b.kind, label: b.label, soldFor: b.soldFor, method: b.method, at: b.at, byName: b.byName, ...(st[b.id] || { used: 0, void: 0 }) }));
+  }
+  // cancel an admin-made card nobody has added yet (lost, never handed out)
+  async function voidGift(user, { code } = {}) {
+    if (!(await isAdmin(user))) fail('permission-denied', 'Only site admins can do that.');
+    const ref = db.doc(`giftCards/${L.cleanGiftCode(code)}`);
+    await db.runTransaction(async tx => {
+      const s = await tx.get(ref), g = s.exists ? s.data() : null;
+      if (!g || g.source !== 'admin') fail('not-found', 'Only gift cards made by an admin can be cancelled here.');
+      if (g.status === 'redeemed') fail('failed-precondition', 'Someone already added this one to their credit.');
+      if (g.status !== 'paid') fail('failed-precondition', 'This gift card is already cancelled.');
+      tx.update(ref, { status: 'void', voidedBy: user.uid, voidedAt: ts() });
+    });
+    return true;
   }
   async function setGiftCards(user, { on } = {}) {
     if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only site admins can do that.');
@@ -3386,5 +3440,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }
