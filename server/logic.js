@@ -400,3 +400,21 @@ export const TAX_MAX = 20;
 export const taxRate = v => { const n = Number(v); return Number.isFinite(n) && n > 0 && n <= TAX_MAX ? Math.round(n * 1000) / 1000 : 0; };
 export const taxOn = (amount, pct) => Math.round((Number(amount) || 0) * taxRate(pct) / 100);
 export const sellerTax = (seller, kind) => taxRate(seller?.tax?.[kind]);
+
+// ---------- where buyers came from ----------
+// A show link can carry ?src=instagram (or utm_source); without one, the site the visitor came from decides.
+export const SOURCES = { instagram: 'Instagram', tiktok: 'TikTok', facebook: 'Facebook', x: 'X (Twitter)', snapchat: 'Snapchat', youtube: 'YouTube',
+  google: 'Google', email: 'Email', text: 'Text message', flyer: 'Flyer or poster', other: 'Another website', direct: 'Direct or unknown' };
+const SRC_ALIAS = { ig: 'instagram', insta: 'instagram', fb: 'facebook', meta: 'facebook', twitter: 'x', tw: 'x', tt: 'tiktok', sc: 'snapchat', snap: 'snapchat', yt: 'youtube',
+  mail: 'email', newsletter: 'email', sms: 'text', txt: 'text', poster: 'flyer', qr: 'flyer' };
+export function sourceFrom(param, referrer = '', own = '') {
+  const p = String(param || '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 20);
+  if (p) return SOURCES[p] ? p : SRC_ALIAS[p] || 'other';
+  let host = '';
+  try { host = new URL(referrer).hostname.replace(/^www\./, ''); } catch { return 'direct'; }
+  if (!host || (own && host === own)) return '';
+  const is = (...d) => d.some(x => host === x || host.endsWith('.' + x));
+  return is('instagram.com') ? 'instagram' : is('tiktok.com') ? 'tiktok' : is('facebook.com', 'fb.com', 'messenger.com') ? 'facebook' : is('t.co', 'twitter.com', 'x.com') ? 'x'
+    : is('snapchat.com') ? 'snapchat' : is('youtube.com', 'youtu.be') ? 'youtube' : /(^|\.)google\./.test(host) ? 'google' : /mail\./.test(host) ? 'email' : 'other';
+}
+export const cleanSource = v => SOURCES[v] ? v : '';

@@ -6,7 +6,7 @@ import { setTimesBlock } from './settimes.js';
 import { goingBox, inviteFriendsFlow, inviteBanner, interestedButton } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
 import { band as spotBand } from './spotlight.js';
-import { refFor } from '../refs.js';
+import { refFor, sourceFor } from '../refs.js';
 import { rideBox } from './rides.js';
 import { hypeWall, plansBox } from './social.js';
 import { linkVenue } from './places.js';
@@ -469,7 +469,7 @@ export async function show(ctx, params, id) {
         const atDoor = e.submitter?.value === 'door';
         const gift = !atDoor && form.isGift?.checked ? { email: form.giftEmail.value.trim(), note: form.giftNote.value.trim() } : null;
         const pay = !atDoor ? payCents() : null;
-        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(form.password ? { password: form.password.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(pay != null ? { pay } : {}), ...(gift ? { gift } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}) });
+        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(form.password ? { password: form.password.value.trim() } : {}), ...(sourceFor(id) ? { src: sourceFor(id) } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(pay != null ? { pay } : {}), ...(gift ? { gift } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}) });
         if (r.free && gift) ctx.go(`#/paid?kind=ticket&id=${id}&gift=1`);
         else if (r.reserved) { toast(`Reserved. Pay ${money(r.due + (r.dueTax || 0))} at the door${r.dueTax ? ` (with tax)` : ``}; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }

@@ -302,7 +302,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (mine + qty > show.maxPerPerson) fail('failed-precondition', mine ? `This show has a limit of ${show.maxPerPerson} tickets per person, and you have ${mine}.` : `This show has a limit of ${show.maxPerPerson} tickets per person.`);
     }
     const promo = await promoFor(showId, data.promoCode, qty);
-    const refd = await refFor(show, showId, data.ref);
+    // street team link, and where the buyer came from (?src=, or the site that linked them)
+    const src = L.cleanSource(data.src);
+    const refd = { ...((await refFor(show, showId, data.ref)) || {}), ...(src ? { src } : {}) };
     const gift = giftFrom(user, show, data);
     if (data.payAtDoor) {
       if (gift) fail('failed-precondition', 'Gifts have to be paid for now, not at the door.');
@@ -339,7 +341,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         metadata: { kind: 'ticket', showId },
       },
       customer_email: user.email || undefined,
-      metadata: { kind: 'ticket', showId, qty: String(qty), ...(ut ? { tax: String(ut), taxPct: String(pct) } : {}), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), ...(refd ? { ref: refd.ref, refName: refd.refName } : {}), ...(gift ? { gift: '1', giftTo: gift.email, giftNote: gift.note } : {}), ...(q.pwyc ? { pwyc: String(q.min) } : {}), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
+      metadata: { kind: 'ticket', showId, qty: String(qty), ...(ut ? { tax: String(ut), taxPct: String(pct) } : {}), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), ...(refd.ref ? { ref: refd.ref, refName: refd.refName } : {}), ...(src ? { src } : {}), ...(gift ? { gift: '1', giftTo: gift.email, giftNote: gift.note } : {}), ...(q.pwyc ? { pwyc: String(q.min) } : {}), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
       success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${gift ? '&gift=1' : ''}${SID}`,
       cancel_url: `${appUrl}/#/show/${showId}`,
     }, { stripeAccount: acct });
@@ -565,7 +567,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   async function ticketsPaid(o, account) {
     const qty = Number(o.metadata.qty), tax = Number(o.metadata.tax) || 0;
     const unit = Math.round((o.amount_total - tax * qty) / qty);
-    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, tax, taxPct: Number(o.metadata.taxPct) || 0, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : null, hook: false });
+    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, tax, taxPct: Number(o.metadata.taxPct) || 0, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref || o.metadata.src ? { ...(o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : {}), ...(L.cleanSource(o.metadata.src) ? { src: o.metadata.src } : {}) } : null, hook: false });
     if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
     await db.doc(`checkoutStarts/${o.metadata.uid}_${o.metadata.showId}`).delete().catch(() => {});
     if (o.metadata.gift === '1') await makeGifts({ uid: o.metadata.uid, name: o.metadata.name }, codes, { email: o.metadata.giftTo || '', note: o.metadata.giftNote || '' }).catch(e => console.error('gift links', e));

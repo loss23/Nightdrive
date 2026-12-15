@@ -1,6 +1,6 @@
 // Host desk: a sales page for each show, and messages to fans.
 import { html, $, $$, fmt, money, toast, busy, confirmBox, modal, dollarsToCents, centsToDollars } from '../ui.js';
-import { toMs, tiersOf, GA, feePct, feeFor, stripeFeeEstimate, showLeft, heldFor } from '../logic.js';
+import { toMs, tiersOf, GA, feePct, feeFor, stripeFeeEstimate, showLeft, heldFor, SOURCES } from '../logic.js';
 import { empty, field } from './parts.js';
 import { hostCard } from './team.js';
 import { refCard } from './streetteam.js';
@@ -78,6 +78,11 @@ export async function salesTab(ctx, params) {
   // how tickets were sold
   const how = {};
   for (const t of live) { const k = howSold(t); (how[k] ||= { n: 0, rev: 0 }); how[k].n++; how[k].rev += paidAmt(t); }
+  // online sales by where the buyer came from (door, printed, comps and guest list don't count here)
+  const online = live.filter(t => t.fanId && !t.door && !t.paper && t.type !== 'vip' && t.type !== 'giveaway' && t.paidMethod !== 'comp');
+  const bySrc = {};
+  for (const t of online) { const k = t.src || (t.ref === 'flyer' || t.ref === 'qr' ? 'flyer' : 'direct'); (bySrc[k] ||= { n: 0, rev: 0 }); bySrc[k].n++; bySrc[k].rev += paidAmt(t); }
+  const srcRows = Object.entries(bySrc).map(([k, v]) => ({ name: SOURCES[k] || k, ...v })).sort((a, b) => b.n - a.n), srcTotal = online.length || 1;
 
   // promo codes and early bird
   const promos = {};
@@ -139,6 +144,14 @@ export async function salesTab(ctx, params) {
             ${!live.length ? html`<tr><td colspan="3" class="muted">Nothing yet.</td></tr>` : ''}</tbody></table></div></section>
       </div>
 
+      <section class="srcbox"><h2 class="h2">Where buyers came from</h2>
+        ${srcRows.length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Source</th><th class="num">Tickets</th><th class="num">Sales</th><th class="num">Share</th></tr></thead><tbody>
+          ${srcRows.map(r => html`<tr><td>${r.name}</td><td class="num">${r.n}</td><td class="num">${money(r.rev)}</td><td class="num"><span class="srcbar" style="--w:${Math.round(r.n / srcTotal * 100)}%"></span>${Math.round(r.n / srcTotal * 100)}%</td></tr>`)}</tbody></table></div>`
+          : html`<p class="muted">Online sales will show here by where buyers came from.</p>`}
+        <p class="hint">Counts online sales. Tagged links are the most accurate; otherwise it goes by the site that sent them. Copy a link for each place you post:</p>
+        <div class="srclinks">${['instagram', 'tiktok', 'facebook', 'x', 'email', 'text', 'flyer'].map(k => html`<button type="button" class="btn ghost sm" data-srclink="${k}">${SOURCES[k].replace(' or poster', '')}</button>`)}</div>
+      </section>
+
       <div class="grid2 salesgrid">
         <section><h2 class="h2">Promo codes</h2>
           ${Object.keys(promos).length ? html`<div class="tblwrap"><table class="tbl"><thead><tr><th>Code</th><th class="num">Tickets</th><th class="num">Sales</th><th class="num">Discounts</th></tr></thead><tbody>
@@ -195,6 +208,12 @@ export async function salesTab(ctx, params) {
       if (of) of.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {
         const r = await ctx.api.offerWaitlist(cur.id, Number(of.count.value), Number(of.hours.value));
         toast(`Offered to ${r.offered} ${r.offered === 1 ? 'person' : 'people'}. They’ll get a notification.`, 'good'); reload(); }); };
+      // copy a show link tagged with where it's posted
+      $$('[data-srclink]', root).forEach(b => b.onclick = async () => {
+        const url = `${location.origin}/show/${cur.id}?src=${b.dataset.srclink}`;
+        try { await navigator.clipboard.writeText(url); toast(`Copied the ${b.textContent} link.`, 'good'); }
+        catch { modal(html`<div class="stack"><p>Copy this link:</p><input readonly value="${url}" onfocus="this.select()"><button class="btn ghost" data-close>Done</button></div>`); }
+      });
       $$('[data-paid]', root).forEach(cb => cb.onchange = async () => {
         const next = splits.map((x, i) => i === Number(cb.dataset.paid) ? { ...x, paid: cb.checked, paidAt: cb.checked ? Date.now() : 0 } : x);
         try { await ctx.api.setSplits(cur.id, next); reload(); } catch (e) { cb.checked = !cb.checked; toast(e.message, 'bad'); }

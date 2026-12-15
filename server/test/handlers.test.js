@@ -1987,3 +1987,18 @@ test('day sheet: the host writes it, the lineup and team read it and get told, o
   await assert.rejects(h.daySheet({ uid: 'a-maybe', name: 'M' }, { showId: 's1' }), /for the host, the lineup/);
   await assert.rejects(h.daySheet(fan, { showId: 's1' }), /for the host, the lineup/);
 });
+
+test('where buyers came from: the source rides along onto the tickets', async () => {
+  const { db, stripe, h } = setup();
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2, src: 'instagram' });
+  const ses = stripe.calls.sessions.at(-1);
+  assert.equal(ses.metadata.src, 'instagram');
+  await h.handleEvent(paid(ses));
+  const tks = Object.values(Object.fromEntries([...db.store].filter(([k]) => k.startsWith('tickets/')))).filter(t => t.showId === 's1');
+  assert.ok(tks.length === 2 && tks.every(t => t.src === 'instagram'));
+  // unknown values are dropped
+  await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 1, src: '<script>' });
+  assert.equal(stripe.calls.sessions.at(-1).metadata.src, undefined);
+  assert.equal(L.sourceFrom('', 'https://l.instagram.com/x'), 'instagram');
+  assert.equal(L.sourceFrom('fb'), 'facebook');
+});

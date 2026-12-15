@@ -39,7 +39,7 @@ import * as venuedesk from './views/venuedesk.js';
 import * as openers from './views/openers.js';
 import * as team from './views/team.js';
 import * as spotlight from './views/spotlight.js';
-import { remember } from './refs.js';
+import { remember, rememberSource } from './refs.js';
 import * as places from './views/places.js';
 import * as crew from './views/crew.js';
 import * as booking from './views/booking.js';
@@ -280,6 +280,7 @@ async function route() {
   const [path, qs] = (location.hash.slice(1) || '/').split('?');
   const params = Object.fromEntries(new URLSearchParams(qs || ''));
   if (params.ref) remember(path, params.ref);
+  rememberSource(path, params);
   const main = $('#main');
   document.body.classList.remove('nav-open');
   $('.menu-btn').setAttribute('aria-expanded', 'false');
