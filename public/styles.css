@@ -2439,3 +2439,44 @@ html.kiosk-on body { padding: 0 !important; }
 .w5 { background: linear-gradient(135deg, #1b1240, #a875ff); }
 .w6 { background: linear-gradient(135deg, #2a0f3d, #ff8a3d); }
 .wshare { gap: 10px; flex-wrap: wrap; justify-content: center; }
+
+/* ---------- gift cards ---------- */
+.giftpage { display: grid; gap: 22px; }
+.gcard { position: relative; aspect-ratio: 1.6; max-width: 360px; width: 100%; border-radius: 18px; padding: 18px 20px; color: #fff; overflow: hidden;
+  display: grid; grid-template-rows: auto 1fr auto auto; gap: 2px; box-shadow: 0 10px 30px rgba(20, 4, 40, .35);
+  background: radial-gradient(130% 110% at 85% 120%, #ff9a3d 0%, #ff4fa3 34%, #5b1a8c 66%, #160726 100%); }
+.gcard::after { content: ''; position: absolute; inset: auto -10% -42% -10%; height: 70%; pointer-events: none;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.16) 0 1px, transparent 1px 34px), repeating-linear-gradient(0deg, rgba(255,255,255,.16) 0 1px, transparent 1px 16px);
+  transform: perspective(160px) rotateX(55deg); transform-origin: top; }
+.gcard.big { max-width: 420px; }
+.gcard.used { filter: grayscale(.85) brightness(.8); }
+.gc-brand { font-family: var(--display); letter-spacing: .02em; font-size: 15px; color: #ffd447; }
+.gc-amt { font-family: var(--display); font-size: clamp(40px, 12vw, 58px); line-height: 1; align-self: center; }
+.gcard.big .gc-amt { font-size: clamp(48px, 14vw, 72px); }
+.gc-for { font-weight: 700; font-size: 15px; }
+.gc-note { font-size: 13px; opacity: .9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-code { position: relative; z-index: 1; font-size: 13px; letter-spacing: .08em; background: rgba(10, 3, 22, .45); border-radius: 8px; padding: 3px 8px; justify-self: start; margin-top: 6px; color: #fff; }
+.gbal { padding: 18px 20px; border-radius: var(--r, 16px); background: var(--surface); border: 1px solid var(--line); }
+.gbal .lbl { margin: 0; }
+.gbal-amt { font-family: var(--display); font-size: 48px; line-height: 1.05; margin: 2px 0 4px; }
+.glog ul { margin-top: 8px; }
+.glog li { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); }
+.glog li .good { color: var(--good); }
+.gamts { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.gamts legend { margin-bottom: 6px; }
+.gamt input { position: absolute; opacity: 0; pointer-events: none; }
+.gamt span { display: inline-block; min-width: 72px; text-align: center; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); font-weight: 700; cursor: pointer; }
+.gamt input:checked + span { background: var(--text); color: var(--bg); border-color: var(--text); }
+.gamt input:focus-visible + span { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.gfresh { display: grid; gap: 12px; justify-items: start; }
+.gbought { display: grid; gap: 18px; }
+.gbought li { display: grid; grid-template-columns: minmax(0, 300px) 1fr; gap: 16px; align-items: center; }
+.gbought .gcard { max-width: 300px; }
+@media (max-width: 560px) { .gbought li { grid-template-columns: 1fr; } }
+.credbox { margin: 4px 0 2px; }
+.credbox .hint { display: block; margin-top: 2px; }
+@media (prefers-reduced-motion: no-preference) { .gfresh .gcard { animation: gcIn .6s cubic-bezier(.2, .9, .3, 1.2) both; } }
+@keyframes gcIn { from { transform: translateY(12px) rotate(-3deg) scale(.94); opacity: 0; } }
+.kv li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+.kv li:first-child { border-top: 0; }
+.kv .bad { color: var(--bad); }

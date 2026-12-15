@@ -418,3 +418,39 @@ export function sourceFrom(param, referrer = '', own = '') {
     : is('snapchat.com') ? 'snapchat' : is('youtube.com', 'youtu.be') ? 'youtube' : /(^|\.)google\./.test(host) ? 'google' : /mail\./.test(host) ? 'email' : 'other';
 }
 export const cleanSource = v => SOURCES[v] ? v : '';
+
+// ---------- Nightdrive gift cards (site-wide credit) ----------
+// Bought on Nightdrive's own account, redeemed into a person's credit, spent on tickets at any show.
+export const GIFT_AMOUNTS = [1000, 2500, 5000, 10000];
+export const GIFT_MIN = 500, GIFT_MAX = 50000;
+// whole dollars, $5 to $500
+export const giftAmountOk = c => Number.isInteger(c) && c >= GIFT_MIN && c <= GIFT_MAX && c % 100 === 0;
+// ND-XXXX-XXXX-XXXX, without letters that look alike
+const GIFT_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export function giftCode(rand = Math.random) {
+  const part = () => Array.from({ length: 4 }, () => GIFT_CHARS[Math.floor(rand() * GIFT_CHARS.length)]).join('');
+  return `ND-${part()}-${part()}-${part()}`;
+}
+export const cleanGiftCode = v => { const s = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); const b = s.startsWith('ND') ? s.slice(2) : s; return b.length === 12 ? `ND-${b.slice(0, 4)}-${b.slice(4, 8)}-${b.slice(8)}` : ''; };
+// How much of a total credit pays and how much goes on a card. A card can't be charged under 50¢,
+// so credit leaves at least that much for the card when it can't cover everything.
+export function creditSplit(total, balance) {
+  total = Math.max(0, Math.round(total)); balance = Math.max(0, Math.round(balance || 0));
+  if (!balance || !total) return { credit: 0, card: total };
+  if (balance >= total) return { credit: total, card: 0 };
+  const credit = Math.max(0, Math.min(balance, total - PRINT_MIN));
+  return { credit, card: total - credit };
+}
+// spread a whole-order amount over tickets; the first ones take the leftover cents
+export const spread = (amount, n) => Array.from({ length: n }, (_, i) => Math.floor(amount / n) + (i < amount % n ? 1 : 0));
+// take credit from the oldest lots first; returns the lots left and what came from each
+export function takeCredit(lots, amount) {
+  const left = [], used = [];
+  let need = amount;
+  for (const l of lots || []) {
+    const take = Math.min(need, l.left || 0);
+    if (take > 0) { used.push({ gift: l.gift || '', charge: l.charge || '', amount: take }); need -= take; }
+    if ((l.left || 0) - take > 0) left.push({ ...l, left: l.left - take });
+  }
+  return need > 0 ? null : { lots: left, used };
+}

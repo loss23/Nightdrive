@@ -1,7 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import * as cal from './calendar.js';
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
-import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY, PASSPORT_PRESALE, sellerTax, taxOn, applyDeal, dealOf, nextStep } from '../logic.js';
+import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY, PASSPORT_PRESALE, sellerTax, taxOn, applyDeal, dealOf, nextStep, creditSplit } from '../logic.js';
 import { setTimesBlock } from './settimes.js';
 import { goingBox, inviteFriendsFlow, inviteBanner, interestedButton } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
@@ -336,6 +336,7 @@ export async function show(ctx, params, id) {
                 <label class="field"><span class="lbl">Note (optional)</span><input name="giftNote" maxlength="140" autocomplete="off" placeholder="Happy birthday. See you up front."></label>
                 <p class="hint">After you pay, you get a link for each ticket to send them. The tickets stay yours until they claim them.</p>
               </div></div>` : ''}
+            ${advance || !reserve ? html`<div class="credbox" id="credBox" hidden><label class="check"><input type="checkbox" name="useCredit" checked> Use my Nightdrive credit</label><span class="hint" id="credHint" aria-live="polite"></span></div>` : ''}
             ${advance || !reserve ? html`<p class="total" id="total">${advance ? money(pnow(firstOpen).price) : 'Free'}</p><p class="dealnote" id="dealNote" hidden></p><p class="stepnote" id="stepNote" hidden></p>
             <button class="btn wide" name="how" value="buy">${advance ? 'Buy tickets' : 'Get free tickets'}</button>` : ''}
             ${reserve ? html`<button class="btn ${advance ? 'ghost' : ''} wide" name="how" value="door" id="reserveBtn">Reserve 1, pay ${money(door)} at the door</button>
@@ -399,9 +400,9 @@ export async function show(ctx, params, id) {
   if (params.move && own && $('#moveBtn')) moveFlow();
   // a ticket holder who can't make the new date
   $('#mvRefund')?.addEventListener('click', () => {
-    const amt = t => t.paymentIntent && t.price ? t.price + (t.tax || 0) : 0;
+    const amt = t => (t.paymentIntent || t.creditSpend) && t.price ? t.price + (t.tax || 0) : 0;
     const d = modal(html`<form class="stack" id="rfF"><h2 class="h2 flush">Refund after the date change</h2>
-      <p class="muted">Pick the tickets you can’t use. Paid tickets go back to the card you used, usually within 5 to 10 days. This can’t be undone.</p>
+      <p class="muted">Pick the tickets you can’t use. Paid tickets go back to the card you used, usually within 5 to 10 days. Any part paid with Nightdrive credit comes back as credit right away. This can’t be undone.</p>
       <ul class="plain">${canRefund.map(t => html`<li><label class="check"><input type="checkbox" name="c" value="${t.code}" checked> <code>${t.code}</code> ${t.tierName || ''} <span class="muted">${amt(t) ? money(amt(t)) : 'free'}</span></label></li>`)}</ul>
       <div class="row end"><button class="btn ghost" type="button" data-close>Keep my tickets</button><button class="btn danger">Refund</button></div></form>`);
     $('#rfF', d).onsubmit = e => {
@@ -421,6 +422,7 @@ export async function show(ctx, params, id) {
   if (form) {
     const pick = () => custom ? tiers.find(t => t.id === form.tier.value) || firstOpen : firstOpen;
     let promo = null; // { code, label, type, amount } once a code checks out
+    let credit = 0; // the buyer's Nightdrive credit, once loaded
     const redraw = () => {
       const t = pick(), max = qtyFor(t), q = Math.min(Number(form.qty.value), max);
       if (form.qty.options.length !== max) form.qty.innerHTML = Array.from({ length: max }, (_, i) => `<option${i + 1 === q ? ' selected' : ''}>${i + 1}</option>`).join('');
@@ -432,8 +434,11 @@ export async function show(ctx, params, id) {
       const pay = payCents(), unit = pay != null && pay >= min ? pay : min;
       if ($('#pwycHint')) { $('#pwycHint').textContent = pay != null && pay < min ? `The minimum is ${money(min)} a ticket.` : `The minimum is ${min ? money(min) : '$0'} a ticket. Paying more goes to the people putting on the show.`; $('#pwycHint').classList.toggle('bad', pay != null && pay < min); form.pay.placeholder = (min / 100).toFixed(min % 100 ? 2 : 0); }
       if ($('#total')) $('#total').innerHTML = unit ? `${unit < base ? `<s class="muted">${money(base * n)}</s> ` : ''}${money(unit * n)}${tPct ? ` <span class="taxnote">+ ${money(taxOn(unit, tPct) * n)} tax</span>` : ''}` : 'Free';
+      // Nightdrive credit: how much of this order it pays
+      const grand = unit * n + taxOn(unit, tPct) * n, cs = credit && grand ? creditSplit(grand, credit) : null, useCr = !!cs?.credit && form.useCredit?.checked;
+      if ($('#credBox')) { $('#credBox').hidden = !cs?.credit; if (cs?.credit) $('#credHint').textContent = `You have ${money(credit)}. ${cs.card ? `It pays ${money(cs.credit)}; ${money(cs.card)} goes on your card.` : `It pays for all of this order.`}`; }
       const gift = form.isGift?.checked, btn = form.querySelector('button[value=buy]');
-      if (btn) btn.textContent = gift ? (unit ? `Buy as a gift` : 'Get free tickets as a gift') : unit ? 'Buy tickets' : 'Get free tickets';
+      if (btn) btn.textContent = gift ? (unit ? `Buy as a gift` : 'Get free tickets as a gift') : unit ? (useCr && !cs.card ? 'Get tickets with credit' : 'Buy tickets') : 'Get free tickets';
       if ($('#reserveBtn')) $('#reserveBtn').hidden = !!gift;
       if ($('#reserveBtn')) $('#reserveBtn').textContent = dp ? `Reserve 1, pay ${money(dp + taxOn(dp, tPct))} at the door${tPct ? ' with tax' : ''}` : 'Reserve for free';
     };
@@ -449,7 +454,9 @@ export async function show(ctx, params, id) {
       $('#bbGo').onclick = () => { form.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' }); setTimeout(() => form.querySelector('select,input,button')?.focus({ preventScroll: true }), 400); };
     }
     form.querySelectorAll('[name=tier]').forEach(r => r.onchange = redraw);
+    form.useCredit?.addEventListener('change', redraw);
     redraw();
+    if (ctx.user && $('#credBox')) ctx.api.myCredit().then(c => { if (form.isConnected) { credit = c.balance || 0; redraw(); } }).catch(() => {});
     const msg = (t, bad) => { const m = $('#promoMsg'); m.textContent = t; m.className = `small ${bad ? 'bad' : 'good'}`; };
     $('#applyPromo')?.addEventListener('click', e => {
       if (!form.promoCode.value.trim()) { promo = null; redraw(); return msg('Enter a code.', true); }
@@ -469,8 +476,10 @@ export async function show(ctx, params, id) {
         const atDoor = e.submitter?.value === 'door';
         const gift = !atDoor && form.isGift?.checked ? { email: form.giftEmail.value.trim(), note: form.giftNote.value.trim() } : null;
         const pay = !atDoor ? payCents() : null;
-        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(form.password ? { password: form.password.value.trim() } : {}), ...(sourceFor(id) ? { src: sourceFor(id) } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(pay != null ? { pay } : {}), ...(gift ? { gift } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}) });
-        if (r.free && gift) ctx.go(`#/paid?kind=ticket&id=${id}&gift=1`);
+        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(form.password ? { password: form.password.value.trim() } : {}), ...(sourceFor(id) ? { src: sourceFor(id) } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(pay != null ? { pay } : {}), ...(gift ? { gift } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}), ...(!atDoor && credit && form.useCredit?.checked && !$('#credBox').hidden ? { useCredit: true } : {}) });
+        if (r.credit && r.codes && gift) ctx.go(`#/paid?kind=ticket&id=${id}&gift=1`);
+        else if (r.credit && r.codes) { toast(`Paid with credit. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
+        else if (r.free && gift) ctx.go(`#/paid?kind=ticket&id=${id}&gift=1`);
         else if (r.reserved) { toast(`Reserved. Pay ${money(r.due + (r.dueTax || 0))} at the door${r.dueTax ? ` (with tax)` : ``}; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else location.href = r.url;

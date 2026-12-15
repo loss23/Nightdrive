@@ -2020,3 +2020,83 @@ test('ID check: reads age and expiry from a license barcode', async () => {
   assert.equal(parseLicense(ca).dob.getFullYear(), 1999);
   assert.equal(parseLicense('just a QR code'), null);
 });
+
+test('gift credit: split, lots, codes', () => {
+  assert.deepEqual(L.creditSplit(3000, 5000), { credit: 3000, card: 0 });
+  assert.deepEqual(L.creditSplit(5000, 2000), { credit: 2000, card: 3000 });
+  assert.deepEqual(L.creditSplit(1000, 990), { credit: 950, card: 50 }); // a card can't be charged under 50¢
+  assert.deepEqual(L.creditSplit(40, 30), { credit: 0, card: 40 });
+  assert.deepEqual(L.takeCredit([{ gift: 'A', charge: 'ch1', left: 500 }, { gift: 'B', charge: 'ch2', left: 900 }], 700),
+    { lots: [{ gift: 'B', charge: 'ch2', left: 700 }], used: [{ gift: 'A', charge: 'ch1', amount: 500 }, { gift: 'B', charge: 'ch2', amount: 200 }] });
+  assert.equal(L.takeCredit([{ left: 100 }], 200), null);
+  assert.equal(L.cleanGiftCode('nd abcd efgh jkm2'), 'ND-ABCD-EFGH-JKM2');
+  assert.equal(L.cleanGiftCode('ND-ABCD'), '');
+  assert.match(L.giftCode(), /^ND-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.ok(L.giftAmountOk(2500) && !L.giftAmountOk(2550) && !L.giftAmountOk(400) && !L.giftAmountOk(60000));
+});
+
+test('gift cards: buy, redeem, spend on tickets anywhere, refunds come back as credit, sellers get paid', async () => {
+  const { db, stripe, h } = setup();
+  db.put('admins/stu1', { name: 'Owner' });
+  db.put('shows/s2', { artistId: 'art1', artistName: 'Nova', title: 'Big Night', venue: 'Hall', startsAt: NOW + 9 * 86400e3, price: 5000, capacity: 10, sold: 0 });
+  // off until an admin turns them on
+  await assert.rejects(h.giftCardCheckout(owner, { amount: 5000 }), /aren’t on sale/);
+  await assert.rejects(h.setGiftCards(fan, { on: true }), /admins/);
+  await h.setGiftCards(owner, { on: true });
+  await assert.rejects(h.giftCardCheckout(owner, { amount: 5050 }), /whole dollars/);
+  await h.giftCardCheckout(owner, { amount: 5000, toName: 'Jay', note: 'Happy birthday' });
+  const gs = stripe.calls.sessions.at(-1);
+  assert.equal(gs._account, undefined); // Nightdrive's own account
+  await h.handleEvent(paid(gs));
+  const code = gs.metadata.code, card = db.read(`giftCards/${code}`);
+  assert.equal(card.status, 'paid'); assert.equal(card.charge, 'ch_pi_' + gs.id);
+  assert.equal((await h.myCredit(owner)).bought[0].code, code);
+  // the friend adds it; it works once
+  await assert.rejects(h.redeemGift(fan, { code: 'ND-AAAA-BBBB-CCCC' }), /doesn’t match/);
+  const r = await h.redeemGift(fan, { code: code.toLowerCase().replace(/-/g, ' ') });
+  assert.equal(r.added, 5000); assert.equal(r.balance, 5000);
+  await assert.rejects(h.redeemGift(fan, { code }), /already added/);
+  await assert.rejects(h.redeemGift(artist, { code }), /already used/);
+
+  // credit covers it all: no card, tickets right away, the seller is paid less Nightdrive's 6%
+  const all = await h.checkout(fan, { kind: 'ticket', showId: 's1', qty: 2, useCredit: true });
+  assert.equal(all.codes.length, 2); assert.equal(all.credit, 3000);
+  assert.equal((await h.myCredit(fan)).balance, 2000);
+  let tr = stripe.calls.transfers.at(-1);
+  assert.equal(tr.amount, 3000 - 180); assert.equal(tr.destination, 'acct_art'); assert.equal(tr.source_transaction, card.charge);
+  const sp1 = db.read(`tickets/${all.codes[0]}`).creditSpend;
+  assert.equal(db.read(`creditSpends/${sp1}`).status, 'sent');
+  assert.equal(db.read(`tickets/${all.codes[0]}`).price, 1500);
+
+  // credit covers part: the rest goes on a card, with the fee on that part only
+  await h.checkout(fan, { kind: 'ticket', showId: 's2', qty: 1, useCredit: true });
+  const ps = stripe.calls.sessions.at(-1);
+  assert.equal(ps.line_items[0].price_data.unit_amount, 3000); assert.equal(ps.payment_intent_data.application_fee_amount, 180); assert.equal(ps._account, 'acct_art');
+  assert.equal((await h.myCredit(fan)).balance, 0);
+  await h.handleEvent(paid(ps));
+  const t2 = [...db.store.entries()].find(([p, t]) => p.startsWith('tickets/') && t.showId === 's2')[1];
+  assert.equal(t2.price, 5000); assert.equal(stripe.calls.transfers.at(-1).amount, 2000 - 120);
+
+  // the show is cancelled: credit comes back, the seller's share is taken back, Nightdrive's fee is refunded
+  await h.cancelShow(artist, { showId: 's1' });
+  assert.equal((await h.myCredit(fan)).balance, 3000);
+  assert.equal(stripe.calls.reversals.reduce((a, x) => a + x.amount, 0), 2820);
+  const fees = Object.values(db.read(`siteFees/${new Date(NOW).toISOString().slice(0, 7)}`).fees).find(e => e.k === 'credit' && e.a === 180);
+  assert.equal(fees.r, 180);
+
+  // a checkout that's abandoned gives the credit back
+  await h.checkout(fan, { kind: 'ticket', showId: 's2', qty: 1, useCredit: true });
+  assert.equal((await h.myCredit(fan)).balance, 0);
+  await h.handleEvent({ type: 'checkout.session.expired', data: { object: { id: stripe.calls.sessions.at(-1).id, metadata: stripe.calls.sessions.at(-1).metadata } } });
+  assert.equal((await h.myCredit(fan)).balance, 3000);
+
+  // refunded credit has no card charge behind it; if the site's balance is short, the payment waits and is tried again
+  stripe.balanceNow.strict = true; stripe.balanceNow.available[0].amount = 0;
+  await h.checkout(fan, { kind: 'ticket', showId: 's2', qty: 1, useCredit: true });
+  await h.handleEvent(paid(stripe.calls.sessions.at(-1)));
+  let adm = await h.giftAdmin(owner);
+  assert.equal(adm.waiting.length, 1); assert.equal(adm.waiting[0].owed, 3000 - 180); assert.equal(adm.sold, 5000);
+  stripe.balanceNow.available[0].amount = 100000;
+  adm = await h.retryCredit(owner);
+  assert.equal(adm.waiting.length, 0); assert.equal(stripe.calls.transfers.at(-1).amount, 2820);
+});

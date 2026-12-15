@@ -1,5 +1,5 @@
 // Admin desk: groups (like RMP), who's in them, verified artists, other admins, and forum moderation.
-import { html, $, $$, fmt, toast, busy, avatar, confirmBox, modal, shrinkImage, timeAgo } from '../ui.js';
+import { html, $, $$, fmt, money, toast, busy, avatar, confirmBox, modal, shrinkImage, timeAgo } from '../ui.js';
 import { field, tabs, empty, groupBadges, verifiedMark, inGroup, stripeText } from './parts.js';
 import { FEES, FEE_KEYS, feePct, toMs } from '../logic.js';
 
@@ -51,11 +51,11 @@ export async function page(ctx, params) {
   const tab = params.tab || 'members';
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Admin</h1></div>
-    ${tabs([['members', 'Members'], ['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['fees', 'Fees'], ['bans', 'Bans']], tab, '#/admin')}
+    ${tabs([['members', 'Members'], ['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['fees', 'Fees'], ['gifts', 'Gift cards'], ['bans', 'Bans']], tab, '#/admin')}
     <div id="pane"><p class="muted">Loading…</p></div>
   </section>`);
   const pane = $('#pane');
-  await ({ members: membersTab, groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, fees: feesTab, bans: bansTab }[tab] || membersTab)(ctx, pane, params);
+  await ({ members: membersTab, groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, fees: feesTab, gifts: giftsTab, bans: bansTab }[tab] || membersTab)(ctx, pane, params);
 }
 
 function claim(ctx) {
@@ -371,4 +371,33 @@ async function membersTab(ctx, pane, params) {
   $('#mq', pane).oninput = e => { q = e.target.value.trim(); draw(); };
   $('#mk', pane).onchange = e => { kind = e.target.value; draw(); };
   draw();
+}
+
+// Gift cards: Nightdrive sells them on its own Stripe account and pays sellers when credit is spent.
+// The site's balance has to cover those payments, so this shows what's outstanding next to what's available.
+async function giftsTab(ctx, pane) {
+  const draw = g => {
+    pane.innerHTML = String(html`<section class="card form">
+      <h2 class="h2 flush">Gift cards</h2>
+      <p class="muted">People buy Nightdrive credit from Nightdrive and spend it on tickets to any show. When credit is spent, Nightdrive keeps its usual fee and sends the rest to the seller from the site’s Stripe balance.</p>
+      <p><b>${g.on ? 'On sale.' : 'Not on sale.'}</b> ${g.on ? 'Anyone can buy gift cards on the Gift cards page.' : 'Codes already sold can still be added and spent.'}</p>
+      <div class="row"><button class="btn ${g.on ? 'ghost' : ''}" id="gToggle">${g.on ? 'Stop selling gift cards' : 'Start selling gift cards'}</button></div>
+    </section>
+    <section class="card">
+      <h2 class="h2 flush">Money held for credit</h2>
+      <ul class="plain kv">
+        <li><span>Gift cards sold</span><b>${money(g.sold)} (${g.cards})</b></li>
+        <li><span>Sold, not added to anyone’s credit yet</span><b>${money(g.unredeemed)}</b></li>
+        <li><span>Credit people have now</span><b>${money(g.balances)}</b></li>
+        <li><span>Owed to sellers, waiting</span><b class="${g.waiting.length ? 'bad' : ''}">${money(g.waiting.reduce((a, w) => a + w.owed, 0))}</b></li>
+        <li><span>Site’s available Stripe balance</span><b>${g.available == null ? 'Unknown' : money(g.available)}</b></li>
+      </ul>
+      <p class="small muted">Credit that hasn’t been spent yet (${money(g.unredeemed + g.balances)}) will be paid out to sellers later. With automatic daily payouts, gift card money goes to the bank and the balance may not cover those payments. In Stripe, you can keep a minimum balance under Settings, Payouts.</p>
+      ${g.waiting.length ? html`<h3 class="h3">Waiting to be paid</h3><ul class="plain">${g.waiting.map(w => html`<li><b>${money(w.owed)}</b> · ${w.title || 'Tickets'} <span class="small muted">${fmt.date(w.at)}, tried ${w.tries}×${w.error ? `: ${w.error}` : ''}</span></li>`)}</ul>
+        <div class="row"><button class="btn" id="gRetry">Try these payments again</button></div>` : ''}
+    </section>`);
+    $('#gToggle').onclick = e => busy(e.currentTarget, async () => { draw(await ctx.api.setGiftCards(!g.on)); toast(g.on ? 'Gift cards are off sale.' : 'Gift cards are on sale.', 'good'); });
+    $('#gRetry')?.addEventListener('click', e => busy(e.currentTarget, async () => { const n = await ctx.api.retryCredit(); draw(n); toast(n.waiting.length ? `${n.waiting.length} still waiting.` : 'All paid.', n.waiting.length ? 'bad' : 'good'); }));
+  };
+  draw(await ctx.api.giftAdmin());
 }

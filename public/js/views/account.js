@@ -217,13 +217,13 @@ export async function demoPay(ctx, params, id) {
   const s = await ctx.api.demoSession(id);
   if (!s) { ctx.main.innerHTML = String(html`<section class="page narrow"><h1 class="poster">Checkout expired</h1><a class="btn" href="#/">Go to shows</a></section>`); return; }
   const total = s.line_items.reduce((a, l) => a + l.price_data.unit_amount * l.quantity, 0);
-  const fee = s.payment_intent_data.application_fee_amount;
+  const fee = s.payment_intent_data?.application_fee_amount;
   ctx.main.innerHTML = String(html`<section class="page narrow fakepay">
     <p class="note">Demo stand-in for Stripe Checkout. No card is charged.</p>
     <h1 class="h1">Pay ${money(total)}</h1>
     <ul class="plain">${s.line_items.map(l => html`<li>${l.quantity}× ${l.price_data.product_data.name} <b>${money(l.price_data.unit_amount * l.quantity)}</b>${l.price_data.product_data.description ? html`<br><span class="small muted">${l.price_data.product_data.description}</span>` : ''}</li>`)}</ul>
     ${s.shipping_address_collection ? html`<p class="small muted">Ships to: 1500 W Demo St, Chicago, IL 60622 (sample address)</p>` : ''}
-    <p class="small muted">On a real payment, ${money(total - fee)} goes to the seller (before Stripe’s card fee) and ${money(fee)} to Nightdrive.</p>
+    <p class="small muted">${fee == null ? 'On a real payment, this goes to Nightdrive.' : `On a real payment, ${money(total - fee)} goes to the seller (before Stripe’s card fee) and ${money(fee)} to Nightdrive.`}</p>
     <div class="row"><button class="btn ghost" id="no">Cancel</button><button class="btn" id="yes">Pay with test card</button></div>
   </section>`);
   $('#yes').onclick = e => busy(e.currentTarget, async () => ctx.go(await ctx.api.demoPay(id)));

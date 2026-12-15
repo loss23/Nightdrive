@@ -20,6 +20,7 @@ import * as sheet from './views/sheet.js';
 import * as printTk from './views/print.js';
 import * as taxRep from './views/taxreport.js';
 import * as passes from './views/passes.js';
+import * as giftcards from './views/giftcards.js';
 import * as tablesV from './views/tables.js';
 import * as daySheetV from './views/daysheet.js';
 import * as kioskV from './views/kiosk.js';
@@ -125,6 +126,7 @@ const routes = [
   [/^\/print\/([A-Za-z0-9_-]+)$/, printTk.page],
   [/^\/tax-report$/, taxRep.page],
   [/^\/pass\/([A-Za-z0-9_-]+)$/, passes.page],
+  [/^\/gift-cards$/, giftcards.page],
   [/^\/tables\/([A-Za-z0-9_-]+)$/, tablesV.editor],
   [/^\/daysheet\/([A-Za-z0-9_-]+)$/, daySheetV.page],
   [/^\/kiosk\/([A-Za-z0-9_-]+)$/, kioskV.page],

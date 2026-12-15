@@ -27,7 +27,8 @@ const stripe = {
   // the site's earnings split: pretend fees from a few demo sales, a pretend balance, and pretend transfers
   applicationFees: { list: async () => ({ data: demoFees(), has_more: false }) },
   balance: { retrieve: async () => ({ available: [{ currency: 'usd', amount: 100000 }] }) },
-  transfers: { create: async o => ({ id: 'tr_' + rid(), ...o }) },
+  transfers: { create: async o => ({ id: 'tr_' + rid(), ...o }), createReversal: async (id, o) => ({ id: 'trr_' + rid(), ...o }) },
+  paymentIntents: { retrieve: async id => ({ id, latest_charge: { id: 'ch_' + id, balance_transaction: { fee: 0 } } }) },
 };
 // pretend site fees: about six months of sales across the demo sellers, plus one from a moment ago
 function demoFees() {
@@ -54,6 +55,8 @@ const strip = o => { const { id, ...rest } = o; return rest; };
 const s = fn => async (...a) => { try { return await fn(...a); } finally { save(); } };
 
 if (!load()) { seed(); save(); }
+// gift cards are on in the demo (on the live site an admin turns them on)
+if (!db.read('settings/giftCards')) { db.put('settings/giftCards', { on: true, by: 'demo', at: Date.now() }); save(); }
 // what the server's scheduled job does (expired waitlist holds etc.), once per page load
 server.scheduled().then(save).catch(() => {});
 
@@ -324,6 +327,12 @@ export const api = {
   tableList: async showId => server.tableList(user(), { showId }),
   daySheet: async showId => server.daySheet(user(), { showId }),
   saveDaySheet: s(async data => server.saveDaySheet(user(), data)),
+  giftCardCheckout: s(async data => server.giftCardCheckout(user(), data)),
+  redeemGift: s(async code => server.redeemGift(user(), { code })),
+  myCredit: async () => uid ? server.myCredit(user()) : { balance: 0, log: [], bought: [], on: !!db.read('settings/giftCards')?.on },
+  giftAdmin: async () => server.giftAdmin(user()),
+  setGiftCards: s(async on => server.setGiftCards(user(), { on })),
+  retryCredit: s(async () => server.retryCredit(user())),
   passesForShow: async showId => all('passes', p => (p.showIds || []).includes(showId)),
   voidPaper: s(async (batchId, codes = null) => server.voidPaper(user(), { batchId, codes })),
   updateShowDetails: s(async (showId, patch) => { const cur = db.read(`shows/${showId}`); db.put(`shows/${showId}`, { ...cur, ...patch }); }),

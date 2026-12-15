@@ -46,7 +46,7 @@ export async function me(ctx, params) {
     // December and January: a link to the year in review
     const yr = new Date().getMonth() === 11 ? new Date().getFullYear() : new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : 0;
     const yearBand = yr && tickets.some(t => t.status === 'used' && new Date(toMs(t.startsAt)).getFullYear() === yr) ? html`<a class="yearband" href="#/year?y=${yr}"><b>Your ${yr} on Nightdrive</b><span>The shows, the artists, the venues. See it and share it.</span></a>` : '';
-    body = html`${waitBand}${nudge}${yearBand}<div id="myPasses"></div><div class="row end calrow"><button class="btn ghost sm" data-mycal>Put my shows on my calendar</button></div>${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
+    body = html`${waitBand}${nudge}${yearBand}<div id="myPasses"></div><div class="row end calrow"><a class="btn ghost sm" href="#/gift-cards">Gift cards</a><button class="btn ghost sm" data-mycal>Put my shows on my calendar</button></div>${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
       : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`)}${savedBand}`;
   }

@@ -332,6 +332,34 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (show.hostGroup && !gAcct) fail('failed-precondition', `Tickets go on sale once ${show.hostName || 'the group'} finishes setting up payouts.`);
     const acct = gAcct || await sellerAccount(show.artistId);
     const pct = await ticketTax(show, gAcct), ut = L.taxOn(q.unit, pct);
+    // Nightdrive credit: pays for all of it, or part with the rest on a card
+    if (data.useCredit) {
+      const grand = q.total + ut * qty, fee = await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, q.total);
+      const sp = await holdCredit(user, grand, { fee, acct, showId, title: show.title, qty });
+      if (sp && !sp.card) {
+        const codes = await issueTickets({ showId, qty, unit: q.unit, tax: ut, taxPct: pct, user, paymentIntent: null, stripeAccount: acct, tier: q.tier, early: q.early, promo: q.promo, listUnit: q.listUnit, extra: { ...refd, creditSpend: sp.id, ...(q.pwyc ? { pwyc: true } : {}) } });
+        if (!codes) { await returnSpend(sp.id, 'Sold out'); fail('failed-precondition', 'Sold out.'); }
+        await spendDone(sp.id, codes);
+        await db.doc(`checkoutStarts/${user.uid}_${showId}`).delete().catch(() => {});
+        return { credit: sp.credit, codes, ...(gift ? { gifts: await makeGifts(user, codes, gift) } : {}) };
+      }
+      if (sp) {
+        try {
+          const session = await stripe.checkout.sessions.create({
+            mode: 'payment',
+            line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: sp.card, product_data: { name: `${show.title} · ${qty} ticket${qty === 1 ? '' : 's'}${q.tier.id === L.GA ? '' : ` (${q.tier.name})`}${gift ? ' (gift)' : ''}`,
+              description: `${L.money(grand)}${ut ? ' with tax' : ''}, less ${L.money(sp.credit)} of Nightdrive credit. ${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}${q.promo ? ` · promo code ${q.promo}` : ''}` } } }],
+            payment_intent_data: { application_fee_amount: sp.cardFee, metadata: { kind: 'ticket', showId } },
+            customer_email: user.email || undefined,
+            metadata: { kind: 'ticket', showId, qty: String(qty), spend: sp.id, credit: String(sp.credit), ...(ut ? { tax: String(ut), taxPct: String(pct) } : {}), tier: q.tier.id, early: q.early ? '1' : '', promo: q.promo, list: String(q.listUnit), uid: user.uid, name: (user.name || '').slice(0, 80), ...(refd.ref ? { ref: refd.ref, refName: refd.refName } : {}), ...(src ? { src } : {}), ...(gift ? { gift: '1', giftTo: gift.email, giftNote: gift.note } : {}), m_ids: showId, m_n: String(qty), ...metaMeta(metaCtx(user, data)) },
+            success_url: `${appUrl}/#/paid?kind=ticket&id=${showId}${gift ? '&gift=1' : ''}${SID}`,
+            cancel_url: `${appUrl}/#/show/${showId}`,
+            expires_at: Math.floor(now() / 1000) + 30 * 60,
+          }, { stripeAccount: acct });
+          return { url: session.url, value: q.total, tax: ut * qty, credit: sp.credit, contentIds: [showId], numItems: qty };
+        } catch (e) { await returnSpend(sp.id); throw e; }
+      }
+    }
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       line_items: [{ quantity: qty, price_data: { currency: 'usd', unit_amount: q.unit, product_data: { name: `${show.title} · ${q.tier.id === L.GA ? show.hostName || show.artistName : q.tier.name}${q.early ? ' (early bird)' : ''}${q.pwyc ? ' (pay what you can)' : ''}${gift ? ' (gift)' : ''}`, description: `${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}${q.promo ? ` · promo code ${q.promo}` : ''}` } } },
@@ -498,6 +526,211 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     }
   }
 
+  // ---------- Nightdrive gift cards (site-wide credit) ----------
+  // A gift card is bought on Nightdrive's own Stripe account. Redeeming it adds credit for that person
+  // (credit/{uid}, in lots so each dollar remembers which card charge it came from). Spending credit on
+  // tickets makes a ledger entry (creditSpends/{id}); Nightdrive keeps its usual fee on that part and sends
+  // the rest to the seller with a Stripe transfer, tied to the card's charge when it can be. If the site's
+  // balance can't cover a transfer yet, the entry waits and the scheduled job tries again.
+  const giftsOn = async () => !!(await get('settings/giftCards'))?.on;
+  async function giftCardCheckout(user, data = {}) {
+    if (!(await giftsOn())) fail('failed-precondition', 'Gift cards aren’t on sale yet.');
+    const amount = Math.round(Number(data.amount));
+    if (!L.giftAmountOk(amount)) fail('invalid-argument', `Pick an amount from ${L.money(L.GIFT_MIN)} to ${L.money(L.GIFT_MAX)}, in whole dollars.`);
+    const toName = String(data.toName || '').trim().slice(0, 60), note = String(data.note || '').trim().slice(0, 140);
+    let code = L.giftCode(rand);
+    while (await get(`giftCards/${code}`)) code = L.giftCode(rand);
+    const ref = db.doc(`giftCards/${code}`);
+    await ref.set({ code, amount, buyerUid: user.uid, buyerName: user.name || '', toName, note, status: 'pending', createdAt: ts() });
+    try {
+      const session = await stripe.checkout.sessions.create({
+        mode: 'payment',
+        line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: amount, product_data: { name: `Nightdrive gift card, ${L.money(amount)}`, description: 'Credit for tickets to any show on Nightdrive. It doesn’t expire.' } } }],
+        ...(user.email ? { customer_email: user.email } : {}),
+        payment_intent_data: { description: `Nightdrive gift card, ${L.money(amount)}`, metadata: { kind: 'giftcard', code } },
+        metadata: { kind: 'giftcard', code, uid: user.uid, m_no: '1' },
+        success_url: `${appUrl}/#/gift-cards?paid=${code}`,
+        cancel_url: `${appUrl}/#/gift-cards`,
+        expires_at: Math.floor(now() / 1000) + 30 * 60,
+      });
+      await ref.update({ sessionId: session.id });
+      return { url: session.url };
+    } catch (e) { await ref.delete(); throw e; }
+  }
+  async function giftCardPaid(o) {
+    const ref = db.doc(`giftCards/${o.metadata.code}`), card = await get(`giftCards/${o.metadata.code}`);
+    if (!card || card.status !== 'pending') return;
+    // the charge (so spending can be tied to it) and Stripe's fee on it
+    let charge = '', cost = null;
+    try { const pi = await stripe.paymentIntents.retrieve(o.payment_intent, { expand: ['latest_charge.balance_transaction'] }); charge = pi?.latest_charge?.id || (typeof pi?.latest_charge === 'string' ? pi.latest_charge : ''); cost = pi?.latest_charge?.balance_transaction?.fee ?? null; } catch {}
+    await ref.update({ status: 'paid', paidAt: ts(), paymentIntent: o.payment_intent || '', charge, ...(cost != null ? { cost } : {}) });
+    await notify([card.buyerUid], { title: 'Your gift card is ready', body: `${L.money(card.amount)} of Nightdrive credit. Send the code${card.toName ? ` to ${card.toName}` : ''}, or add it to your own account.`, url: '/#/gift-cards', kind: 'sales' }).catch(() => {});
+  }
+  async function redeemGift(user, { code } = {}) {
+    const c = L.cleanGiftCode(code);
+    if (!c) fail('invalid-argument', 'Gift card codes look like ND-ABCD-EFGH-JKLM.');
+    const cardRef = db.doc(`giftCards/${c}`), credRef = db.doc(`credit/${user.uid}`);
+    const added = await db.runTransaction(async tx => {
+      const cs = await tx.get(cardRef), cr = await tx.get(credRef);
+      const card = cs.exists ? cs.data() : null;
+      if (!card || (card.status !== 'paid' && card.status !== 'redeemed')) fail('not-found', 'That code doesn’t match a gift card.');
+      if (card.status === 'redeemed') fail('failed-precondition', card.redeemedBy === user.uid ? 'You already added this gift card.' : 'This gift card was already used.');
+      const cur = cr.exists ? cr.data() : {};
+      tx.update(cardRef, { status: 'redeemed', redeemedBy: user.uid, redeemedAt: ts() });
+      tx.set(credRef, { balance: (cur.balance || 0) + card.amount, lots: [...(cur.lots || []), { gift: c, charge: card.charge || '', left: card.amount, at: now() }],
+        log: [{ at: now(), amount: card.amount, what: card.buyerUid === user.uid ? 'Gift card' : `Gift card from ${card.buyerName || 'a friend'}` }, ...(cur.log || [])].slice(0, 30) });
+      return card.amount;
+    });
+    return { added, ...(await myCredit(user)) };
+  }
+  async function myCredit(user) {
+    const cr = await get(`credit/${user.uid}`);
+    const bought = (await db.collection('giftCards').where('buyerUid', '==', user.uid).get()).docs.map(d => d.data())
+      .filter(g => g.status === 'paid' || g.status === 'redeemed')
+      .map(g => ({ code: g.code, amount: g.amount, toName: g.toName || '', note: g.note || '', used: g.status === 'redeemed', mine: g.redeemedBy === user.uid, at: L.toMs(g.paidAt || g.createdAt) }))
+      .sort((a, b) => b.at - a.at);
+    return { balance: cr?.balance || 0, log: cr?.log || [], bought, on: await giftsOn() };
+  }
+  // Take credit for an order. Returns the ledger entry (with how much goes on a card), or null if the
+  // person has no credit. fee: Nightdrive's fee on the whole order; credit pays its share of it.
+  async function holdCredit(user, total, { fee, acct, showId, title, qty }) {
+    const credRef = db.doc(`credit/${user.uid}`), spRef = db.collection('creditSpends').doc();
+    return db.runTransaction(async tx => {
+      const cr = await tx.get(credRef), cur = cr.exists ? cr.data() : {};
+      const sp = L.creditSplit(total, cur.balance || 0);
+      if (!sp.credit) return null;
+      const take = L.takeCredit(cur.lots, sp.credit);
+      if (!take) return null;
+      const feeCredit = Math.min(sp.credit, Math.round(fee * sp.credit / total)), cardFee = Math.max(0, fee - feeCredit);
+      const entry = { id: spRef.id, uid: user.uid, name: user.name || '', showId, title: title || '', acct, qty, total, credit: sp.credit, card: sp.card, fee: feeCredit, cardFee, net: sp.credit - feeCredit,
+        used: take.used, status: 'held', back: 0, netBack: 0, ticketsBack: 0, transfers: [], tries: 0, at: now() };
+      tx.set(spRef, entry);
+      tx.set(credRef, { ...cur, balance: (cur.balance || 0) - sp.credit, lots: take.lots, log: [{ at: now(), amount: -sp.credit, what: title || 'Tickets' }, ...(cur.log || [])].slice(0, 30) });
+      return entry;
+    });
+  }
+  // put credit back on the person's account (a cancelled checkout, a refund)
+  async function creditBack(tx, uid, amount, what) {
+    const credRef = db.doc(`credit/${uid}`), cr = await tx.get(credRef), cur = cr.exists ? cr.data() : {};
+    tx.set(credRef, { ...cur, balance: (cur.balance || 0) + amount, lots: [...(cur.lots || []), { gift: 'refund', charge: '', left: amount, at: now() }],
+      log: [{ at: now(), amount, what }, ...(cur.log || [])].slice(0, 30) });
+  }
+  // a held entry whose checkout never finished (or sold out): all the credit goes back
+  async function returnSpend(id, why = 'Checkout cancelled') {
+    const ref = db.doc(`creditSpends/${id}`);
+    await db.runTransaction(async tx => {
+      const s = await tx.get(ref), sp = s.exists ? s.data() : null;
+      if (!sp || sp.status !== 'held') return;
+      await creditBack(tx, sp.uid, sp.credit, why);
+      tx.update(ref, { status: 'returned', back: sp.credit, netBack: sp.net });
+    });
+  }
+  // the order went through: book Nightdrive's part as site earnings and pay the seller
+  async function spendDone(id, codes) {
+    const ref = db.doc(`creditSpends/${id}`), sp = await get(`creditSpends/${id}`);
+    if (!sp || sp.status !== 'held') return;
+    await ref.update({ status: 'due', codes });
+    if (sp.fee > 0) {
+      const c = now(), m = monthOf(c), split = await get('splits/site');
+      const pct = c >= (Number(split?.history?.[0]?.from) || Infinity) ? L.sharePctAt(split, c) : 0;
+      const mref = db.doc(`siteFees/${m}`);
+      await db.runTransaction(async tx => {
+        const cur = await tx.get(mref), fees = { ...(cur.exists ? cur.data().fees || {} : {}) };
+        fees[`credit_${id}`] = { a: sp.fee, r: 0, c, acct: sp.acct || '', k: 'credit', p: pct, s: L.feeShare({ amount: sp.fee, amount_refunded: 0 }, pct) };
+        tx.set(mref, { fees });
+      });
+      await ref.update({ feeMonth: m });
+    }
+    await payCredit(id);
+  }
+  // send what's owed to the seller; returns the entry's status ('sent' or 'waiting')
+  async function payCredit(id) {
+    const ref = db.doc(`creditSpends/${id}`), sp = await get(`creditSpends/${id}`);
+    if (!sp || (sp.status !== 'due' && sp.status !== 'waiting')) return sp?.status || 'missing';
+    const transfers = [...(sp.transfers || [])];
+    const sent = () => transfers.reduce((a, t) => a + t.amount, 0);
+    let owed = sp.net - (sp.netBack || 0) - sent();
+    // tie each part to the card charge its credit came from, as far as that charge's share goes
+    const shares = (sp.used || []).map(u => ({ charge: u.charge || '', amount: Math.round(u.amount * sp.net / sp.credit) }));
+    for (const t of transfers) { const s = shares.find(x => x.charge === (t.charge || '') && x.amount > 0); if (s) s.amount -= Math.min(s.amount, t.amount); }
+    try {
+      while (owed > 0) {
+        const s = shares.find(x => x.amount > 0) || { charge: '', amount: owed };
+        const amount = Math.min(owed, s.amount);
+        const t = await stripe.transfers.create({ amount, currency: 'usd', destination: sp.acct, ...(s.charge ? { source_transaction: s.charge } : {}), transfer_group: `credit_${id}`,
+          description: `Nightdrive credit: ${sp.title || 'tickets'}`, metadata: { kind: 'gift_credit', spend: id, showId: sp.showId || '' } }, { idempotencyKey: `credit_${id}_${transfers.length}` });
+        transfers.push({ id: t.id, amount, charge: s.charge, reversed: 0 }); s.amount -= amount; owed -= amount;
+      }
+      await ref.update({ status: 'sent', transfers, error: '', sentAt: now() });
+      return 'sent';
+    } catch (e) {
+      await ref.update({ status: 'waiting', transfers, error: String(e.message || e).slice(0, 300), tries: (sp.tries || 0) + 1, triedAt: now() });
+      return 'waiting';
+    }
+  }
+  // One ticket bought partly or wholly with credit is refunded: its share of the credit goes back to the buyer,
+  // the seller's share comes back from them (or is no longer owed), and Nightdrive's fee on it is refunded too.
+  // Returns the credit put back.
+  async function ticketCreditBack(t, why) {
+    if (!t.creditSpend) return 0;
+    const ref = db.doc(`creditSpends/${t.creditSpend}`);
+    const r = await db.runTransaction(async tx => {
+      const s = await tx.get(ref), sp = s.exists ? s.data() : null;
+      if (!sp || sp.status === 'held' || sp.status === 'returned') return null;
+      const n = (sp.codes || []).length || sp.qty || 1, last = (sp.ticketsBack || 0) + 1 >= n;
+      const back = last ? sp.credit - (sp.back || 0) : Math.floor(sp.credit / n), net = last ? sp.net - (sp.netBack || 0) : Math.floor(sp.net / n);
+      if (back <= 0) return null;
+      await creditBack(tx, sp.uid, back, why);
+      tx.update(ref, { back: (sp.back || 0) + back, netBack: (sp.netBack || 0) + net, ticketsBack: (sp.ticketsBack || 0) + 1 });
+      return { back, net, fee: back - net, sp };
+    });
+    if (!r) return 0;
+    // take back what was already sent to the seller for this ticket
+    let need = r.net;
+    const transfers = (r.sp.transfers || []).map(x => ({ ...x }));
+    for (const x of transfers) {
+      const room = x.amount - (x.reversed || 0), amt = Math.min(room, need);
+      if (amt <= 0) continue;
+      try { await stripe.transfers.createReversal(x.id, { amount: amt, metadata: { kind: 'gift_credit_refund', ticket: t.code || '' } }); x.reversed = (x.reversed || 0) + amt; need -= amt; }
+      catch (e) { console.warn('credit reversal', e.message); await ref.update({ reversalError: String(e.message || e).slice(0, 300) }); break; }
+    }
+    await ref.update({ transfers, ...(r.sp.status === 'waiting' && r.sp.net - (r.sp.netBack || 0) - r.net <= transfers.reduce((a, x) => a + x.amount, 0) ? { status: 'sent' } : {}) });
+    if (r.fee > 0 && r.sp.feeMonth) {
+      const mref = db.doc(`siteFees/${r.sp.feeMonth}`);
+      await db.runTransaction(async tx => {
+        const cur = await tx.get(mref), fees = { ...(cur.exists ? cur.data().fees || {} : {}) }, e = fees[`credit_${r.sp.id}`];
+        if (!e) return;
+        const rr = Math.min(e.a, (e.r || 0) + r.fee);
+        fees[`credit_${r.sp.id}`] = { ...e, r: rr, s: L.feeShare({ amount: e.a, amount_refunded: rr }, e.p) };
+        tx.set(mref, { fees });
+      });
+    }
+    return r.back;
+  }
+  // site admins: turn gift card sales on or off, see what's outstanding, and retry waiting payments to sellers
+  async function giftAdmin(user) {
+    if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only site admins can see this.');
+    const [cards, creds, spends] = await Promise.all([db.collection('giftCards').get(), db.collection('credit').get(), db.collection('creditSpends').get()]);
+    const sold = cards.docs.map(d => d.data()).filter(g => g.status === 'paid' || g.status === 'redeemed');
+    const waiting = spends.docs.map(d => d.data()).filter(s => s.status === 'waiting')
+      .map(s => ({ id: s.id, title: s.title, owed: s.net - (s.netBack || 0) - (s.transfers || []).reduce((a, t) => a + t.amount, 0), error: s.error || '', at: s.at, tries: s.tries || 0 }));
+    let available = null;
+    try { available = ((await stripe.balance.retrieve()).available || []).filter(b => b.currency === 'usd').reduce((a, b) => a + b.amount, 0); } catch {}
+    return { on: await giftsOn(), sold: sold.reduce((a, g) => a + g.amount, 0), cards: sold.length,
+      unredeemed: sold.filter(g => g.status === 'paid').reduce((a, g) => a + g.amount, 0),
+      balances: creds.docs.reduce((a, d) => a + (d.data().balance || 0), 0), waiting, available };
+  }
+  async function setGiftCards(user, { on } = {}) {
+    if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only site admins can do that.');
+    await db.doc('settings/giftCards').set({ on: !!on, by: user.uid, at: now() });
+    return giftAdmin(user);
+  }
+  async function retryCredit(user) {
+    if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only site admins can do that.');
+    for (const d of (await db.collection('creditSpends').where('status', '==', 'waiting').get()).docs) await payCredit(d.id);
+    return giftAdmin(user);
+  }
+
   // ---------- Stripe webhook ----------
   async function handleEvent(event) {
     const o = event.data.object;
@@ -526,6 +759,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (kind === 'pass') return passPaid(o, event.account);
       if (kind === 'table') return tablePaid(o, event.account);
       if (kind === 'print') return printPaid(o);
+      if (kind === 'giftcard') return giftCardPaid(o);
     }
   }
 
@@ -565,10 +799,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   }
 
   async function ticketsPaid(o, account) {
-    const qty = Number(o.metadata.qty), tax = Number(o.metadata.tax) || 0;
-    const unit = Math.round((o.amount_total - tax * qty) / qty);
-    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, tax, taxPct: Number(o.metadata.taxPct) || 0, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref || o.metadata.src ? { ...(o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : {}), ...(L.cleanSource(o.metadata.src) ? { src: o.metadata.src } : {}) } : null, hook: false });
-    if (!codes) { await refund(o.payment_intent, account); return 'refunded'; }
+    const qty = Number(o.metadata.qty), tax = Number(o.metadata.tax) || 0, spend = o.metadata.spend || '', credit = Number(o.metadata.credit) || 0;
+    const unit = Math.round((o.amount_total + credit - tax * qty) / qty);
+    const codes = await issueTickets({ showId: o.metadata.showId, qty, unit, tax, taxPct: Number(o.metadata.taxPct) || 0, user: { uid: o.metadata.uid, name: o.metadata.name }, paymentIntent: o.payment_intent, sessionId: o.id, stripeAccount: account, tier: { id: o.metadata.tier || L.GA }, early: o.metadata.early === '1', promo: o.metadata.promo || '', listUnit: o.metadata.list ? Number(o.metadata.list) : null, extra: o.metadata.ref || o.metadata.src || spend ? { ...(o.metadata.ref ? { ref: o.metadata.ref, refName: o.metadata.refName || '' } : {}), ...(L.cleanSource(o.metadata.src) ? { src: o.metadata.src } : {}), ...(spend ? { creditSpend: spend } : {}) } : null, hook: false });
+    if (!codes) { await refund(o.payment_intent, account); if (spend) await returnSpend(spend, 'Sold out'); return 'refunded'; }
+    if (spend) await spendDone(spend, codes);
     await db.doc(`checkoutStarts/${o.metadata.uid}_${o.metadata.showId}`).delete().catch(() => {});
     if (o.metadata.gift === '1') await makeGifts({ uid: o.metadata.uid, name: o.metadata.name }, codes, { email: o.metadata.giftTo || '', note: o.metadata.giftNote || '' }).catch(e => console.error('gift links', e));
     const show = await get(`shows/${o.metadata.showId}`);
@@ -622,6 +857,12 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const ref = db.doc(`tableBookings/${o.metadata.showId}_${o.metadata.tableId}`), b = await get(`tableBookings/${o.metadata.showId}_${o.metadata.tableId}`);
       if (b?.status === 'held' && b.uid === o.metadata.uid) await ref.delete();
     }
+    if (k === 'giftcard') {
+      const g = await get(`giftCards/${o.metadata.code}`);
+      if (g?.status === 'pending') await db.doc(`giftCards/${o.metadata.code}`).delete();
+    }
+    // a ticket checkout that used credit: the credit goes back
+    if (k === 'ticket' && o.metadata?.spend) await returnSpend(o.metadata.spend);
     if (k === 'print') {
       const po = await get(`paperOrders/${o.metadata.orderId}`);
       if (po?.status === 'pending') await db.doc(`paperOrders/${o.metadata.orderId}`).update({ status: 'expired' });
@@ -1080,6 +1321,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       // a pass covers other shows too: refund only this show's share of it
       if (t.passCode && t.paymentIntent) { if (t.price) await refund(t.paymentIntent, t.stripeAccount || fallbackAcct, (t.price || 0) + (t.tax || 0)); }
       else if (t.paymentIntent && !refunded.has(t.paymentIntent)) { await refund(t.paymentIntent, t.stripeAccount || fallbackAcct); refunded.add(t.paymentIntent); }
+      // the part paid with Nightdrive credit goes back as credit
+      if (t.creditSpend) await ticketCreditBack({ ...t, code: d.id }, `Refund: ${show.title}`);
       await d.ref.update({ status: 'refunded' });
     }
     await notify(tickets.docs.map(d => d.data().fanId), { title: `Cancelled: ${show.title}`, body: 'The host cancelled this show. Paid tickets are being refunded to your card.', url: '/#/me', kind: 'cancel' });
@@ -1378,7 +1621,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (L.toMs(t.createdAt) > show.rescheduledAt) fail('failed-precondition', 'You got this ticket after the show was moved, so the usual refund rules apply.');
     if (now() > (show.refundUntil || 0)) fail('failed-precondition', 'Refunds for the date change closed. Contact the host.');
     if (t.status !== 'valid') fail('failed-precondition', t.status === 'used' ? 'This ticket was already used.' : 'This ticket was already refunded.');
-    const paid = !!t.paymentIntent && (t.price || 0) > 0, amount = paid ? (t.price || 0) + (t.tax || 0) : 0;
+    const paid = (!!t.paymentIntent || !!t.creditSpend) && (t.price || 0) > 0, amount = paid ? (t.price || 0) + (t.tax || 0) : 0;
     const ok = await db.runTransaction(async tx => {
       const cur = await tx.get(tRef), sh = await tx.get(db.doc(`shows/${t.showId}`));
       if (cur.data()?.status !== 'valid') return false;
@@ -1391,7 +1634,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (!ok) fail('failed-precondition', 'This ticket was already refunded.');
     if (paid) {
       const acct = t.stripeAccount || (show.hostGroup ? (await get(`payouts/group_${show.hostGroup}`))?.stripeAccountId : (await get(`payouts/${show.artistId}`))?.stripeAccountId);
-      await refund(t.paymentIntent, acct, amount);
+      // credit first goes back as credit; the rest back to the card
+      const back = t.creditSpend ? await ticketCreditBack({ ...t, code }, `Refund: ${show.title}`) : 0;
+      if (t.paymentIntent && amount - back > 0) await refund(t.paymentIntent, acct, amount - back);
     }
     await notify([show.artistId], { title: `Refund after the date change: ${show.title}`, body: `${t.fanName || 'A fan'} can’t make the new date, so their ticket was refunded and the spot opened up.`, url: `/#/dash?tab=sales&show=${t.showId}`, kind: 'sales' }).catch(() => {});
     return { refunded: amount, code };
@@ -1779,7 +2024,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   }
   const ticketRow = t => ({ code: t.code, type: t.type === 'vip' ? 'guest_list' : t.type === 'giveaway' ? 'giveaway' : 'paid', tier: t.tierName || 'General admission', price: (t.price || 0) / 100,
     ...(t.due && !t.paidAt ? { due_at_door: t.due / 100 } : {}), early_bird: !!t.early, promo_code: t.promo || '', status: t.status });
-  const channelOf = t => t.door ? (t.paidMethod === 'cash' ? 'door_cash' : t.paidMethod === 'card' ? 'door_card' : 'door') : t.type === 'giveaway' ? 'giveaway' : t.type === 'vip' ? 'guest_list' : t.payAtDoor ? 'reserved' : t.paymentIntent ? 'online' : 'free';
+  const channelOf = t => t.door ? (t.paidMethod === 'cash' ? 'door_cash' : t.paidMethod === 'card' ? 'door_card' : 'door') : t.type === 'giveaway' ? 'giveaway' : t.type === 'vip' ? 'guest_list' : t.payAtDoor ? 'reserved' : t.paymentIntent || t.creditSpend ? 'online' : 'free';
   const sourceOf = t => ({ channel: channelOf(t), ref: t.ref || '', ref_name: t.refName || (t.ref ? t.ref : '') });
   // the data for one update. f: the parts the coordinator chose; buyer: { uid, name, email }
   async function hookData(show, f, { buyer = null, tickets = null, extra = {} } = {}) {
@@ -2563,6 +2808,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // Scheduled job (every few minutes): show reminders the day before, waitlist holds that ran out, and queued pushes.
   async function scheduled() {
     const t = now(), out = { reminders: 0, expired: 0, pushed: 0 };
+    // 0. payments to sellers for spent credit that were waiting on the site's Stripe balance
+    try { for (const d of (await db.collection('creditSpends').where('status', '==', 'waiting').get()).docs.slice(0, 10)) { if (t - (d.data().triedAt || 0) > 3600e3) await payCredit(d.id); } } catch (e) { console.warn('credit retry', e.message); }
     // 1. reminders for shows starting in the next 20–26 hours
     const soon = (await db.collection('shows').where('startsAt', '>=', new Date(t + 20 * 3600e3)).where('startsAt', '<=', new Date(t + 26 * 3600e3)).get()).docs;
     for (const d of soon.slice(0, 5)) {
@@ -3126,5 +3373,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

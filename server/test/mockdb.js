@@ -74,7 +74,7 @@ export function makeDb() {
 }
 
 export function makeStripe() {
-  const calls = { sessions: [], refunds: [], accounts: [], transfers: [] };
+  const calls = { sessions: [], refunds: [], accounts: [], transfers: [], reversals: [] };
   const fees = [], balance = { available: [{ currency: 'usd', amount: 0 }] };
   let n = 0;
   return {
@@ -89,6 +89,10 @@ export function makeStripe() {
     refunds: { create: async (o, opts) => { calls.refunds.push({ ...o, _account: opts?.stripeAccount }); return { id: 're_' + (++n) }; } },
     applicationFees: { list: async p => ({ data: fees.filter(f => f.created >= (p.created?.gte || 0)), has_more: false }) },
     balance: { retrieve: async () => balance },
-    transfers: { create: async (o, opts) => { calls.transfers.push({ ...o, _key: opts?.idempotencyKey }); balance.available[0].amount -= o.amount; return { id: 'tr_' + (++n) }; } },
+    transfers: {
+      create: async (o, opts) => { if (!o.source_transaction && balance.available[0].amount < o.amount && balance.strict) throw new Error('Insufficient funds in Stripe account.'); calls.transfers.push({ ...o, _key: opts?.idempotencyKey }); balance.available[0].amount -= o.amount; return { id: 'tr_' + (++n) }; },
+      createReversal: async (id, o) => { calls.reversals.push({ id, ...o }); return { id: 'trr_' + (++n) }; },
+    },
+    paymentIntents: { retrieve: async id => ({ id, latest_charge: { id: 'ch_' + id, balance_transaction: {} } }) },
   };
 }

@@ -32,6 +32,14 @@ export function terms(ctx) {
       <li>Some shows let you book a table or booth for your group. The booking price covers entry for everyone in your party (each gets a ticket). A minimum spend, if listed, is paid at the venue on the night and is between you and the venue. A table is held for you for 20 minutes while you pay; if someone else’s payment lands first, yours is refunded.</li>
       <li>Prices on Nightdrive are before sales tax. If the seller charges sales tax, it’s added at checkout (and at the door) and shown before you pay. When a purchase is refunded in full, its tax is too.</li>
     </ul>`],
+    ['giftcards', 'Gift cards and Nightdrive credit', html`<ul>
+      <li>Nightdrive gift cards are sold by RMP. Adding a gift card code to your account turns it into Nightdrive credit.</li>
+      <li>Credit can be used for tickets to any show sold on Nightdrive. When you use it, the seller is paid by RMP for that part of your order.</li>
+      <li>Gift cards and credit don’t expire and have no fees. They can’t be exchanged for cash, resold, or reloaded, except where the law requires.</li>
+      <li>A code is like cash: anyone who has it can add it. Keep it safe. We can’t replace a code someone else added first.</li>
+      <li>If a show is cancelled or a ticket paid with credit is refunded, the part paid with credit comes back to your account as credit. The part paid by card goes back to your card.</li>
+      <li>For questions about a gift card, including a refund of one nobody has added yet, contact us below.</li>
+    </ul>`],
     ['ages', 'Age-restricted shows', html`<p>Artists can mark a show 18+ or 21+. Nightdrive doesn’t check ages; the venue does. Bring a valid photo ID. If you’re turned away at the door for age, any refund is up to the artist or venue, so check the age label before you buy.</p>`],
     ['merch', 'Merch', html`<p>Merch is sold and shipped by the artist. You enter your shipping address at checkout, and the artist ships your order. Questions about delivery, sizes, returns or exchanges go to the artist; we’ll help put you in touch.</p>
       <p>Some artists sell merch through their own Shopify store. For those items, checkout happens on Shopify, and the purchase is between you and the artist’s store, under that store’s policies. Nightdrive isn’t a party to it.</p>`],

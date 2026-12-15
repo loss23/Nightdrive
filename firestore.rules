@@ -808,5 +808,22 @@ service cloud.firestore {
     match /payments/{id} {
       allow read, write: if false;
     }
+
+    // Nightdrive gift cards and credit: all through the payment server. Codes are secrets, so nobody reads
+    // giftCards directly; people see their own credit, and anyone can see whether gift cards are on sale.
+    match /giftCards/{code} {
+      allow read, write: if false;
+    }
+    match /credit/{uid} {
+      allow read: if isMe(uid);
+      allow write: if false;
+    }
+    match /creditSpends/{id} {
+      allow read, write: if false;
+    }
+    match /settings/{key} {
+      allow read: if key == 'giftCards';
+      allow write: if false;
+    }
   }
 }
