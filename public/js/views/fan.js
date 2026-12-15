@@ -1,4 +1,5 @@
 // "My stuff": your tickets, who you follow, merch orders, and links to your desks. Plus the after-payment page.
+import { LANGS, currentLang, setLang } from '../i18n.js';
 import * as split from './split.js';
 import * as cal from './calendar.js';
 import { html, $, $$, fmt, money, avatar, toast, modal, raw, busy, confirmBox, mapsLink } from '../ui.js';
@@ -75,6 +76,9 @@ export async function me(ctx, params) {
     body = html`<section class="card" aria-labelledby="lookH"><h2 class="h2 flush" id="lookH">Theme</h2>
         <p class="muted">How Nightdrive looks on this device. You can also change it at the bottom of any page.</p>
         <div class="themes" role="radiogroup" aria-labelledby="lookH">${raw(themePicker('look'))}</div></section>
+      <section class="card" aria-labelledby="langH"><h2 class="h2 flush" id="langH">Language</h2>
+        <p class="muted">Shows, tickets and your stuff in English or Spanish. Artists’ own words stay as they wrote them.</p>
+        <div class="row langpick" data-noi18n>${LANGS.map(([k, n]) => html`<button type="button" class="btn ${k === currentLang() ? '' : 'ghost'} sm" data-lang="${k}" lang="${k}" aria-pressed="${k === currentLang()}">${n}</button>`)}</div></section>
       <p class="small"><a href="#/bookings">Booking requests</a>: artists you’ve asked to book, and their answers.</p>
       <section class="card" aria-labelledby="pushH" id="pushCard"><h2 class="h2 flush" id="pushH">Notifications</h2>
         <p class="muted">Show reminders the day before, messages from artists you follow, waitlist spots and giveaway wins, on this device.</p>
@@ -123,7 +127,7 @@ export async function me(ctx, params) {
     $('#nudgeOn').onclick = e => busy(e.target, async () => { await enablePush(); toast('Notifications are on.', 'good'); nb.remove(); });
     $('#nudgeNo').onclick = () => { localStorage.setItem('nd_push_nudged', '1'); nb.remove(); };
   }).catch(() => {});
-  if (tab === 'account') { pushCard(ctx, $('#pushBody')); wireThemePicker(ctx.main, 'look'); $('#adsOn')?.addEventListener('change', e => { setAdsOff(!e.target.checked); toast(e.target.checked ? 'Ad measurement is on.' : 'Ad measurement is off.', 'good'); setTimeout(() => location.reload(), 600); }); wireRoles(ctx, $('#roles'), true); $('#delAcct').onclick = () => deleteFlow(ctx); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
+  if (tab === 'account') { $$('[data-lang]').forEach(b => b.onclick = () => setLang(b.dataset.lang)); pushCard(ctx, $('#pushBody')); wireThemePicker(ctx.main, 'look'); $('#adsOn')?.addEventListener('change', e => { setAdsOff(!e.target.checked); toast(e.target.checked ? 'Ad measurement is on.' : 'Ad measurement is off.', 'good'); setTimeout(() => location.reload(), 600); }); wireRoles(ctx, $('#roles'), true); $('#delAcct').onclick = () => deleteFlow(ctx); const card = $('#appCard'); installButton($('#appInstall')); const paint = () => { card.hidden = $('#appInstall').hidden; }; paint(); document.addEventListener('nd-installable', paint); }
   const claimLink = id => `${location.origin}${location.pathname}#/claim/${id}`;
   $$('[data-send]').forEach(b => b.onclick = () => sendFlow(ctx, tickets.find(t => t.code === b.dataset.send), claimLink));
   $$('[data-link]').forEach(b => b.onclick = () => copyLink(claimLink(b.dataset.link)));

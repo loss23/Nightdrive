@@ -53,6 +53,7 @@ import { setGroupMap, coordOnly } from './views/parts.js';
 import * as meta from './meta.js';
 import { startCosmos, enableTilt } from './cosmos.js';
 import { initTheme, applyTheme, THEMES, currentTheme, switchTheme } from './theme.js';
+import { startI18n, LANGS, currentLang, setLang } from './i18n.js';
 
 initTheme();
 const cosmos = startCosmos();
@@ -67,6 +68,18 @@ const cosmos = startCosmos();
   }
 }
 enableTilt();
+// language: English or Spanish (fan screens), in the footer next to the theme
+{
+  const theme = document.querySelector('.foot-theme');
+  if (theme) {
+    const lab = document.createElement('label');
+    lab.className = 'foot-theme';
+    lab.innerHTML = `<span>Language</span><select id="footLang" aria-label="Language">${LANGS.map(([k, n]) => `<option value="${k}" ${k === currentLang() ? 'selected' : ''} lang="${k}">${n}</option>`).join('')}</select>`;
+    theme.after(lab);
+    lab.querySelector('select').onchange = e => setLang(e.target.value);
+  }
+}
+startI18n();
 
 // Shared state every view can read: who is signed in and which profiles they have.
 meta.instrument(api);

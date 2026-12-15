@@ -29,7 +29,7 @@ export async function hypeWall(ctx, box, show, { canPost = false, own = false } 
       ${posts.length ? html`<ul class="plain hypelist">${list.map(p => html`<li class="${p.host ? 'host' : ''}">
         <div class="hypehead">${avatar(p.name, '', 'sm')}<b>${p.name}</b>${p.host ? html`<span class="chip">Host</span>` : ''}<span class="small muted">${timeAgo(p.at)}</span>
           ${me && (p.uid === me || own) ? html`<button class="linkish small hypedel" data-hdel="${p.id}" aria-label="Delete ${p.name}’s post">Delete</button>` : ''}</div>
-        <p class="hypetext">${p.text}</p>
+        <p class="hypetext" data-noi18n>${p.text}</p>
         <div class="reacts" role="group" aria-label="Reactions">${REACTS.map(([k, e, label]) => { const n = (p.reacts?.[k] || []).length, on = !!me && (p.reacts?.[k] || []).includes(me);
           return html`<button class="react ${on ? 'on' : ''}" data-hid="${p.id}" data-r="${k}" aria-pressed="${on}" aria-label="${label}${n ? `, ${n}` : ''}"><span aria-hidden="true">${e}</span>${n ? html`<span>${n}</span>` : ''}</button>`; })}</div></li>`)}</ul>
         ${posts.length > SHOWN && !all ? html`<button class="btn ghost sm" id="hypeMore">Show all ${posts.length}</button>` : ''}`

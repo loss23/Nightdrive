@@ -137,7 +137,7 @@ export async function coordinator(ctx, params, id) {
     </header>
 
     ${a.bio || links.length ? html`<section class="about" aria-label="About ${a.name}">
-      ${a.bio ? html`<p class="prose">${a.bio}</p>` : ''}
+      ${a.bio ? html`<p class="prose" data-noi18n>${a.bio}</p>` : ''}
       ${links.length ? html`<p class="links">${links.map(u => html`<a class="pill" href="${u.href}" target="_blank" rel="noopener">${linkName(u)}</a>`)}</p>` : ''}
     </section>` : own ? html`<p class="note">Add a bio and links in <a href="#/dash?tab=profile">your profile</a>.</p>` : ''}
 
@@ -193,7 +193,7 @@ export async function artist(ctx, params, id) {
     </header>
 
     ${a.bio || links.length || sp ? html`<section class="about" aria-label="About ${a.name}">
-      ${a.bio ? html`<p class="prose">${a.bio}</p>` : ''}
+      ${a.bio ? html`<p class="prose" data-noi18n>${a.bio}</p>` : ''}
       ${links.length ? html`<p class="links">${links.map(u => html`<a class="pill" href="${u.href}" target="_blank" rel="noopener">${linkName(u)}</a>`)}</p>` : ''}
       ${sp ? html`<div class="listen">${spotifyPlayer(sp, `${a.name} on Spotify`)}</div>` : ''}
     </section>` : own ? html`<p class="note">Add a bio, links and your Spotify in <a href="#/dash?tab=profile">your profile</a>.</p>` : ''}

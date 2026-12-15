@@ -283,7 +283,7 @@ export async function show(ctx, params, id) {
     <div class="cols">
       <div>
         ${s.photoURL ? html`<button class="showflyer" id="flyerBtn" aria-label="View the flyer full size"><img src="${s.photoURL}" alt="Flyer for ${s.title}" loading="lazy"></button>` : ''}
-        ${s.desc ? html`<p class="prose">${s.desc}</p>` : ''}
+        ${s.desc ? html`<p class="prose" data-noi18n>${s.desc}</p>` : ''}
         ${setTimesBlock(s)}
         <section class="lineup" id="lineup" aria-label="Artists performing"></section>
         ${past ? '' : html`<div id="venueInfo"></div>`}

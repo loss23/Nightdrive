@@ -1,5 +1,6 @@
 // Small UI helpers shared by every view.
 import { toMs, money } from './logic.js';
+import { locale } from './i18n.js';
 export { money };
 
 export const $ = (s, r = document) => r.querySelector(s);
@@ -55,14 +56,14 @@ export function confirmBox(message, yes = 'Confirm', danger = false) {
 
 const DAY = { weekday: 'short' }, MON = { month: 'short' };
 export const fmt = {
-  day: t => new Date(toMs(t)).toLocaleDateString(undefined, DAY),
-  mon: t => new Date(toMs(t)).toLocaleDateString(undefined, MON),
+  day: t => new Date(toMs(t)).toLocaleDateString(locale(), DAY),
+  mon: t => new Date(toMs(t)).toLocaleDateString(locale(), MON),
   dnum: t => new Date(toMs(t)).getDate(),
-  date: t => new Date(toMs(t)).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
-  long: t => new Date(toMs(t)).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
-  time: t => new Date(toMs(t)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }),
+  date: t => new Date(toMs(t)).toLocaleDateString(locale(), { weekday: 'short', month: 'short', day: 'numeric' }),
+  long: t => new Date(toMs(t)).toLocaleDateString(locale(), { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+  time: t => new Date(toMs(t)).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' }),
   ymd: d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; },
-  dayOf: ymd => new Date(ymd + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }),
+  dayOf: ymd => new Date(ymd + 'T12:00:00').toLocaleDateString(locale(), { weekday: 'short', month: 'short', day: 'numeric' }),
   miles: m => m == null ? '' : m < 1 ? 'under a mile' : `${m < 10 ? m.toFixed(1) : Math.round(m)} mi`,
   pct: (a, b) => b ? Math.round(100 * a / b) + '%' : '—',
 };
