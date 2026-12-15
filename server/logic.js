@@ -118,7 +118,30 @@ export function earlyOpen(show, tier, now = Date.now(), qty = 1) {
   const left = earlyLeft(show, tier);
   return left === null || left >= qty;
 }
-export const priceNow = (show, tier, now = Date.now(), qty = 1) => earlyOpen(show, tier, now, qty) ? { price: tier.earlyPrice, early: true } : { price: tier.price, early: false };
+export const priceNow = (show, tier, now = Date.now(), qty = 1) => earlyOpen(show, tier, now, qty) ? { price: tier.earlyPrice, early: true } : { price: stepPrice(show, tier), early: false };
+
+// ---------- price steps ----------
+// Shows with one ticket price can raise it as tickets sell: priceSteps: [{ after: tickets sold, price }], up to 5.
+// Once `after` tickets have sold, the price is that step's (a purchase that crosses a step pays the price it started at).
+export const MAX_STEPS = 5;
+export const stepsOf = show => (Array.isArray(show?.tiers) && show.tiers.length) || !Array.isArray(show?.priceSteps) ? []
+  : show.priceSteps.map(x => ({ after: Math.floor(Number(x?.after)), price: cents(x?.price) })).filter(x => x.after > 0 && x.price >= 0).sort((a, b) => a.after - b.after).slice(0, MAX_STEPS);
+export function stepPrice(show, tier) {
+  if (tier?.id !== GA) return tier?.price ?? 0;
+  const sold = Number(show?.sold) || 0, on = stepsOf(show).filter(x => x.after <= sold).at(-1);
+  return on ? on.price : tier.price;
+}
+// the next rise: { price, left (tickets until it), at (sold count) } or null
+export function nextStep(show, tier) {
+  if (tier?.id !== GA) return null;
+  const sold = Number(show?.sold) || 0, cur = stepPrice(show, tier), n = stepsOf(show).find(x => x.after > sold && x.price > cur);
+  return n ? { price: n.price, left: n.after - sold, at: n.after } : null;
+}
+
+// ---------- group deals ----------
+// groupDeal: { qty, pct }: buying qty or more tickets in one order takes pct off each. Not with a promo code.
+export const dealOf = show => { const d = show?.groupDeal, q = Math.floor(Number(d?.qty)), p = Math.floor(Number(d?.pct)); return q >= 2 && q <= 20 && p >= 1 && p <= 50 ? { qty: q, pct: p } : null; };
+export const applyDeal = (unit, show, qty) => { const d = dealOf(show); if (!d || !unit || qty < d.qty) return unit; const u = Math.round(unit * (100 - d.pct) / 100); return Math.max(50, u); };
 
 // ---------- promo codes ----------
 // { code, type: 'pct' | 'off', amount (percent, or cents off each ticket), max (tickets, 0: no limit), until (ms, 0: none) }
@@ -167,7 +190,8 @@ export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = 
   if (left !== null && qty > left) return { error: left ? `Only ${left} ticket${left === 1 ? '' : 's'} left.` : 'Sold out.' };
   if (tl !== null && qty > tl) return { error: tl ? `Only ${tl} ${tier.name} ticket${tl === 1 ? '' : 's'} left.` : `${tier.name} is sold out.` };
   const pn = door ? { price: tier.doorPrice, early: false } : priceNow(show, tier, now, qty);
-  const min = applyPromo(pn.price, promo);
+  // a promo code, or else a group deal (they don't stack)
+  const min = promo ? applyPromo(pn.price, promo) : door ? pn.price : applyDeal(pn.price, show, qty), deal = !promo && !door && min < pn.price;
   let unit = min, chose = false;
   if (show.pwyc && !door && pay != null && pay !== '') {
     const p = Math.round(Number(pay));
@@ -177,7 +201,7 @@ export function ticketQuote(show, qty, now = Date.now(), door = false, tierId = 
     if (p > 0 && p < 50) return { error: 'Pay at least $0.50, or $0 if the minimum is free.' };
     unit = p; chose = p > min;
   }
-  return { unit, total: unit * qty, free: unit === 0, tier, early: pn.early, listUnit: pn.price, min, pwyc: chose, promo: promo && pn.price ? promo.code : '' };
+  return { unit, total: unit * qty, free: unit === 0, tier, early: pn.early, listUnit: pn.price, min, pwyc: chose, deal, promo: promo && pn.price ? promo.code : '' };
 }
 
 // items: [{ merchId, qty, size }], merch: { [id]: merchDoc }

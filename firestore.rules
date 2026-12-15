@@ -104,6 +104,11 @@ service cloud.firestore {
         && (!('earlyUntil' in incoming()) || incoming().earlyUntil is int)
         && (!('noTransfers' in incoming()) || incoming().noTransfers is bool)
         && (!('pwyc' in incoming()) || incoming().pwyc is bool)
+        // price steps for one-price shows: [{ after, price }]; group deal: { qty, pct } (or null)
+        && (!('priceSteps' in incoming()) || (incoming().priceSteps is list && incoming().priceSteps.size() <= 5))
+        && (!('groupDeal' in incoming()) || incoming().groupDeal == null || (incoming().groupDeal is map && incoming().groupDeal.keys().hasOnly(['qty', 'pct'])
+            && incoming().groupDeal.qty is int && incoming().groupDeal.qty >= 2 && incoming().groupDeal.qty <= 20
+            && incoming().groupDeal.pct is int && incoming().groupDeal.pct >= 1 && incoming().groupDeal.pct <= 50))
         // running order: [{ name, at (ms), end (ms) }]
         && (!('setTimes' in incoming()) || (incoming().setTimes is list && incoming().setTimes.size() <= 20))
         && (!('waitlist' in incoming()) || incoming().waitlist is bool)

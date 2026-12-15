@@ -1,7 +1,7 @@
 // Fans: shows near me, and the show page with tickets.
 import * as cal from './calendar.js';
 import { html, $, $$, fmt, money, toast, busy, geocode, myLocation, mapsLink, esc, modal, spotifyInfo, spotifyPlayer, cityAutocomplete, placeFrom } from '../ui.js';
-import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY, PASSPORT_PRESALE, sellerTax, taxOn } from '../logic.js';
+import { distanceMiles, toMs, MAX_TICKETS_PER_ORDER, doorPrice, tiersOf, tierLeft, saleState, isAnnounced, priceNow, earlyLeft, applyPromo, showLeft, myHold, WAITLIST_MAX_QTY, PASSPORT_PRESALE, sellerTax, taxOn, applyDeal, dealOf, nextStep } from '../logic.js';
 import { setTimesBlock } from './settimes.js';
 import { goingBox, inviteFriendsFlow, inviteBanner, interestedButton } from './friends.js';
 import { stubList, followButton, empty, rmpBadge, groupBadges, agesBadge, hostName, hostHref, shareShow, liveCountdown, shortWhen } from './parts.js';
@@ -333,7 +333,7 @@ export async function show(ctx, params, id) {
                 <label class="field"><span class="lbl">Note (optional)</span><input name="giftNote" maxlength="140" autocomplete="off" placeholder="Happy birthday. See you up front."></label>
                 <p class="hint">After you pay, you get a link for each ticket to send them. The tickets stay yours until they claim them.</p>
               </div></div>` : ''}
-            ${advance || !reserve ? html`<p class="total" id="total">${advance ? money(pnow(firstOpen).price) : 'Free'}</p>
+            ${advance || !reserve ? html`<p class="total" id="total">${advance ? money(pnow(firstOpen).price) : 'Free'}</p><p class="dealnote" id="dealNote" hidden></p><p class="stepnote" id="stepNote" hidden></p>
             <button class="btn wide" name="how" value="buy">${advance ? 'Buy tickets' : 'Get free tickets'}</button>` : ''}
             ${reserve ? html`<button class="btn ${advance ? 'ghost' : ''} wide" name="how" value="door" id="reserveBtn">Reserve 1, pay ${money(door)} at the door</button>
               <p class="small muted center">Pay cash or card when you arrive. One reservation per person${advance ? '; buy extras now' : ''}.</p>` : ''}
@@ -421,7 +421,11 @@ export async function show(ctx, params, id) {
     const redraw = () => {
       const t = pick(), max = qtyFor(t), q = Math.min(Number(form.qty.value), max);
       if (form.qty.options.length !== max) form.qty.innerHTML = Array.from({ length: max }, (_, i) => `<option${i + 1 === q ? ' selected' : ''}>${i + 1}</option>`).join('');
-      const n = Number(form.qty.value), base = priceNow(s, t, Date.now(), n).price, min = applyPromo(base, promo), dp = applyPromo(custom ? t.doorPrice : door, promo);
+      const n = Number(form.qty.value), base = priceNow(s, t, Date.now(), n).price, min = promo ? applyPromo(base, promo) : applyDeal(base, s, n), dp = applyPromo(custom ? t.doorPrice : door, promo);
+      // a group deal (not with a promo code) and the next price step
+      const deal = dealOf(s), ns = nextStep(s, t);
+      if ($('#dealNote')) { $('#dealNote').hidden = !deal || !!promo || !base; if (deal) $('#dealNote').textContent = n >= deal.qty ? `Group deal: ${deal.pct}% off each ticket.` : `Buy ${deal.qty} or more in one order and save ${deal.pct}% on each.`; }
+      if ($('#stepNote')) { const soon = ns && (ns.left <= 25 || ns.left <= ns.at * 0.2); $('#stepNote').hidden = !soon; if (soon) $('#stepNote').textContent = `Price goes up to ${money(ns.price)} after ${ns.left} more ticket${ns.left === 1 ? '' : 's'}.`; }
       const pay = payCents(), unit = pay != null && pay >= min ? pay : min;
       if ($('#pwycHint')) { $('#pwycHint').textContent = pay != null && pay < min ? `The minimum is ${money(min)} a ticket.` : `The minimum is ${min ? money(min) : '$0'} a ticket. Paying more goes to the people putting on the show.`; $('#pwycHint').classList.toggle('bad', pay != null && pay < min); form.pay.placeholder = (min / 100).toFixed(min % 100 ? 2 : 0); }
       if ($('#total')) $('#total').innerHTML = unit ? `${unit < base ? `<s class="muted">${money(base * n)}</s> ` : ''}${money(unit * n)}${tPct ? ` <span class="taxnote">+ ${money(taxOn(unit, tPct) * n)} tax</span>` : ''}` : 'Free';

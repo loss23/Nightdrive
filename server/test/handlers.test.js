@@ -1932,3 +1932,26 @@ test('tables: a fan books a whole table for their party, held while paying, one 
   assert.equal(db.read('tableBookings/t1_b3').uid, 'fan2');
   assert.equal(stripe.calls.refunds.at(-1).payment_intent, 'pi_' + s1.id);
 });
+test('price steps: the price rises as tickets sell, for shows with one price', () => {
+  const show = { price: 1000, capacity: 200, sold: 0, startsAt: Date.now() + 86400e3, priceSteps: [{ after: 100, price: 2000 }, { after: 50, price: 1500 }] };
+  const ga = L.findTier(show);
+  assert.equal(L.ticketQuote(show, 2).unit, 1000);
+  assert.deepEqual(L.nextStep(show, ga), { price: 1500, left: 50, at: 50 });
+  assert.equal(L.ticketQuote({ ...show, sold: 50 }, 1).unit, 1500);
+  assert.equal(L.ticketQuote({ ...show, sold: 120 }, 1).unit, 2000);
+  assert.equal(L.nextStep({ ...show, sold: 120 }, ga), null);
+  // an early bird price still comes first; shows with ticket types ignore steps
+  assert.equal(L.ticketQuote({ ...show, sold: 60, earlyPrice: 800, earlyQty: 100 }, 1).unit, 800);
+  assert.deepEqual(L.stepsOf({ ...show, tiers: [{ id: 'a', name: 'A', price: 500 }] }), []);
+});
+
+test('group deals: buy enough in one order and each ticket costs less; not with a promo code', () => {
+  const show = { price: 2000, startsAt: Date.now() + 86400e3, groupDeal: { qty: 4, pct: 10 } };
+  assert.equal(L.ticketQuote(show, 3).unit, 2000);
+  const q = L.ticketQuote(show, 4);
+  assert.equal(q.unit, 1800); assert.equal(q.deal, true); assert.equal(q.listUnit, 2000);
+  assert.equal(L.ticketQuote(show, 4, Date.now(), false, '', { code: 'X', type: 'pct', amount: 25 }).unit, 1500);
+  assert.equal(L.ticketQuote(show, 4, Date.now(), true).unit, 2000);
+  assert.equal(L.dealOf({ groupDeal: { qty: 1, pct: 10 } }), null);
+  assert.equal(L.dealOf({ groupDeal: { qty: 4, pct: 80 } }), null);
+});

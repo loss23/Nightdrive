@@ -219,7 +219,13 @@ function showForm(s, ctx) {
         <div class="grid2">
           ${field('Early-bird price ($)', html`<input name="earlyPrice" inputmode="decimal" value="${s.earlyPrice ? centsToDollars(s.earlyPrice) : ''}" placeholder="None">`, 'Optional: a lower price for the first tickets sold.')}
           ${field('Early-bird tickets', html`<input name="earlyQty" type="number" min="0" value="${s.earlyQty || ''}" placeholder="No limit">`, 'How many sell at the early-bird price.')}
-        </div></div>
+        </div>
+        <details class="steps" ${(s.priceSteps || []).length ? 'open' : ''}><summary>Price goes up as tickets sell</summary>
+          <p class="hint">Raise the price after a number of tickets sell, like $10 for the first 50, then $15. Buyers see “price goes up soon” as a step gets close.</p>
+          ${[0, 1, 2].map(i => { const st = (s.priceSteps || [])[i] || {}; return html`<div class="grid2 steprow">
+            ${field(i ? '' : 'After this many sold', html`<input name="step_after_${i}" type="number" min="1" value="${st.after || ''}" placeholder="${[50, 100, 150][i]}" aria-label="Step ${i + 1}: after this many tickets sold">`)}
+            ${field(i ? '' : 'The price becomes ($)', html`<input name="step_price_${i}" inputmode="decimal" value="${st.price ? centsToDollars(st.price) : ''}" placeholder="${[15, 20, 25][i]}" aria-label="Step ${i + 1}: new price in dollars">`)}</div>`; })}
+        </details></div>
       <div id="tierBox" ${(s.tiers || []).length ? '' : 'hidden'}>
         <div id="tierRows">${(s.tiers || []).map(tierRow)}</div>
         <button type="button" class="btn ghost sm" id="addTier">Add a ticket type</button>
@@ -230,6 +236,10 @@ function showForm(s, ctx) {
         ${field('Total tickets', html`<input name="capacity" type="number" min="0" value="${s.capacity || ''}" placeholder="No limit">`, 'Stops all sales at this number, across every type.')}
         ${field('Limit per person', html`<input name="maxPerPerson" type="number" min="0" max="50" value="${s.maxPerPerson || ''}" placeholder="No limit">`, `One order can have up to ${MAX_TICKETS_PER_ORDER}.`)}
       </div>
+      <fieldset class="dealrow"><legend class="lbl">Group deal <span class="muted">(optional)</span></legend>
+        <span>Buy</span><input name="dealQty" type="number" min="2" max="20" value="${s.groupDeal?.qty || ''}" placeholder="4" aria-label="Tickets in one order">
+        <span>or more in one order, save</span><input name="dealPct" type="number" min="1" max="50" value="${s.groupDeal?.pct || ''}" placeholder="10" aria-label="Percent off"><span>% on each.</span>
+        <p class="hint">Applied at checkout on its own. It doesn’t stack with promo codes.</p></fieldset>
       <label class="check"><input type="checkbox" name="pwyc" ${s.pwyc ? 'checked' : ''}> Pay what you can</label>
       <p class="hint">The ticket price becomes the minimum, and fans can choose to pay more when they buy online. Door prices stay as they are.</p>
       <label class="check"><input type="checkbox" name="transfers" ${s.noTransfers ? '' : 'checked'}> Let fans send their tickets to friends</label>
@@ -375,11 +385,20 @@ function wireShowForm(ctx, s, root) {
       const maxPerPerson = Math.max(0, Math.min(50, parseInt(v.maxPerPerson) || 0));
       const earlyPrice = tiers.length ? 0 : dollarsToCents(v.earlyPrice || '');
       if (earlyPrice && (earlyPrice < 100 || earlyPrice >= price)) throw new Error('The early-bird price has to be at least $1 and less than the ticket price.');
+      // price steps (one-price shows): after N sold, the price becomes X; each step higher than the last
+      const priceSteps = tiers.length ? [] : [0, 1, 2].map(i => ({ after: parseInt(v[`step_after_${i}`]) || 0, price: dollarsToCents(v[`step_price_${i}`] || '') })).filter(x => x.after || x.price);
+      for (const st of priceSteps) if (!(st.after > 0) || !(st.price >= 100) || st.price > 100000) throw new Error('Each price step needs a number of tickets and a price of at least $1.');
+      priceSteps.sort((a, b) => a.after - b.after);
+      if (priceSteps.some((st, i) => st.price <= (i ? priceSteps[i - 1].price : price))) throw new Error('Each price step has to be higher than the one before it.');
+      // group deal: buy N or more in one order, save X%
+      const dq = parseInt(v.dealQty) || 0, dp = parseInt(v.dealPct) || 0;
+      if ((dq || dp) && !(dq >= 2 && dq <= 20 && dp >= 1 && dp <= 50)) throw new Error('A group deal needs 2 to 20 tickets and 1% to 50% off.');
+      const groupDeal = dq && dp ? { qty: dq, pct: dp } : null;
       const earlyUntil = fromLocal(v.earlyUntil);
       if (earlyUntil && earlyUntil >= startsAt) throw new Error('Early-bird pricing has to end before the show starts.');
       const promos = readPromos(f), sponsors = readSponsors(f);
       const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor, tiers, maxPerPerson, publishAt, onSaleAt, presaleAt, presaleMode,
-        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, noTransfers: v.transfers !== 'on', pwyc: v.pwyc === 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt), sponsors };
+        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, priceSteps, groupDeal, noTransfers: v.transfers !== 'on', pwyc: v.pwyc === 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt), sponsors };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });

@@ -2354,3 +2354,14 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
 @media (min-width: 880px) { .tblgrid { grid-template-columns: 1.4fr 1fr; } }
 .tblbooked { display: grid; gap: 8px; }
 .room.editing, .room.editing * { user-select: none; -webkit-user-select: none; }
+/* price steps and group deals in the show form */
+details.steps { margin: 6px 0 12px; }
+details.steps summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+.steprow .field { margin-bottom: 6px; }
+.dealrow { border: 0; padding: 0; margin: 4px 0 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dealrow legend { width: 100%; padding: 0; margin-bottom: 6px; }
+.dealrow input { width: 5em; }
+.dealrow .hint { width: 100%; margin: 2px 0 0; }
+.dealnote, .stepnote { font-size: 14px; margin: 4px 0 0; }
+.dealnote { color: var(--good); }
+.stepnote { color: var(--gold); }
