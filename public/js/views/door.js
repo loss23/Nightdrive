@@ -20,6 +20,7 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
         : html`<p class="scanfor"><b>${cur.title}</b><span class="muted">${fmt.date(cur.startsAt)}, ${fmt.time(cur.startsAt)} at ${cur.venue}</span></p>`}
       <div class="scanbox">
         <button class="btn" type="button" id="scanBtn">Scan tickets with camera</button>
+        <button class="btn ghost" type="button" id="idBtn">Check ID</button>
         <div id="scanner" hidden><div class="camwrap"><video id="cam" playsinline muted></video><span class="aim" aria-hidden="true"></span></div>
           <p class="hint">Hold a ticket’s QR code in the box.</p>
           <button class="btn ghost sm" type="button" id="stopScan">Stop camera</button></div>
@@ -225,6 +226,40 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
       f.onsubmit = e => {
         e.preventDefault();
         busy(e.submitter, async () => { await check(normalizeCode(f.code.value)); f.code.value = ''; f.code.focus(); });
+      };
+      // ID check: read the license barcode on this phone; nothing is sent or kept
+      $('#idBtn').onclick = async () => {
+        const { parseLicense, verdictFor, scanLicense } = await import('../idcheck.js');
+        const min0 = cur.ages === '18+' ? 18 : 21;
+        let stop = null;
+        const d = modal(html`<div class="idcheck"><h2 class="h2 flush">Check ID</h2>
+          <div class="row"><label class="field inline"><span class="lbl">Must be</span><select id="idMin"><option value="21" ${min0 === 21 ? 'selected' : ''}>21 or older</option><option value="18" ${min0 === 18 ? 'selected' : ''}>18 or older</option></select></label></div>
+          <div id="idOut" aria-live="assertive"></div>
+          <div class="idcam"><video id="idVid" muted playsinline></video><span class="idframe" aria-hidden="true"></span></div>
+          <p class="small muted center" id="idHint">Point the camera at the wide barcode on the back of the license. Hold it flat and fill the box.</p>
+          <form id="idManual" class="row"><label class="field inline grow"><span class="lbl">Or type the birth date</span><input type="date" name="dob" required max="${new Date().toISOString().slice(0, 10)}"></label><button class="btn ghost sm">Check</button></form>
+          <p class="hint">Nothing from the ID is saved or sent. Always look at the photo and the card itself; a barcode can be faked.</p>
+          <div class="row end"><button class="btn ghost" data-close>Done</button></div></div>`);
+        const show = (id, manual) => {
+          const min = Number($('#idMin', d).value), v = verdictFor(id, min), who = [id.first, id.last ? `${id.last[0]}.` : ''].filter(Boolean).join(' ');
+          $('#idOut', d).innerHTML = String(html`<div class="idverdict ${v.ok && !v.expired ? 'ok' : 'no'}">
+            <b>${v.ok ? `${min}+` : `Under ${min}`}</b><span>Age ${v.age}${who ? `, ${who}` : ''}${id.state ? ` (${id.state})` : ''}</span>
+            ${!v.ok ? html`<span>Turns ${min} on ${v.turnsOn.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}.</span>` : ''}
+            ${v.expired ? html`<span class="idwarn">This ID expired ${id.expires.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}. Check the house rules before letting them in.</span>` : ''}
+            ${manual ? html`<span class="small">Typed in, not scanned.</span>` : ''}</div>`);
+          navigator.vibrate?.(v.ok && !v.expired ? 60 : [80, 60, 80]);
+        };
+        $('#idMin', d).onchange = () => { $('#idOut', d).innerHTML = ''; };
+        $('#idManual', d).onsubmit = e => { e.preventDefault(); const [y, m, dd] = e.target.dob.value.split('-').map(Number); show({ dob: new Date(y, m - 1, dd), expires: null, first: '', last: '', state: '' }, true); };
+        try {
+          stop = await scanLicense($('#idVid', d), text => { const id = parseLicense(text); if (!id) { $('#idHint', d).textContent = 'That barcode isn’t a license. Try the wide one on the back.'; return false; } show(id); setTimeout(() => { if (document.body.contains(d)) scanAgain(); }, 2500); return true; });
+        } catch (err) {
+          const why = err?.name === 'NotAllowedError' ? 'Camera access is blocked for Nightdrive.' : err?.name === 'NotFoundError' ? 'No camera was found.' : /reader/.test(err?.message) ? err.message : 'The camera didn’t start.';
+          $('#idHint', d).textContent = `${why} You can type the birth date instead.`; $('.idcam', d).hidden = true;
+        }
+        // keep scanning the next person
+        const scanAgain = async () => { try { stop = await scanLicense($('#idVid', d), text => { const id = parseLicense(text); if (!id) return false; show(id); setTimeout(() => { if (document.body.contains(d)) scanAgain(); }, 2500); return true; }); } catch {} };
+        d.addEventListener('close', () => stop?.(), { once: true });
       };
       $('#scanBtn').onclick = e => busy(e.currentTarget, async () => {
         const { startScanner } = await import('../scanner.js');

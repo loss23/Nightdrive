@@ -2384,3 +2384,17 @@ details.steps summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 .srcbox { margin: 18px 0; }
 .srcbar { display: inline-block; vertical-align: middle; width: calc(var(--w) * .6); max-width: 60px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--magenta), var(--cyan)); margin-right: 6px; }
 .srclinks { display: flex; flex-wrap: wrap; gap: 8px; }
+/* ID check */
+.idcheck { display: grid; gap: 10px; }
+.idcam { position: relative; border-radius: 12px; overflow: hidden; background: #000; aspect-ratio: 16 / 9; }
+.idcam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.idframe { position: absolute; inset: 22% 8%; border: 2px dashed rgba(255, 255, 255, .7); border-radius: 8px; }
+.idverdict { display: grid; gap: 4px; padding: 16px 18px; border-radius: 14px; border: 3px solid; }
+.idverdict b { font: 400 54px/1 var(--display); }
+.idverdict.ok { border-color: var(--good); background: rgba(49, 214, 130, .1); } .idverdict.ok b { color: var(--good); }
+.idverdict.no { border-color: var(--bad); background: rgba(255, 90, 110, .1); } .idverdict.no b { color: var(--bad); }
+.idwarn { color: var(--gold); font-weight: 700; }
+.field.grow { flex: 1; }
+#idManual { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px; }
+#idManual .field { margin: 0; }
+#idManual input { width: 100%; }

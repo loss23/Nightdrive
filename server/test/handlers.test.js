@@ -2002,3 +2002,21 @@ test('where buyers came from: the source rides along onto the tickets', async ()
   assert.equal(L.sourceFrom('', 'https://l.instagram.com/x'), 'instagram');
   assert.equal(L.sourceFrom('fb'), 'facebook');
 });
+
+test('ID check: reads age and expiry from a license barcode', async () => {
+  const { parseLicense, verdictFor } = await import('../../public/js/idcheck.js');
+  // a made-up Alabama license in the AAMVA format (US dates are MMDDYYYY)
+  const us = '@\n\x1e\rANSI 636033090002DL00410278ZA03190012DLDAQ1234567\nDCSRIVERS\nDACMORGAN\nDBB07142004\nDBA07142030\nDAJAL\nDCF0\n';
+  const id = parseLicense(us);
+  assert.equal(id.first, 'Morgan'); assert.equal(id.last, 'Rivers'); assert.equal(id.state, 'AL');
+  const on = new Date(2026, 11, 15);
+  assert.deepEqual([verdictFor(id, 21, on).ok, verdictFor(id, 21, on).age], [true, 22]);
+  const young = parseLicense(us.replace('DBB07142004', 'DBB01022006'));
+  const v = verdictFor(young, 21, on);
+  assert.equal(v.ok, false); assert.equal(v.age, 20); assert.equal(v.turnsOn.getFullYear(), 2027);
+  assert.equal(verdictFor(parseLicense(us.replace('DBA07142030', 'DBA01012025')), 21, on).expired, true);
+  // Canadian cards put the year first
+  const ca = '@\n\x1e\rANSI 636028090002DL00410278DLDAQX\nDCSTREMBLAY\nDACANNE\nDBB19990305\nDBA20280305\nDAJON\n';
+  assert.equal(parseLicense(ca).dob.getFullYear(), 1999);
+  assert.equal(parseLicense('just a QR code'), null);
+});
