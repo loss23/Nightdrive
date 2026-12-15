@@ -134,12 +134,13 @@ export async function sitemap(req, { db, now = Date.now() }) {
   const slug = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   try {
     let sq = db.collection('shows').where('startsAt', '>=', new Date(now - 86400e3));
-    if (sq.select) sq = sq.select('city', 'hidden', 'publishAt', 'status');
+    if (sq.select) sq = sq.select('city', 'hidden', 'publishAt', 'status', 'private');
     let vq = db.collection('venues');
     if (vq.select) vq = vq.select('hidden');
     const [shows, venues] = await Promise.all([sq.get(), vq.get()]);
     for (const d of shows.docs) {
       const s = d.data();
+      if (s.private) continue;
       if (s.hidden || s.status === 'cancelled' || (s.publishAt && toMs(s.publishAt) > now)) continue;
       urls.set(`${o}/show/${d.id}`, 'daily');
       if (slug(s.city)) urls.set(`${o}/city/${slug(s.city)}`, 'daily');

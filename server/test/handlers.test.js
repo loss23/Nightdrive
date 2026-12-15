@@ -1955,3 +1955,17 @@ test('group deals: buy enough in one order and each ticket costs less; not with 
   assert.equal(L.dealOf({ groupDeal: { qty: 1, pct: 10 } }), null);
   assert.equal(L.dealOf({ groupDeal: { qty: 4, pct: 80 } }), null);
 });
+
+test('private shows: a password gates tickets for everyone but the host', async () => {
+  const { db, h } = setup();
+  db.put('shows/p9', { artistId: 'art1', artistName: 'Nova', title: 'Secret', venue: 'Loft', startsAt: NOW + 5 * 86400e3, price: 0, capacity: 30, sold: 0, private: true, locked: true });
+  db.put('showSecrets/p9', { artistId: 'art1', password: 'Moonlight' });
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p9', qty: 1 }), /Enter the password/);
+  await assert.rejects(h.checkout(fan, { kind: 'ticket', showId: 'p9', qty: 1, password: 'nope' }), /isn’t right/);
+  const ok = await h.checkout(fan, { kind: 'ticket', showId: 'p9', qty: 1, password: ' moonlight ' });
+  assert.ok(ok.codes?.length || ok.free);
+  // unlisted without a password: anyone with the link
+  db.put('shows/p8', { artistId: 'art1', artistName: 'Nova', title: 'Unlisted', venue: 'Loft', startsAt: NOW + 5 * 86400e3, price: 0, capacity: 30, sold: 0, private: true });
+  const r = await h.checkout(fan, { kind: 'ticket', showId: 'p8', qty: 1 });
+  assert.ok(r.codes?.length || r.free);
+});

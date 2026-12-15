@@ -89,11 +89,12 @@ export const api = {
   deleteRoom: guard(id => deleteDoc(doc(db, 'rooms', id))),
   getBusy: async (roomId, date) => (await one(`busy/${roomId}_${date}`))?.slots || [],
 
-  listUpcomingShows: async () => (await many(query(collection(db, 'shows'), where('startsAt', '>=', Timestamp.fromMillis(Date.now() - 6 * 3600e3)), orderBy('startsAt'), limit(400)))).filter(s => s.status !== 'cancelled' && !s.hidden && (isAnnounced(s) || s.artistId === current?.uid)),
+  listUpcomingShows: async () => (await many(query(collection(db, 'shows'), where('startsAt', '>=', Timestamp.fromMillis(Date.now() - 6 * 3600e3)), orderBy('startsAt'), limit(400)))).filter(s => s.status !== 'cancelled' && !s.hidden && ((isAnnounced(s) && !s.private) || s.artistId === current?.uid)),
   getShow: id => one(`shows/${id}`),
   setShowHostKind: (id, hostKind) => updateDoc(doc(db, 'shows', id), { hostKind }),
-  showsByGroup: async gid => (await many(query(collection(db, 'shows'), where('hostGroup', '==', gid), limit(300)))).filter(s => !s.hidden).sort(byStart),
-  showsByArtist: async id => (await many(query(collection(db, 'shows'), where('artistId', '==', id), limit(300)))).sort(byStart),
+  showsByGroup: async gid => (await many(query(collection(db, 'shows'), where('hostGroup', '==', gid), limit(300)))).filter(s => !s.hidden && !s.private).sort(byStart),
+  // private (unlisted) shows: only their host sees them in lists
+  showsByArtist: async id => (await many(query(collection(db, 'shows'), where('artistId', '==', id), limit(300)))).filter(s => !s.private || s.artistId === current?.uid).sort(byStart),
   saveShow: guard(async sh => {
     const data = { ...strip(sh), artistId: need(), startsAt: Timestamp.fromMillis(toMs(sh.startsAt)) };
     if (sh.id) { const { status, ...upd } = data; await updateDoc(doc(db, 'shows', sh.id), upd); return sh.id; }
@@ -103,10 +104,11 @@ export const api = {
   // tours: several dates under one name and page
   getTour: id => one(`tours/${id}`),
   saveTour: guard(async t => { const data = { ...strip(t), artistId: need() }; if (t.id) { await updateDoc(doc(db, 'tours', t.id), data); return t.id; } return (await addDoc(collection(db, 'tours'), { ...data, createdAt: serverTimestamp() })).id; }),
-  showsByTour: async id => (await many(query(collection(db, 'shows'), where('tourId', '==', id), limit(100)))).filter(s => !s.hidden).sort(byStart),
+  showsByTour: async id => (await many(query(collection(db, 'shows'), where('tourId', '==', id), limit(100)))).filter(s => !s.hidden && !s.private).sort(byStart),
   toursByArtist: async id => many(query(collection(db, 'tours'), where('artistId', '==', id), limit(50))),
   // presale codes live apart from the show, readable only by the host (the payment server checks them)
   setPresaleCode: guard((showId, code) => setDoc(doc(db, 'showSecrets', showId), { presaleCode: code, artistId: need() }, { merge: true })),
+  setShowPassword: guard((showId, password) => setDoc(doc(db, 'showSecrets', showId), { password, artistId: need() }, { merge: true })),
   getPresaleCode: async showId => { try { return (await one(`showSecrets/${showId}`))?.presaleCode || ''; } catch { return ''; } },
   // promo codes sit with the presale code; promoUsed (uses so far) is counted by the payment server
   setPromos: guard((showId, promos) => setDoc(doc(db, 'showSecrets', showId), { promos, artistId: need() }, { merge: true })),
@@ -396,7 +398,7 @@ export const api = {
   myPasses: () => current ? call('myPasses')({}) : [],
   getPass: id => one(`passes/${id}`),
   passesByHost: id => many(query(collection(db, 'passes'), where('hostId', '==', id))),
-  tableCheckout: (showId, tableId, party) => call('tableCheckout')({ showId, tableId, party }),
+  tableCheckout: (showId, tableId, party, password = '') => call('tableCheckout')({ showId, tableId, party, password }),
   tableList: showId => call('tableList')({ showId }),
   passesForShow: showId => many(query(collection(db, 'passes'), where('showIds', 'array-contains', showId))),
   voidPaper: (batchId, codes = null) => call('voidPaper')({ batchId, codes }),

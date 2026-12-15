@@ -104,6 +104,9 @@ service cloud.firestore {
         && (!('earlyUntil' in incoming()) || incoming().earlyUntil is int)
         && (!('noTransfers' in incoming()) || incoming().noTransfers is bool)
         && (!('pwyc' in incoming()) || incoming().pwyc is bool)
+        // private: unlisted (only people with the link find it); locked: a password (in showSecrets) is needed to get tickets
+        && (!('private' in incoming()) || incoming().private is bool)
+        && (!('locked' in incoming()) || incoming().locked is bool)
         // price steps for one-price shows: [{ after, price }]; group deal: { qty, pct } (or null)
         && (!('priceSteps' in incoming()) || (incoming().priceSteps is list && incoming().priceSteps.size() <= 5))
         && (!('groupDeal' in incoming()) || incoming().groupDeal == null || (incoming().groupDeal is map && incoming().groupDeal.keys().hasOnly(['qty', 'pct'])
@@ -657,7 +660,8 @@ service cloud.firestore {
         // night-of sheet: costs paid out of the night, and the cash drawer count (tracking only)
         && (!('costs' in incoming()) || (incoming().costs is list && incoming().costs.size() <= 20))
         && (!('drawer' in incoming()) || (incoming().drawer is map && incoming().drawer.keys().hasOnly(['float', 'counted', 'note'])))
-        && request.resource.data.keys().hasOnly(['presaleCode', 'artistId', 'promos', 'promoUsed', 'splits', 'costs', 'drawer'])
+        && optText('password', 60)
+        && request.resource.data.keys().hasOnly(['presaleCode', 'artistId', 'promos', 'promoUsed', 'splits', 'costs', 'drawer', 'password'])
         && (resource == null ? lacks(['promoUsed']) : untouched(['promoUsed']));
       allow delete: if false;
     }

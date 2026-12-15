@@ -267,6 +267,7 @@ export async function show(ctx, params, id) {
         ${s.tourId ? html`<p class="tourtag"><a href="#/tour/${s.tourId}">Part of ${s.tourName || 'a tour'}: see every date</a></p>` : ''}
         <div id="passBanner"></div>
         ${s.status === 'cancelled' ? html`<p class="alert">This show was cancelled. Anyone with a paid ticket was refunded.</p>` : ''}
+        ${s.private ? html`<p class="privnote">${own ? 'Private show: it’s off the listings, so only people you send the link to can find it.' : 'Private show. You’re here because someone sent you the link.'}</p>` : ''}
         ${moved ? html`<div class="alert moved" id="movedNote"><b>New date.</b> This show moved from ${fmt.date(s.rescheduledFrom)}, ${fmt.time(s.rescheduledFrom)}. ${s.rescheduleNote || ''}
           ${canRefund.length ? html`<span class="row"><span>Tickets still work for the new date. Can’t make it? Get a refund until ${shortWhen(s.refundUntil)}.</span><button class="btn ghost sm" id="mvRefund">Get a refund</button></span>` : myT.length ? html`<span>Tickets still work for the new date.</span>` : ''}</div>` : ''}
         <dl class="facts">
@@ -316,6 +317,7 @@ export async function show(ctx, params, id) {
         ${canBuy ? html`<form id="buy">
             ${custom ? html`<fieldset class="tierpick"><legend class="lbl">Ticket type</legend>${tiers.map(t => { const tl = tierLeft(s, t); return html`<label class="tieropt ${tl === 0 ? 'out' : ''}"><input type="radio" name="tier" value="${t.id}" ${t.id === firstOpen.id ? 'checked' : ''} ${tl === 0 ? 'disabled' : ''}>
               <span class="tiername"><b>${t.name}</b>${t.desc ? html`<span class="small muted">${t.desc}</span>` : ''}</span><span class="tierprice">${pnow(t).price ? money(pnow(t).price) : 'Free'}${pnow(t).early ? html`<span class="small early">Early bird</span>` : ''}${tl === 0 ? html`<span class="small">Sold out</span>` : tl != null && tl <= 20 ? html`<span class="small">${tl} left</span>` : ''}</span></label>`; })}</fieldset>` : ''}
+            ${s.locked && !own ? html`<label class="field"><span class="lbl">Password</span><input name="password" required autocomplete="off" placeholder="From the person who invited you"></label>` : ''}
             ${sale.state === 'presale' && sale.mode === 'code' ? html`<label class="field"><span class="lbl">Presale code</span><input name="presaleCode" required autocapitalize="characters" spellcheck="false" autocomplete="off"></label>` : ''}
             <label class="field" ${maxQty === 1 && reserve && !advance ? 'hidden' : ''}><span class="lbl">How many</span>
               <select name="qty">${Array.from({ length: maxQty }, (_, i) => html`<option>${i + 1}</option>`)}</select></label>
@@ -466,7 +468,7 @@ export async function show(ctx, params, id) {
         const atDoor = e.submitter?.value === 'door';
         const gift = !atDoor && form.isGift?.checked ? { email: form.giftEmail.value.trim(), note: form.giftNote.value.trim() } : null;
         const pay = !atDoor ? payCents() : null;
-        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(pay != null ? { pay } : {}), ...(gift ? { gift } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}) });
+        const r = await ctx.api.checkout({ kind: 'ticket', showId: id, qty: atDoor ? 1 : Number(form.qty.value), ...(custom ? { tier: pick().id } : {}), ...(form.presaleCode ? { presaleCode: form.presaleCode.value.trim() } : {}), ...(form.password ? { password: form.password.value.trim() } : {}), ...(promo ? { promoCode: promo.code } : {}), ...(atDoor ? { payAtDoor: true } : {}), ...(pay != null ? { pay } : {}), ...(gift ? { gift } : {}), ...(refFor({ ...s, id }) ? { ref: refFor({ ...s, id }) } : {}) });
         if (r.free && gift) ctx.go(`#/paid?kind=ticket&id=${id}&gift=1`);
         else if (r.reserved) { toast(`Reserved. Pay ${money(r.due + (r.dueTax || 0))} at the door${r.dueTax ? ` (with tax)` : ``}; your ticket${r.codes.length > 1 ? 's are' : ' is'} in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
         else if (r.free) { toast(`You’re on the list. ${r.codes.length} ticket${r.codes.length > 1 ? 's' : ''} saved to My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }

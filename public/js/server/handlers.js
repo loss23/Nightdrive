@@ -356,6 +356,12 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const sale = L.saleState(show, now());
     const when = ms => new Date(ms).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago', timeZoneName: 'short' });
     if (sale.state === 'soon') fail('failed-precondition', sale.presaleAt ? `The presale starts ${when(sale.presaleAt)}.` : `Tickets go on sale ${when(sale.onSaleAt)}.`);
+    // a private show with a password: only people who know it can get tickets
+    if (show.locked && show.artistId !== user.uid) {
+      const sec = await get(`showSecrets/${showId}`);
+      const norm = c => String(c || '').trim().toLowerCase();
+      if (sec?.password && norm(data.password) !== norm(sec.password)) fail('permission-denied', data.password ? 'That password isn’t right.' : 'This is a private show. Enter the password to get tickets.');
+    }
     if (sale.state !== 'presale' || show.artistId === user.uid) return;
     if (sale.mode === 'code') {
       const sec = await get(`showSecrets/${showId}`);
@@ -1208,12 +1214,12 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // whole table for their party: it's held while they pay (tableBookings/{showId}_{tableId}), and paying makes one
   // ticket per person (type 'table'), so capacity and the door work as usual. show.tablesTaken marks booked tables.
   const TABLE_HOLD_MIN = 20;
-  async function tableCheckout(user, { showId, tableId, party } = {}) {
+  async function tableCheckout(user, { showId, tableId, party, password = '' } = {}) {
     const show = showId && await get(`shows/${showId}`);
     if (!show || show.status === 'cancelled') fail('not-found', 'This show isn’t taking table bookings.');
     if (!L.isAnnounced(show, now())) fail('failed-precondition', 'This show hasn’t been announced yet.');
     if (L.toMs(show.startsAt) < now()) fail('failed-precondition', 'This show already started.');
-    await saleGate(user, show, showId, {});
+    await saleGate(user, show, showId, { password });
     const t = (show.tables || []).find(x => x.id === tableId);
     if (!t) fail('not-found', 'That table isn’t listed anymore.');
     party = Number(party);
@@ -2115,7 +2121,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // kind: 'me' (id is a feed key), 'artist' or 'group'. Returns { name, shows: [{ ...show, id, mine }] } or null.
   async function calendarFeed(kind, id) {
     const from = now() - 30 * 86400e3, to = now() + 400 * 86400e3;
-    const ok = s => s && !s.hidden && L.isAnnounced(s, now()) && L.toMs(s.startsAt) >= from && L.toMs(s.startsAt) <= to;
+    // private (unlisted) shows only show up in someone's own feed
+    const ok = s => s && !s.hidden && (!s.private || kind === 'me') && L.isAnnounced(s, now()) && L.toMs(s.startsAt) >= from && L.toMs(s.startsAt) <= to;
     const docs = async q => (await q.get()).docs.map(d => ({ ...d.data(), id: d.id }));
     const byId = new Map();
     const add = (list, mine = false) => list.filter(ok).forEach(s => { const had = byId.get(s.id); byId.set(s.id, { ...s, mine: mine || had?.mine || false }); });
@@ -2712,7 +2719,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (job.week === w.key && job.done) return 0;
     const cursor = job.week === w.key ? job.cursor || '' : '';
     const shows = (await db.collection('shows').where('startsAt', '>=', new Date(Math.max(w.from, t))).where('startsAt', '<', new Date(w.to)).get()).docs
-      .map(d => ({ id: d.id, ...d.data() })).filter(s => !s.hidden && s.status !== 'cancelled' && L.isAnnounced(s, t) && s.lat != null)
+      .map(d => ({ id: d.id, ...d.data() })).filter(s => !s.hidden && !s.private && s.status !== 'cancelled' && L.isAnnounced(s, t) && s.lat != null)
       .sort((a, b) => L.toMs(a.startsAt) - L.toMs(b.startsAt));
     if (!shows.length) { await jRef.set({ week: w.key, done: true, cursor: '' }); return 0; }
     let q = db.collection('pushSubs');

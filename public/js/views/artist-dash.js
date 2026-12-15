@@ -236,6 +236,9 @@ function showForm(s, ctx) {
         ${field('Total tickets', html`<input name="capacity" type="number" min="0" value="${s.capacity || ''}" placeholder="No limit">`, 'Stops all sales at this number, across every type.')}
         ${field('Limit per person', html`<input name="maxPerPerson" type="number" min="0" max="50" value="${s.maxPerPerson || ''}" placeholder="No limit">`, `One order can have up to ${MAX_TICKETS_PER_ORDER}.`)}
       </div>
+      <fieldset class="privrow"><legend class="lbl">Who can find it</legend>
+        <label class="check"><input type="checkbox" name="private" ${s.private ? 'checked' : ''}> Private: leave it off Nightdrive’s listings, search and your page. Only people you send the link to can open it.</label>
+        <div id="pwBox" ${s.private ? '' : 'hidden'}>${field('Password to get tickets (optional)', html`<input name="password" maxlength="60" autocomplete="off" placeholder="None">`, 'Share it with the people you invite. Anyone with the link can still see the show’s page.')}</div></fieldset>
       <fieldset class="dealrow"><legend class="lbl">Group deal <span class="muted">(optional)</span></legend>
         <span>Buy</span><input name="dealQty" type="number" min="2" max="20" value="${s.groupDeal?.qty || ''}" placeholder="4" aria-label="Tickets in one order">
         <span>or more in one order, save</span><input name="dealPct" type="number" min="1" max="50" value="${s.groupDeal?.pct || ''}" placeholder="10" aria-label="Percent off"><span>% on each.</span>
@@ -351,10 +354,12 @@ function wireShowForm(ctx, s, root) {
   const addPromo = (p, used) => { if ($$('.promorow', f).length >= MAX_PROMOS) return toast(`Up to ${MAX_PROMOS} promo codes.`); $('#promoRows', f).insertAdjacentHTML('beforeend', String(promoRow(p, used))); };
   $('#addPromo', f).onclick = () => addPromo();
   wireSetTimes(f);
+  f.private?.addEventListener('change', () => { $('#pwBox', f).hidden = !f.private.checked; });
   wireSponsors(f);
   $('#promoRows', f).addEventListener('click', e => { if (e.target.matches('[data-rmtier]')) e.target.closest('.promorow').remove(); });
   if (s.id) ctx.api.getSecrets(s.id).then(sec => {
     if (sec.presaleCode && !f.presaleCode.value) f.presaleCode.value = sec.presaleCode;
+    if (sec.password && !f.password.value) f.password.value = sec.password;
     hadPromos = !!(sec.promos || []).length;
     (sec.promos || []).forEach(p => addPromo(p, (sec.promoUsed || {})[p.code] || 0));
   });
@@ -394,11 +399,12 @@ function wireShowForm(ctx, s, root) {
       const dq = parseInt(v.dealQty) || 0, dp = parseInt(v.dealPct) || 0;
       if ((dq || dp) && !(dq >= 2 && dq <= 20 && dp >= 1 && dp <= 50)) throw new Error('A group deal needs 2 to 20 tickets and 1% to 50% off.');
       const groupDeal = dq && dp ? { qty: dq, pct: dp } : null;
+      const isPrivate = v.private === 'on', password = isPrivate ? (v.password || '').trim().slice(0, 60) : '';
       const earlyUntil = fromLocal(v.earlyUntil);
       if (earlyUntil && earlyUntil >= startsAt) throw new Error('Early-bird pricing has to end before the show starts.');
       const promos = readPromos(f), sponsors = readSponsors(f);
       const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor, tiers, maxPerPerson, publishAt, onSaleAt, presaleAt, presaleMode,
-        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, priceSteps, groupDeal, noTransfers: v.transfers !== 'on', pwyc: v.pwyc === 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt), sponsors };
+        earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, priceSteps, groupDeal, private: isPrivate, locked: !!password, noTransfers: v.transfers !== 'on', pwyc: v.pwyc === 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt), sponsors };
       if (data.address && data.address !== s.address) {
         const g = await geocode(data.address);
         if (g) Object.assign(data, { lat: g.lat, lng: g.lng, city: g.city });
@@ -406,6 +412,7 @@ function wireShowForm(ctx, s, root) {
       } else if (!data.address) Object.assign(data, { lat: null, lng: null, city: '' });
       const id = await ctx.api.saveShow(data);
       if (presaleAt && presaleMode === 'code') await ctx.api.setPresaleCode(id, presaleCode);
+      if (password || s.locked) await ctx.api.setShowPassword(id, password);
       if (promos.length || hadPromos) await ctx.api.setPromos(id, promos);
       toast(s.id ? 'Show updated.' : 'Show added. Fans who follow you will see it in My stuff.', 'good');
       if (price && !ctx.artist.payoutsReady) toast('Set up payouts before fans can buy tickets.');

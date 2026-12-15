@@ -91,6 +91,7 @@ export const api = {
   listArtists: async () => all('artists', a => !a.hidden && !a.retired).sort((a, b) => a.name.localeCompare(b.name)),
   saveArtist: s(async data => { const id = need(); db.store.set(`artists/${id}`, { ...(db.read(`artists/${id}`) || {}), ...strip(data) }); }),
 
+  setShowPassword: s(async (showId, password) => { db.put(`showSecrets/${showId}`, { ...(db.read(`showSecrets/${showId}`) || {}), password, artistId: need() }); }),
   setPresaleCode: s(async (showId, code) => { db.put(`showSecrets/${showId}`, { ...(db.read(`showSecrets/${showId}`) || {}), presaleCode: code, artistId: need() }); }),
   getPresaleCode: async showId => db.read(`showSecrets/${showId}`)?.presaleCode || '',
   setPromos: s(async (showId, promos) => { db.put(`showSecrets/${showId}`, { ...(db.read(`showSecrets/${showId}`) || {}), promos, artistId: need() }); }),
@@ -234,11 +235,11 @@ export const api = {
   deleteRoom: s(async id => { db.store.delete(`rooms/${id}`); }),
   getBusy: async (roomId, date) => db.read(`busy/${roomId}_${date}`)?.slots || [],
 
-  listUpcomingShows: async () => all('shows', x => toMs(x.startsAt) > Date.now() - 6 * 3600e3 && x.status !== 'cancelled' && !x.hidden && (isAnnounced(x) || x.artistId === uid)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
+  listUpcomingShows: async () => all('shows', x => toMs(x.startsAt) > Date.now() - 6 * 3600e3 && x.status !== 'cancelled' && !x.hidden && ((isAnnounced(x) && !x.private) || x.artistId === uid)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   getShow: async id => one(`shows/${id}`),
   setShowHostKind: s(async (id, hostKind) => { db.store.set(`shows/${id}`, { ...db.read(`shows/${id}`), hostKind }); }),
-  showsByGroup: async gid => all('shows', x => x.hostGroup === gid && !x.hidden).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
-  showsByArtist: async id => all('shows', x => x.artistId === id).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
+  showsByGroup: async gid => all('shows', x => x.hostGroup === gid && !x.hidden && !x.private).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
+  showsByArtist: async id => all('shows', x => x.artistId === id && (!x.private || x.artistId === uid)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   saveShow: s(async sh => {
     const me = need(), id = sh.id || rid(), prev = db.read(`shows/${id}`) || { status: 'scheduled', sold: 0, gross: 0, checkedIn: 0 };
     if (prev.capacity !== undefined && sh.capacity && sh.capacity < (prev.sold || 0)) throw new Error(`Capacity can’t go below the ${prev.sold} tickets already sold.`);
@@ -247,7 +248,7 @@ export const api = {
   }),
   getTour: async id => one(`tours/${id}`),
   saveTour: s(async t => { const id = t.id || 'tr_' + rid(); db.put(`tours/${id}`, { ...(db.read(`tours/${id}`) || { createdAt: Date.now() }), ...strip(t), artistId: need() }); return id; }),
-  showsByTour: async id => all('shows', x => x.tourId === id && !x.hidden).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
+  showsByTour: async id => all('shows', x => x.tourId === id && !x.hidden && !x.private).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),
   toursByArtist: async id => all('tours', t => t.artistId === id),
   deleteShow: s(async id => { if (db.read(`shows/${id}`)?.sold) throw new Error('Tickets are sold. Cancel the show instead so fans get refunds.'); db.store.delete(`shows/${id}`); }),
   recordView: s(async id => { if (uid && !db.read(`views/${id}_${uid}`)) db.put(`views/${id}_${uid}`, { showId: id, at: Date.now() }); }),
@@ -319,7 +320,7 @@ export const api = {
   myPasses: async () => uid ? server.myPasses(user()) : [],
   getPass: async id => one(`passes/${id}`),
   passesByHost: async id => all('passes', p => p.hostId === id),
-  tableCheckout: s(async (showId, tableId, party) => server.tableCheckout(user(), { showId, tableId, party })),
+  tableCheckout: s(async (showId, tableId, party, password = '') => server.tableCheckout(user(), { showId, tableId, party, password })),
   tableList: async showId => server.tableList(user(), { showId }),
   passesForShow: async showId => all('passes', p => (p.showIds || []).includes(showId)),
   voidPaper: s(async (batchId, codes = null) => server.voidPaper(user(), { batchId, codes })),

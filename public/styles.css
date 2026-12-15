@@ -2365,3 +2365,6 @@ details.steps summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 .dealnote, .stepnote { font-size: 14px; margin: 4px 0 0; }
 .dealnote { color: var(--good); }
 .stepnote { color: var(--gold); }
+.privnote { margin: 8px 0 12px; padding: 10px 14px; border-radius: 12px; border: 1px dashed var(--edge); color: var(--muted); font-size: 15px; }
+.privrow { border: 0; padding: 0; margin: 4px 0 12px; }
+.privrow legend { padding: 0; margin-bottom: 6px; }

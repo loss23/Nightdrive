@@ -30,6 +30,7 @@ export async function showSection(ctx, el, s, id) {
       <p class="muted">${open.length ? `Book a whole table for your group. ${open.length} of ${s.tables.length} open.` : 'Every table is booked.'} Tap one on the map.</p>
       ${roomMap(s.tables, { taken, pick })}
       ${t ? html`<form class="tblpick" id="tblF"><div><b class="h3">${t.name}</b><p class="small muted">Seats up to ${t.seats}${t.min ? `. ${money(t.min)} minimum spend at the venue on the night` : ''}. Everyone at the table gets a ticket, so it covers entry.</p></div>
+        ${s.locked && s.artistId !== ctx.user?.uid ? html`<label class="field"><span class="lbl">Password</span><input name="password" required autocomplete="off"></label>` : ''}
         <label class="field"><span class="lbl">How many of you</span><select name="party">${Array.from({ length: t.seats }, (_, i) => html`<option ${i + 1 === t.seats ? 'selected' : ''}>${i + 1}</option>`)}</select></label>
         <p class="total">${t.price ? html`${money(t.price)}${tPct ? html` <span class="taxnote">+ ${money(taxOn(t.price, tPct))} tax</span>` : ''}` : 'Free'}</p>
         <button class="btn">${t.price ? 'Book this table' : 'Reserve this table'}</button>
@@ -40,7 +41,7 @@ export async function showSection(ctx, el, s, id) {
       e.preventDefault();
       if (!ctx.requireUser()) return;
       busy(e.submitter, async () => {
-        const r = await ctx.api.tableCheckout(id, t.id, Number(e.target.party.value));
+        const r = await ctx.api.tableCheckout(id, t.id, Number(e.target.party.value), e.target.password?.value.trim() || '');
         if (r.url) location.href = r.url;
         else { toast(`${t.name} is yours. Your tickets are in My stuff.`, 'good'); ctx.go('#/me?tab=tickets'); }
       });

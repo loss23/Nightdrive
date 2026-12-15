@@ -125,7 +125,7 @@ export async function embedPage(req, { db, now = Date.now() }) {
       const [a, shows] = await Promise.all([db.doc(`artists/${id}`).get(), db.collection('shows').where('artistId', '==', id).get()]);
       const artist = a.exists ? a.data() : null;
       title = artist?.name ? `${artist.name}: upcoming shows` : 'Upcoming shows';
-      const list = artist && !artist.hidden && !artist.retired ? shows.docs.map(d => showInfo(d.id, d.data(), now)).filter(i => i && i.status !== 'off').sort((x, y) => x.start - y.start).slice(0, limit) : [];
+      const list = artist && !artist.hidden && !artist.retired ? shows.docs.filter(d => !d.data().private).map(d => showInfo(d.id, d.data(), now)).filter(i => i && i.status !== 'off').sort((x, y) => x.start - y.start).slice(0, limit) : [];
       body = list.length ? list.map(i => showRow(origin, i, { photo })).join('')
         : `<p class="empty">${artist ? `No upcoming shows right now. <a target="_blank" href="${origin}/${artist.kind === 'organizer' ? 'coordinator' : 'artist'}/${esc(id)}" rel="noopener">Follow ${esc(artist.name)} on Nightdrive</a> to hear about the next one.` : 'Not found.'}</p>`;
     }
