@@ -2421,3 +2421,21 @@ html.kiosk-on body { padding: 0 !important; }
 .k-mark { width: clamp(110px, 18vw, 180px); aspect-ratio: 1; border-radius: 50%; background: rgba(255, 255, 255, .18); display: grid; place-items: center; font: 800 clamp(60px, 10vw, 110px)/1 var(--body); color: #fff; }
 @keyframes kpop { from { opacity: 0; transform: scale(1.04); } }
 @media (prefers-reduced-motion: reduce) { .k-result { animation: none; } }
+/* year in review */
+.yearband { display: grid; gap: 2px; padding: 14px 18px; margin: 0 0 16px; border-radius: 16px; text-decoration: none; color: #fff; background: linear-gradient(120deg, #2a0f3d, #a12d78 60%, #ff8a3d); box-shadow: 0 10px 30px rgba(255, 79, 163, .25); }
+.yearband b { font: 400 24px/1.1 var(--display); }
+.yearband span { opacity: .9; font-size: 14px; }
+.wcards { display: grid; gap: 14px; margin: 18px 0; }
+.wcard { border-radius: 22px; padding: 26px 24px; display: grid; gap: 6px; color: #fff; min-height: 160px; align-content: center; }
+.wcard p { margin: 0; opacity: .92; font-size: 17px; }
+.wk { font-weight: 700; opacity: .85; }
+.wbig { font: 400 clamp(96px, 26vw, 150px)/.9 var(--display); color: #ffd447; }
+.wlbl { font: 400 30px/1 var(--display); }
+.wname { font: 400 clamp(32px, 8vw, 52px)/1 var(--display); overflow-wrap: anywhere; }
+.w1 { background: radial-gradient(120% 90% at 50% 120%, #ff4fa3, #2a0f3d 60%, #0b0618); }
+.w2 { background: linear-gradient(135deg, #6b2bd9, #ff4fa3); }
+.w3 { background: linear-gradient(135deg, #0f6b7a, #6b2bd9); }
+.w4 { background: linear-gradient(135deg, #ff8a3d, #d6337f); }
+.w5 { background: linear-gradient(135deg, #1b1240, #a875ff); }
+.w6 { background: linear-gradient(135deg, #2a0f3d, #ff8a3d); }
+.wshare { gap: 10px; flex-wrap: wrap; justify-content: center; }

@@ -23,6 +23,7 @@ import * as passes from './views/passes.js';
 import * as tablesV from './views/tables.js';
 import * as daySheetV from './views/daysheet.js';
 import * as kioskV from './views/kiosk.js';
+import * as wrappedV from './views/wrapped.js';
 import * as recap from './views/recap.js';
 import * as legal from './views/legal.js';
 import { registerApp, installButton, canInstall, install } from './install.js';
@@ -127,6 +128,7 @@ const routes = [
   [/^\/tables\/([A-Za-z0-9_-]+)$/, tablesV.editor],
   [/^\/daysheet\/([A-Za-z0-9_-]+)$/, daySheetV.page],
   [/^\/kiosk\/([A-Za-z0-9_-]+)$/, kioskV.page],
+  [/^\/year$/, wrappedV.page],
   [/^\/recap\/([A-Za-z0-9_-]+)$/, recap.page],
   [/^\/spotlight$/, spotlight.page],
   [/^\/cities$/, places.cities],

@@ -43,7 +43,10 @@ export async function me(ctx, params) {
     const haveT = new Set(tickets.filter(t => t.status !== 'refunded').map(t => t.showId));
     const saved = myGoing.filter(g => g.status === 'interested' && toMs(g.startsAt) > Date.now() - 6 * 3600e3 && !haveT.has(g.showId)).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt));
     const savedBand = saved.length ? html`<section class="savedshows"><h2 class="h2">Saved shows</h2><ul class="plain">${saved.map(g => html`<li class="row between wrap"><span><a href="#/show/${g.showId}"><b>${g.showTitle}</b></a><br><span class="small muted">${fmt.date(g.startsAt)}${g.venue ? ` at ${g.venue}` : ''}</span></span><span class="row"><a class="btn sm" href="#/show/${g.showId}">Get tickets</a><button class="btn ghost sm" data-unsave="${g.showId}">Remove</button></span></li>`)}</ul></section>` : '';
-    body = html`${waitBand}${nudge}<div id="myPasses"></div><div class="row end calrow"><button class="btn ghost sm" data-mycal>Put my shows on my calendar</button></div>${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
+    // December and January: a link to the year in review
+    const yr = new Date().getMonth() === 11 ? new Date().getFullYear() : new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : 0;
+    const yearBand = yr && tickets.some(t => t.status === 'used' && new Date(toMs(t.startsAt)).getFullYear() === yr) ? html`<a class="yearband" href="#/year?y=${yr}"><b>Your ${yr} on Nightdrive</b><span>The shows, the artists, the venues. See it and share it.</span></a>` : '';
+    body = html`${waitBand}${nudge}${yearBand}<div id="myPasses"></div><div class="row end calrow"><button class="btn ghost sm" data-mycal>Put my shows on my calendar</button></div>${tickets.length ? html`${up.length ? html`<div class="tickets">${up.map(card)}</div>` : empty('No upcoming tickets.')}
       ${past.length ? html`<h2 class="h2">Past</h2><div class="tickets">${past.map(card)}</div>` : ''}`
       : empty('You don’t have any tickets yet.', html`<a class="btn" href="#/">Find a show</a>`)}${savedBand}`;
   }
