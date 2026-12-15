@@ -6,7 +6,11 @@
 export function parseLicense(text) {
   const s = String(text || '');
   if (!/ANSI |AAMVA|\bDAQ|\nDBB|DBB\d/.test(s)) return null;
-  const field = code => { const m = s.match(new RegExp(`(?:^|[\\n\\r\\x1e]|DL|ID)${code}([^\\n\\r\\x1e]*)`)); return m ? m[1].trim() : ''; };
+  // fields end at a line break; some readers turn those into spaces, so a field also ends where the next code starts
+  const field = code => {
+    const m = s.match(new RegExp(`(?:^|[\\n\\r\\x1e]|DL|ID)${code}([^\\n\\r\\x1e]*)`)) || s.match(new RegExp(`(?:^|\\s|DL|ID)${code}(.*?)(?=\\s+D[A-Z]{2}|$)`));
+    return m ? m[1].trim() : '';
+  };
   // Canadian cards say so in the country field (DCG), or by province
   const canada = field('DCG').toUpperCase() === 'CAN' || /^(AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)$/.test(field('DAJ').slice(0, 2));
   const date = v => {
@@ -37,34 +41,92 @@ export function verdictFor(id, min = 21, on = new Date()) {
   return { ok: age >= min, age, turnsOn: age >= min ? null : turns, expired };
 }
 
-// read a license barcode from the camera: the browser's own reader where it has PDF417, otherwise ZXing from a CDN
+// Read a license barcode from the camera. Phones whose browser reads PDF417 itself (most Android phones) use that;
+// others (iPhones) use ZXing, loaded once from a CDN. Each frame is cropped to the box on screen and enlarged, and
+// tried both ways round (licenses are often held upright) with two ways of finding the black and white.
 const ZXING = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
 let zx = null;
 const loadZxing = () => zx || (zx = new Promise((res, rej) => {
   if (window.ZXing) return res(window.ZXing);
   const s = Object.assign(document.createElement('script'), { src: ZXING, async: true, crossOrigin: 'anonymous' });
-  s.onload = () => window.ZXing ? res(window.ZXing) : rej(new Error('The ID reader didn’t load.'));
+  s.onload = () => window.ZXing ? res(window.ZXing) : rej(new Error('The ID reader didn’t load. Check the connection, or type the birth date.'));
   s.onerror = () => { zx = null; rej(new Error('The ID reader didn’t load. Check the connection, or type the birth date.')); };
   document.head.append(s);
 }));
-export async function scanLicense(video, onText) {
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-  video.srcObject = stream; video.setAttribute('playsinline', ''); await video.play();
-  let live = true, reader = null;
-  const stop = () => { live = false; try { reader?.reset(); } catch {} stream.getTracks().forEach(t => t.stop()); video.srcObject = null; };
-  const native = 'BarcodeDetector' in window && (await window.BarcodeDetector.getSupportedFormats?.().catch(() => []))?.includes('pdf417');
-  if (native) {
+// start loading early, while the camera opens
+export const warmIdReader = () => { if (!('BarcodeDetector' in window)) loadZxing().catch(() => {}); };
+
+// the part of the frame inside the on-screen box (90% wide, 70% tall), drawn into a canvas, turned if asked
+function grab(video, cv, cx, turn) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return false;
+  const sw = vw * .9, sh = vh * .7, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+  // big enough for the thin bars, small enough to stay quick
+  const k = Math.min(2, 1600 / Math.max(sw, sh));
+  const w = Math.round(sw * k), h = Math.round(sh * k);
+  cv.width = turn ? h : w; cv.height = turn ? w : h;
+  cx.setTransform(1, 0, 0, 1, 0, 0);
+  if (turn) { cx.translate(h, 0); cx.rotate(Math.PI / 2); }
+  cx.imageSmoothingEnabled = true;
+  cx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+  return true;
+}
+
+export async function scanLicense(video, onText, { onStatus } = {}) {
+  const usesNative = 'BarcodeDetector' in window && (await window.BarcodeDetector.getSupportedFormats?.().catch(() => []))?.includes('pdf417');
+  const zxing = usesNative ? null : loadZxing();
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  const track = stream.getVideoTracks()[0];
+  // keep focusing as the card moves (where the phone allows it)
+  try { const c = track.getCapabilities?.() || {}; if (c.focusMode?.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
+  video.muted = true; video.setAttribute('playsinline', ''); video.setAttribute('muted', '');
+  video.srcObject = stream;
+  await video.play().catch(() => {});
+  let live = true, timer = null;
+  const stop = () => { live = false; clearTimeout(timer); stream.getTracks().forEach(t => t.stop()); video.srcObject = null; };
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  let n = 0;
+  const hit = text => { if (live && text && onText(text) === true) { stop(); return true; } return false; };
+  if (usesNative) {
     const det = new window.BarcodeDetector({ formats: ['pdf417'] });
-    (async function tick() {
+    const tick = async () => {
       if (!live) return;
-      try { const [c] = await det.detect(video); if (c?.rawValue && onText(c.rawValue) === true) return stop(); } catch {}
-      setTimeout(tick, 200);
-    })();
+      try {
+        // the whole frame first; every other try, the enlarged box (helps with small or far-away cards)
+        const src = n++ % 2 === 0 || !grab(video, cv, cx, n % 4 === 3) ? video : cv;
+        const [c] = video.readyState >= 2 ? await det.detect(src) : [];
+        if (hit(c?.rawValue)) return;
+      } catch {}
+      timer = setTimeout(tick, 150);
+    };
+    tick();
   } else {
-    const Z = await loadZxing();
+    let Z;
+    try { Z = await zxing; } catch (e) { stop(); throw e; }
+    if (!live) return stop;
     const hints = new Map([[Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.PDF_417]], [Z.DecodeHintType.TRY_HARDER, true]]);
-    reader = new Z.BrowserMultiFormatReader(hints);
-    reader.decodeFromVideoElementContinuously(video, r => { if (live && r && onText(r.getText()) === true) stop(); });
+    const reader = new Z.PDF417Reader();
+    const tick = () => {
+      if (!live) return;
+      if (video.readyState >= 2) {
+        const turn = n % 4 >= 2, binarizer = n % 2 ? Z.GlobalHistogramBinarizer : Z.HybridBinarizer;
+        n++;
+        try {
+          if (grab(video, cv, cx, turn)) {
+            const bmp = new Z.BinaryBitmap(new binarizer(new Z.HTMLCanvasElementLuminanceSource(cv)));
+            if (hit(reader.decode(bmp, hints)?.getText())) return;
+          }
+        } catch {}
+      }
+      timer = setTimeout(tick, 60);
+    };
+    tick();
   }
+  onStatus?.('ready');
+  stop.track = track;
   return stop;
 }
+
+// the phone's flashlight, for dark doors (Android Chrome; iPhones don't allow it from a web page)
+export const torchFor = track => !!track?.getCapabilities?.()?.torch;
+export async function setTorch(track, on) { try { await track.applyConstraints({ advanced: [{ torch: !!on }] }); return true; } catch { return false; } }

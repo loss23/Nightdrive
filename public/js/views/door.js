@@ -231,13 +231,14 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
       $('#kioskBtn').onclick = async () => (await import('./kiosk.js')).startKiosk(ctx, cur.id, modal);
       // ID check: read the license barcode on this phone; nothing is sent or kept
       $('#idBtn').onclick = async () => {
-        const { parseLicense, verdictFor, scanLicense } = await import('../idcheck.js');
+        const { parseLicense, verdictFor, scanLicense, warmIdReader, torchFor, setTorch } = await import('../idcheck.js');
+        warmIdReader();
         const min0 = cur.ages === '18+' ? 18 : 21;
         let stop = null;
         const d = modal(html`<div class="idcheck"><h2 class="h2 flush">Check ID</h2>
           <div class="row"><label class="field inline"><span class="lbl">Must be</span><select id="idMin"><option value="21" ${min0 === 21 ? 'selected' : ''}>21 or older</option><option value="18" ${min0 === 18 ? 'selected' : ''}>18 or older</option></select></label></div>
           <div id="idOut" aria-live="assertive"></div>
-          <div class="idcam"><video id="idVid" muted playsinline></video><span class="idframe" aria-hidden="true"></span></div>
+          <div class="idcam"><video id="idVid" muted playsinline autoplay></video><span class="idframe" aria-hidden="true"></span><button type="button" class="btn ghost sm idtorch" id="idTorch" hidden aria-pressed="false">Light</button></div>
           <p class="small muted center" id="idHint">Point the camera at the wide barcode on the back of the license. Hold it flat and fill the box.</p>
           <form id="idManual" class="row"><label class="field inline grow"><span class="lbl">Or type the birth date</span><input type="date" name="dob" required max="${new Date().toISOString().slice(0, 10)}"></label><button class="btn ghost sm">Check</button></form>
           <p class="hint">Nothing from the ID is saved or sent. Always look at the photo and the card itself; a barcode can be faked.</p>
@@ -253,14 +254,25 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
         };
         $('#idMin', d).onchange = () => { $('#idOut', d).innerHTML = ''; };
         $('#idManual', d).onsubmit = e => { e.preventDefault(); const [y, m, dd] = e.target.dob.value.split('-').map(Number); show({ dob: new Date(y, m - 1, dd), expires: null, first: '', last: '', state: '' }, true); };
+        const hint = $('#idHint', d).textContent;
+        $('#idHint', d).textContent = 'Starting the camera…';
+        let torchOn = false;
+        const wireTorch = () => {
+          const b = $('#idTorch', d);
+          b.hidden = !torchFor(stop?.track);
+          if (torchOn) setTorch(stop.track, true);
+          b.onclick = async () => { torchOn = !torchOn; if (await setTorch(stop.track, torchOn)) { b.setAttribute('aria-pressed', torchOn); b.textContent = torchOn ? 'Light off' : 'Light'; } };
+        };
+        const onText = text => { const id = parseLicense(text); if (!id) { $('#idHint', d).textContent = 'That barcode isn’t a license. Try the wide one on the back.'; return false; } show(id); setTimeout(() => { if (document.body.contains(d)) scanAgain(); }, 2500); return true; };
         try {
-          stop = await scanLicense($('#idVid', d), text => { const id = parseLicense(text); if (!id) { $('#idHint', d).textContent = 'That barcode isn’t a license. Try the wide one on the back.'; return false; } show(id); setTimeout(() => { if (document.body.contains(d)) scanAgain(); }, 2500); return true; });
+          stop = await scanLicense($('#idVid', d), onText);
+          $('#idHint', d).textContent = hint; wireTorch();
         } catch (err) {
           const why = err?.name === 'NotAllowedError' ? 'Camera access is blocked for Nightdrive.' : err?.name === 'NotFoundError' ? 'No camera was found.' : /reader/.test(err?.message) ? err.message : 'The camera didn’t start.';
-          $('#idHint', d).textContent = `${why} You can type the birth date instead.`; $('.idcam', d).hidden = true;
+          $('#idHint', d).textContent = /birth date/.test(why) ? why : `${why} You can type the birth date instead.`; $('.idcam', d).hidden = true;
         }
         // keep scanning the next person
-        const scanAgain = async () => { try { stop = await scanLicense($('#idVid', d), text => { const id = parseLicense(text); if (!id) return false; show(id); setTimeout(() => { if (document.body.contains(d)) scanAgain(); }, 2500); return true; }); } catch {} };
+        const scanAgain = async () => { try { stop = await scanLicense($('#idVid', d), onText); $('#idHint', d).textContent = hint; wireTorch(); } catch {} };
         d.addEventListener('close', () => stop?.(), { once: true });
       };
       $('#scanBtn').onclick = e => busy(e.currentTarget, async () => {

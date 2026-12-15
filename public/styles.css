@@ -2626,3 +2626,5 @@ html.kiosk-on body { padding: 0 !important; }
 }
 .gp-wallet { grid-template-columns: 1fr 6.6em; }
 .gp-wallet code { white-space: nowrap; font-size: .82em; letter-spacing: .03em; padding: .15em .4em; justify-self: start; }
+.idtorch { position: absolute; right: 10px; bottom: 10px; background: rgba(0, 0, 0, .55); color: #fff; border-color: rgba(255, 255, 255, .5); }
+.idtorch[aria-pressed=true] { background: #ffd447; color: #111; }
