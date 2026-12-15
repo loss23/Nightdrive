@@ -101,6 +101,9 @@ export const api = {
     return (await addDoc(collection(db, 'shows'), { ...data, status: 'scheduled' })).id;
   }),
   deleteShow: guard(id => deleteDoc(doc(db, 'shows', id))),
+  // repeating shows
+  saveSeries: guard(async se => { const data = { ...strip(se), artistId: need() }; if (se.id) { await updateDoc(doc(db, 'series', se.id), data); return se.id; } return (await addDoc(collection(db, 'series'), { ...data, createdAt: serverTimestamp() })).id; }),
+  getSeries: async id => { try { return await one(`series/${id}`); } catch { return null; } },
   // tours: several dates under one name and page
   getTour: id => one(`tours/${id}`),
   saveTour: guard(async t => { const data = { ...strip(t), artistId: need() }; if (t.id) { await updateDoc(doc(db, 'tours', t.id), data); return t.id; } return (await addDoc(collection(db, 'tours'), { ...data, createdAt: serverTimestamp() })).id; }),

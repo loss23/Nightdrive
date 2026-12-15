@@ -249,6 +249,8 @@ export const api = {
     db.store.set(`shows/${id}`, { ...prev, ...strip(sh), artistId: me });
     return id;
   }),
+  saveSeries: s(async se => { const id = se.id || 'se_' + rid(); db.put(`series/${id}`, { ...(db.read(`series/${id}`) || { createdAt: Date.now() }), ...strip(se), artistId: need() }); return id; }),
+  getSeries: async id => db.read(`series/${id}`) ? { id, ...db.read(`series/${id}`) } : null,
   getTour: async id => one(`tours/${id}`),
   saveTour: s(async t => { const id = t.id || 'tr_' + rid(); db.put(`tours/${id}`, { ...(db.read(`tours/${id}`) || { createdAt: Date.now() }), ...strip(t), artistId: need() }); return id; }),
   showsByTour: async id => all('shows', x => x.tourId === id && !x.hidden && !x.private).sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt)),

@@ -2138,3 +2138,29 @@ test('admin gift cards: make a batch to give away or sell in person, spend one, 
   const adm = await h.giftAdmin(owner);
   assert.equal(adm.inPerson, 5000); assert.equal(adm.collected, 4000); assert.equal(adm.sold, 0); // the cancelled one doesn't count
 });
+
+test('repeating shows: dates by rule, and open-ended series keep 8 upcoming dates', async () => {
+  const { db, h } = setup();
+  const tz = 'America/Chicago';
+  // a weekly series that started with two dates; the job fills in the rest, copying the latest one
+  db.put('series/se1', { artistId: 'art1', rule: L.seriesRule('week', '2027-02-19'), time: '20:00', tz, ends: { kind: 'never' }, status: 'on', made: 2 });
+  for (const [i, d] of [[1, '2027-02-19'], [2, '2027-02-26']]) {
+    const at = L.zonedMs(d, '20:00', tz);
+    db.put(`shows/w${i}`, { artistId: 'art1', title: 'Open mic', venue: 'Bar', price: 500, capacity: 50, startsAt: at, onSaleAt: at - 7 * 86400e3, setTimes: [{ name: 'Sign-up', at: at - 1800e3 }], sold: 9, seriesId: 'se1', seriesN: i, status: 'scheduled' });
+  }
+  db.put('ticketLooks/w2', { style: 'neon', c1: '#29f0ff', c2: '#ff4fa3', photo: '', fade: 55, showId: 'w2', artistId: 'art1' });
+  db.put('showSecrets/w2', { promos: [{ code: 'MIC' }], promoUsed: { MIC: 3 }, artistId: 'art1' });
+  const made = await h.seriesTopUp();
+  const all = [...db.store.entries()].filter(([p, s]) => p.startsWith('shows/') && s.seriesId === 'se1').map(([p, s]) => ({ id: p.slice(6), ...s }));
+  const up = all.filter(s => L.toMs(s.startsAt) > NOW);
+  assert.equal(up.length, 8); assert.ok(made >= 6);
+  const n = all.sort((a, b) => L.toMs(a.startsAt) - L.toMs(b.startsAt)).at(-1);
+  // same local time, a week apart, counters not copied, other times moved with it
+  assert.equal(L.zonedParts(L.toMs(n.startsAt), tz).hh, 20);
+  assert.equal(n.sold, undefined); assert.equal(n.title, 'Open mic');
+  assert.equal(L.toMs(n.startsAt) - n.onSaleAt, 7 * 86400e3); assert.equal(L.toMs(n.startsAt) - n.setTimes[0].at, 1800e3);
+  assert.equal(db.read(`ticketLooks/${n.id}`).style, 'neon');
+  assert.equal(db.read(`showSecrets/${n.id}`).promoUsed, undefined);
+  // run again: nothing new; stopped series: nothing new
+  assert.equal(await h.seriesTopUp(), 0);
+});

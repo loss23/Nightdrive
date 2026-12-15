@@ -122,7 +122,11 @@ service cloud.firestore {
         // part of a tour (tours/{tourId}, which must be the host's)
         && (!('tourId' in incoming()) || incoming().tourId == '' || (incoming().tourId is string && exists(/databases/$(database)/documents/tours/$(incoming().tourId))
             && get(/databases/$(database)/documents/tours/$(incoming().tourId)).data.artistId == request.auth.uid))
-        && optText('tourName', 80);
+        && optText('tourName', 80)
+        // one date of a repeating show (series/{seriesId}, which must be the host's) and which date it is
+        && (!('seriesId' in incoming()) || incoming().seriesId == '' || (incoming().seriesId is string && exists(/databases/$(database)/documents/series/$(incoming().seriesId))
+            && get(/databases/$(database)/documents/series/$(incoming().seriesId)).data.artistId == request.auth.uid))
+        && (!('seriesN' in incoming()) || (incoming().seriesN is int && incoming().seriesN >= 0 && incoming().seriesN <= 1000));
     }
     // someone's role on a show's team (showTeams/{showId}), or '' if they aren't on it
     function teamRole(showId) {
@@ -823,6 +827,16 @@ service cloud.firestore {
     }
     match /creditSpends/{id} {
       allow read, write: if false;
+    }
+    // repeating shows: the host's own; the server adds dates to series that never end
+    match /series/{id} {
+      allow read: if signedIn() && resource.data.artistId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.artistId == request.auth.uid && request.resource.data.status in ['on', 'off']
+        && request.resource.data.ends is map && request.resource.data.ends.kind in ['count', 'until', 'never'] && request.resource.data.rule is map
+        && request.resource.data.tz is string && request.resource.data.tz.size() <= 60 && request.resource.data.time is string && request.resource.data.time.size() == 5;
+      allow update: if signedIn() && resource.data.artistId == request.auth.uid && request.resource.data.artistId == request.auth.uid
+        && request.resource.data.status in ['on', 'off'] && request.resource.data.rule == resource.data.rule;
+      allow delete: if false;
     }
     // ticket designs: anyone can see them (fans' tickets show them); hosts save them through the server
     match /ticketLooks/{showId} {

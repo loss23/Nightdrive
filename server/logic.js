@@ -477,3 +477,85 @@ export function cleanLook(l = {}) {
   const fade = Math.max(0, Math.min(90, Math.round(Number(l.fade ?? 55)) || 0));
   return { style: st.id, c1, c2, photo, fade };
 }
+
+// ---------- repeating shows ----------
+// A series makes one show per date. rule: { freq: 'week', every: 1|2 } | { freq: 'month-day', day } |
+// { freq: 'month-nth', weekday, nth: 1..4 or -1 for the last }. Dates are worked out in the show's own time zone
+// (tz), so 8 PM stays 8 PM across daylight saving.
+export const SERIES_AHEAD = 8;        // open-ended series keep this many upcoming dates listed
+export const SERIES_MAX = 26;         // most dates made at once
+export const SERIES_TOTAL_MAX = 104;  // most dates a series ever makes
+const pad2 = n => String(n).padStart(2, '0');
+export const ymdOf = (y, m, d) => `${y}-${pad2(m)}-${pad2(d)}`;
+const parseYmd = s => { const [y, m, d] = String(s).split('-').map(Number); return { y, m, d }; };
+const dim = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const wd = (y, m, d) => new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+// the local date and time of an instant in a time zone
+export function zonedParts(ms, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz || 'UTC', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+    .formatToParts(new Date(ms)).filter(x => x.type !== 'literal').map(x => [x.type, Number(x.value)]));
+  return { y: p.year, m: p.month, d: p.day, hh: p.hour % 24, mm: p.minute, ss: p.second };
+}
+// the instant of a local date and time in a time zone
+export function zonedMs(ymd, hhmm, tz) {
+  const { y, m, d } = parseYmd(ymd), [hh, mm] = String(hhmm).split(':').map(Number), want = Date.UTC(y, m - 1, d, hh, mm);
+  let t = want;
+  for (let i = 0; i < 3; i++) { const p = zonedParts(t, tz); t += want - Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm); }
+  return t;
+}
+// which week of its month a date falls in (1-4), or -1 when it's the last one (a 5th week counts as last)
+export const nthOf = d => Math.ceil(d / 7);
+export function nthWeekday(y, m, weekday, nth) {
+  if (nth === -1) { const last = dim(y, m); return last - ((wd(y, m, last) - weekday + 7) % 7); }
+  const first = 1 + ((weekday - wd(y, m, 1) + 7) % 7);
+  return first + (nth - 1) * 7;
+}
+// the rule for repeating from a first date
+export function seriesRule(freq, ymd) {
+  const { y, m, d } = parseYmd(ymd), weekday = wd(y, m, d);
+  if (freq === 'week' || freq === '2week') return { freq: 'week', every: freq === '2week' ? 2 : 1 };
+  if (freq === 'month-day') return { freq: 'month-day', day: d };
+  if (freq === 'month-nth') return { freq: 'month-nth', weekday, nth: d + 7 > dim(y, m) && nthOf(d) >= 4 ? -1 : Math.min(4, nthOf(d)) };
+  return null;
+}
+export function nextYmd(ymd, rule) {
+  let { y, m, d } = parseYmd(ymd);
+  if (rule.freq === 'week') { const t = new Date(Date.UTC(y, m - 1, d + 7 * (rule.every || 1))); return ymdOf(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()); }
+  m += 1; if (m > 12) { m = 1; y += 1; }
+  if (rule.freq === 'month-day') return ymdOf(y, m, Math.min(rule.day, dim(y, m)));
+  if (rule.freq === 'month-nth') return ymdOf(y, m, nthWeekday(y, m, rule.weekday, rule.nth));
+  throw new Error('Unknown repeat.');
+}
+const ORD = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th', '-1': 'last' };
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const ordDay = n => `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`;
+export function ruleText(rule) {
+  if (!rule) return '';
+  if (rule.freq === 'week') return rule.every === 2 ? 'Every other week' : 'Every week';
+  if (rule.freq === 'month-day') return `Every month on the ${ordDay(rule.day)}`;
+  if (rule.freq === 'month-nth') return `Every month on the ${ORD[rule.nth]} ${DAYS[rule.weekday]}`;
+  return '';
+}
+// dates from the first one (included) by the rule: until a date, or a number of them, capped
+export function seriesDates(firstYmd, rule, { count = 0, until = '' } = {}, cap = SERIES_MAX) {
+  const out = [firstYmd];
+  while (out.length < cap && (count ? out.length < count : true)) {
+    const n = nextYmd(out.at(-1), rule);
+    if (until && n > until) break;
+    if (!count && !until && out.length >= SERIES_AHEAD) break;
+    out.push(n);
+  }
+  return out;
+}
+// A show moved to a new start: every other time on it (announce, presale, sale, early-bird end, set times) moves too.
+// Counters and one-off fields from the show it's copied from are left off.
+export const SHOW_COUNTERS = ['id', 'sold', 'gross', 'checkedIn', 'hidden', 'doorCash', 'doorSold', 'tierSold', 'earlySold', 'holds', 'waitCount', 'reminded', 'recapped',
+  'rescheduledFrom', 'rescheduledAt', 'refundUntil', 'rescheduleNote', 'tablesTaken', 'status', 'cancelledAt', 'cancelReason', 'createdAt', 'updatedAt', 'recapAt', 'rating', 'ratingCount'];
+export function shiftShow(show, newStart) {
+  const from = toMs(show.startsAt), dt = newStart - from, out = {};
+  for (const [k, v] of Object.entries(show)) if (!SHOW_COUNTERS.includes(k)) out[k] = v;
+  for (const k of ['publishAt', 'onSaleAt', 'presaleAt', 'earlyUntil']) if (typeof out[k] === 'number' && out[k]) out[k] = out[k] + dt;
+  if (Array.isArray(out.setTimes)) out.setTimes = out.setTimes.map(s => ({ ...s, ...(typeof s.at === 'number' ? { at: s.at + dt } : {}), ...(typeof s.end === 'number' ? { end: s.end + dt } : {}) }));
+  out.startsAt = newStart;
+  return out;
+}

@@ -1609,6 +1609,35 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       show: { id: showId, title: show.title, venue: show.venue, address: show.address || '', city: show.city || '', startsAt: L.toMs(show.startsAt), hostName: show.hostName || show.artistName || '',
         setTimes: (show.setTimes || []).map(x => ({ name: x.name, at: L.toMs(x.at), end: L.toMs(x.end) })), otherArtists: show.otherArtists || [] } };
   }
+  // ---------- repeating shows ----------
+  // series/{id}: { artistId, rule, time 'HH:MM', tz, ends: { kind: 'count'|'until'|'never', ... }, status 'on'|'off', made }.
+  // Hosts make the first dates themselves (the database rules check each show). For series that never end,
+  // this keeps SERIES_AHEAD upcoming dates listed, copying the latest date (and its ticket design and codes).
+  async function seriesTopUp(limit = 20) {
+    let made = 0;
+    const list = (await db.collection('series').where('status', '==', 'on').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(x => x.ends?.kind === 'never').slice(0, limit);
+    for (const se of list) {
+      const shows = (await db.collection('shows').where('seriesId', '==', se.id).get()).docs.map(d => ({ id: d.id, ...d.data() }))
+        .filter(x => x.artistId === se.artistId).sort((a, b) => L.toMs(a.startsAt) - L.toMs(b.startsAt));
+      if (!shows.length) continue;
+      let upcoming = shows.filter(x => L.toMs(x.startsAt) > now() && x.status !== 'cancelled').length, total = Math.max(se.made || 0, shows.length);
+      let last = shows.at(-1);
+      while (upcoming < L.SERIES_AHEAD && total < L.SERIES_TOTAL_MAX) {
+        const p = L.zonedParts(L.toMs(last.startsAt), se.tz), ymd = L.nextYmd(L.ymdOf(p.y, p.m, p.d), se.rule), at = L.zonedMs(ymd, se.time, se.tz);
+        if (at <= now()) { last = { ...last, startsAt: at }; continue; }
+        const data = { ...L.shiftShow(last, at), startsAt: new Date(at), status: 'scheduled', seriesId: se.id, seriesN: (last.seriesN || total) + 1, createdAt: ts() };
+        const ref = db.collection('shows').doc();
+        await ref.set(data);
+        const [look, secrets] = await Promise.all([get(`ticketLooks/${last.id}`), get(`showSecrets/${last.id}`)]);
+        if (look) await db.doc(`ticketLooks/${ref.id}`).set({ ...look, showId: ref.id, at: now() });
+        if (secrets) { const { promoUsed, ...keep } = secrets; await db.doc(`showSecrets/${ref.id}`).set(keep); }
+        last = { ...data, id: ref.id, startsAt: at }; upcoming++; total++; made++;
+      }
+      await db.doc(`series/${se.id}`).update({ made: total, checkedAt: now() });
+    }
+    return made;
+  }
+
   // ---------- ticket designs ----------
   // The host styles the tickets for their show: a style, two colors and an optional photo. null look = back to default.
   async function saveTicketLook(user, { showId, look } = {}) {
@@ -2875,6 +2904,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   // Scheduled job (every few minutes): show reminders the day before, waitlist holds that ran out, and queued pushes.
   async function scheduled() {
     const t = now(), out = { reminders: 0, expired: 0, pushed: 0 };
+    // repeating shows that never end: keep the next dates listed
+    try { out.seriesMade = await seriesTopUp(); } catch (e) { console.warn('series', e.message); }
     // 0. payments to sellers for spent credit that were waiting on the site's Stripe balance
     try { for (const d of (await db.collection('creditSpends').where('status', '==', 'waiting').get()).docs.slice(0, 10)) { if (t - (d.data().triedAt || 0) > 3600e3) await payCredit(d.id); } } catch (e) { console.warn('credit retry', e.message); }
     // 1. reminders for shows starting in the next 20–26 hours
@@ -3440,5 +3471,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, seriesTopUp, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }
