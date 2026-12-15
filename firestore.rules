@@ -821,6 +821,11 @@ service cloud.firestore {
     match /creditSpends/{id} {
       allow read, write: if false;
     }
+    // ticket designs: anyone can see them (fans' tickets show them); hosts save them through the server
+    match /ticketLooks/{showId} {
+      allow read: if true;
+      allow write: if false;
+    }
     match /settings/{key} {
       allow read: if key == 'giftCards';
       allow write: if false;

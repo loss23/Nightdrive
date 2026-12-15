@@ -1555,6 +1555,19 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       show: { id: showId, title: show.title, venue: show.venue, address: show.address || '', city: show.city || '', startsAt: L.toMs(show.startsAt), hostName: show.hostName || show.artistName || '',
         setTimes: (show.setTimes || []).map(x => ({ name: x.name, at: L.toMs(x.at), end: L.toMs(x.end) })), otherArtists: show.otherArtists || [] } };
   }
+  // ---------- ticket designs ----------
+  // The host styles the tickets for their show: a style, two colors and an optional photo. null look = back to default.
+  async function saveTicketLook(user, { showId, look } = {}) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'Show not found.');
+    if (show.artistId !== user.uid) fail('permission-denied', 'Only the show’s host can design its tickets.');
+    const ref = db.doc(`ticketLooks/${showId}`);
+    if (!look) { await ref.delete(); return null; }
+    let clean;
+    try { clean = L.cleanLook(look); } catch (e) { fail('invalid-argument', e.message); }
+    await ref.set({ ...clean, showId, artistId: user.uid, at: now() });
+    return clean;
+  }
   async function saveDaySheet(user, { showId, schedule = [], contacts = [], notes = {}, tell = false } = {}) {
     const { show, host } = await sheetAccess(user, showId);
     if (!host) fail('permission-denied', 'Only the host can change the day sheet.');
@@ -3373,5 +3386,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

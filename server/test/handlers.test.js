@@ -2100,3 +2100,16 @@ test('gift cards: buy, redeem, spend on tickets anywhere, refunds come back as c
   adm = await h.retryCredit(owner);
   assert.equal(adm.waiting.length, 0); assert.equal(stripe.calls.transfers.at(-1).amount, 2820);
 });
+
+test('ticket designs: hosts style their show’s tickets', async () => {
+  const { db, h } = setup();
+  assert.deepEqual(L.cleanLook({ style: 'neon', c1: '#ABCDEF', c2: 'red', fade: 200 }), { style: 'neon', c1: '#abcdef', c2: '#ff4fa3', photo: '', fade: 90 });
+  assert.throws(() => L.cleanLook({ style: 'disco' }), /style/);
+  assert.throws(() => L.cleanLook({ style: 'paper', photo: 'javascript:alert(1)' }), /photo/);
+  assert.throws(() => L.cleanLook({ style: 'paper', photo: 'https://x.test/a.jpg");background:url(' }), /photo/);
+  await assert.rejects(h.saveTicketLook(fan, { showId: 's1', look: { style: 'neon' } }), /host/);
+  const r = await h.saveTicketLook(artist, { showId: 's1', look: { style: 'holo', photo: 'data:image/jpeg;base64,AAAA', fade: 40 } });
+  assert.equal(r.style, 'holo'); assert.equal(db.read('ticketLooks/s1').photo, 'data:image/jpeg;base64,AAAA');
+  await h.saveTicketLook(artist, { showId: 's1', look: null });
+  assert.equal(db.read('ticketLooks/s1'), undefined);
+});

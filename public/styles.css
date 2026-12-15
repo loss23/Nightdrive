@@ -2480,3 +2480,80 @@ html.kiosk-on body { padding: 0 !important; }
 .kv li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
 .kv li:first-child { border-top: 0; }
 .kv .bad { color: var(--bad); }
+
+/* ---------- ticket designs (the host's style for their show's tickets) ---------- */
+/* Each style resets the colors the ticket's insides use, so chips, links and text follow along. */
+.lk .tear { background: linear-gradient(180deg, var(--tk1), var(--tk2)); color: var(--tkink1); }
+.lk-classic { border-color: color-mix(in srgb, var(--tk1) 45%, var(--edge)); }
+.lk-classic .sartist { color: var(--tk1); }
+
+.lk-neon { --surface: #07030f; --text: #f6f0ff; --muted: #b9acd0; background: #07030f; color: var(--text);
+  border: 1.5px solid var(--tk1); box-shadow: 0 0 0 1px color-mix(in srgb, var(--tk1) 30%, transparent), 0 0 22px color-mix(in srgb, var(--tk1) 40%, transparent), inset 0 0 24px color-mix(in srgb, var(--tk2) 14%, transparent); }
+.lk-neon .tear { background: #07030f; color: var(--tk2); border-right-color: var(--tk1); text-shadow: 0 0 10px var(--tk2); }
+.lk-neon .sartist { color: var(--tk1); text-shadow: 0 0 8px color-mix(in srgb, var(--tk1) 60%, transparent); }
+.lk-neon .stitle, .lk-neon b { color: #fff; text-shadow: 0 0 14px color-mix(in srgb, var(--tk2) 70%, transparent); }
+
+.lk-holo { --text: #1b1030; --muted: #4a3c66; --edge: rgba(255, 255, 255, .7); color: var(--text); border-color: rgba(255, 255, 255, .7);
+  background: linear-gradient(115deg, var(--tk1), #ffffff 26%, var(--tk2) 50%, #d8fff4 72%, var(--tk1)) 0 0 / 240% 100%; }
+.lk-holo .tear { background: conic-gradient(from 200deg at 50% 50%, var(--tk1), #fff, var(--tk2), #c8f7ff, var(--tk1)); color: #1b1030; border-right-color: rgba(255, 255, 255, .9); }
+.lk-holo .sartist { color: #3b1a7a; }
+.lk-holo .stitle, .lk-holo b { color: #1b1030; }
+@media (prefers-reduced-motion: no-preference) { .lk-holo:not(.ls-swatch) { animation: holoShift 7s linear infinite; } }
+@keyframes holoShift { to { background-position: 240% 0; } }
+
+.lk-paper { --surface: #f3ead8; --text: var(--tk2); --muted: color-mix(in srgb, var(--tk2) 68%, #f3ead8); --edge: #d9cba9; color: var(--text); border-color: #d9cba9; border-radius: 8px;
+  background: #f3ead8 repeating-linear-gradient(0deg, transparent 0 23px, rgba(90, 70, 40, .07) 23px 24px); box-shadow: 0 2px 0 rgba(60, 40, 10, .08), 0 10px 22px rgba(30, 20, 5, .18); }
+.lk-paper .tear { background: var(--tk1); color: var(--tkink1); border-right: 3px dotted #f3ead8; border-radius: 7px 0 0 7px; font-family: Georgia, 'Times New Roman', serif; font-weight: 700; }
+.lk-paper .stitle, .lk-paper b { font-family: Georgia, 'Times New Roman', serif; color: var(--tk2); letter-spacing: -.01em; }
+.lk-paper .sartist { color: var(--tk1); font-variant: small-caps; letter-spacing: .04em; }
+
+.lk-bold { --surface: var(--tk1); --text: var(--tkink1); --muted: var(--tkink1); --edge: var(--tk2); background: var(--tk1); color: var(--tkink1); border: 3px solid var(--tk2); box-shadow: 6px 6px 0 var(--tk2); }
+.lk-bold .tear { background: var(--tk2); color: var(--tkink2); border-right: 0; }
+.lk-bold .sartist, .lk-bold .smeta { color: var(--tkink1); opacity: .85; }
+.lk-bold .stitle, .lk-bold b { color: var(--tkink1); font-weight: 900; font-size: 24px; }
+
+/* a background photo, under a wash the host can make darker; words go white */
+.lk-photo { --text: #fff; --muted: rgba(255, 255, 255, .82); color: #fff;
+  background: linear-gradient(100deg, color-mix(in srgb, var(--tk2) 35%, rgba(6, 3, 14, var(--tkfade))) 0%, rgba(6, 3, 14, var(--tkfade)) 55%, rgba(6, 3, 14, calc(var(--tkfade) * .8))), var(--tkimg) center / cover no-repeat; }
+.lk-photo .sartist { color: color-mix(in srgb, var(--tk1) 45%, #fff); text-shadow: 0 1px 6px rgba(0, 0, 0, .6); }
+.lk-photo .stitle, .lk-photo b { color: #fff; text-shadow: 0 2px 10px rgba(0, 0, 0, .55); }
+.lk-photo .smeta { text-shadow: 0 1px 6px rgba(0, 0, 0, .6); }
+.lk.lk-photo.lk-paper, .lk.lk-photo.lk-bold, .lk.lk-photo.lk-holo { border-radius: var(--r); }
+.lk.lk-photo .tear { opacity: .94; }
+/* the QR stays black on white so it scans */
+.lk .qrbtn { background: #fff; }
+
+/* the band on the door screen and in the big QR view */
+.tkband { display: grid; gap: 2px; padding: 16px 18px; margin: -18px -18px 16px; border-radius: 22px 22px 0 0; text-align: left; border: 0; box-shadow: none; }
+.tkband b { font: 800 22px/1.1 var(--head); }
+.tkband > span:last-child { font-size: 14px; color: var(--muted); }
+.lk-bold.tkband { border: 0; border-bottom: 4px solid var(--tk2); }
+.lk-paper.tkband { border-radius: 22px 22px 0 0; border-bottom: 3px dotted var(--tk1); }
+.qrbig .tkband { margin: 0 0 14px; border-radius: 16px; }
+@media (max-width: 400px) { .tn-card .tkband { margin: -14px -14px 14px; } }
+
+/* the host's editor */
+.lookset { display: grid; gap: 12px; }
+#lookBox { display: grid; gap: 14px; }
+.lookstyles { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; }
+.lookstyles legend { margin-bottom: 6px; }
+.lookstyle { display: grid; gap: 6px; justify-items: center; font-size: 14px; font-weight: 600; cursor: pointer; }
+.lookstyle input { position: absolute; opacity: 0; pointer-events: none; }
+.ls-swatch { width: 100%; height: 54px; border-radius: 10px; border: 1px solid var(--edge); display: grid; grid-template-columns: 26px 1fr; overflow: hidden; background: var(--surface); }
+.ls-swatch .tear { border-radius: 0; padding: 0; border-right-width: 2px; }
+.lookstyle input:checked + .ls-swatch { outline: 3px solid var(--text); outline-offset: 2px; }
+.lookstyle input:focus-visible + .ls-swatch { outline: 3px solid var(--cyan); outline-offset: 2px; }
+.lookset input[type=color] { width: 100%; height: 44px; padding: 4px; border-radius: 10px; border: 1px solid var(--edge); background: var(--surface-2); cursor: pointer; }
+.lookpreview .ticket { max-width: 460px; }
+.qrbtn.sample { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 6px; }
+.qrbtn.sample span { width: 30px; height: 30px; background: repeating-conic-gradient(#111 0 25%, #fff 0 50%) 0 0 / 10px 10px; }
+/* the code box inside a designed ticket follows the design */
+.lk .codes li { background: color-mix(in srgb, var(--surface, #000) 55%, transparent); border-color: color-mix(in srgb, var(--text) 45%, transparent); }
+.lk .codes code { color: var(--text); text-shadow: none; }
+.lk-neon .codes li { border-color: var(--tk1); }
+.lk-neon .codes code { color: var(--tk1); text-shadow: 0 0 8px color-mix(in srgb, var(--tk1) 60%, transparent); }
+.lk-holo .codes li { background: rgba(255, 255, 255, .55); }
+.lk-paper .codes li { background: rgba(255, 255, 255, .45); border-style: dotted; }
+.lk-bold .codes li { background: color-mix(in srgb, var(--tk2) 12%, transparent); border: 2px solid var(--tk2); }
+.lk-photo .codes li { background: rgba(6, 3, 14, .5); border-color: rgba(255, 255, 255, .5); }
+.lk-photo .codes code { color: #fff; }

@@ -1,6 +1,7 @@
 // Artist desk: shows (with guest lists and door check-in per show), stats, merch + orders, studio sessions, profile.
+import { lookEditor, wireLookEditor, readLook } from '../ticketlook.js';
 import { html, $, $$, fmt, money, toast, busy, geocode, confirmBox, modal, dollarsToCents, centsToDollars, esc, spotifyInfo, spotifyPlayer, cityAutocomplete } from '../ui.js';
-import { toMs, hourLabel, normalizeCode, FEES, MAX_TIERS, MAX_TICKETS_PER_ORDER, MAX_PROMOS, normPromo, PASSPORT_PRESALE, fanStats } from '../logic.js';
+import { toMs, hourLabel, normalizeCode, FEES, MAX_TIERS, MAX_TICKETS_PER_ORDER, MAX_PROMOS, normPromo, PASSPORT_PRESALE, fanStats, cleanLook } from '../logic.js';
 import { tabs, empty, field, statusChip, photoInput, wirePhotos, feeHint, wireFeeHints, sellerPct, breakNote, shareShow, shareProfile } from './parts.js';
 import { scanPanel, doorTab } from './door.js';
 import { deskTab as giveDesk } from './giveaways.js';
@@ -111,6 +112,7 @@ async function shows(ctx, params) {
   const lineups = co ? Object.fromEntries(await Promise.all(up.map(async s => [s.id, (await ctx.api.lineupForShow(s.id).catch(() => [])).filter(l => l.status === 'accepted').length + (s.otherArtists || []).length]))) : {};
   let editing = params.edit ? list.find(s => s.id === params.edit) : params.new ? prefill(params) : null;
   // #/dash?tab=shows&edit=<id>&photo=https://… puts a flyer into the edit form
+  const editLook = editing?.id ? await ctx.api.ticketLook(editing.id).catch(() => null) : null;
   if (params.edit && editing && /^https:\/\/\S+$/.test(params.photo || '')) editing = { ...editing, photoURL: params.photo.slice(0, 600), flyerFromLink: true };
   const row = s => html`<tr><td>${fmt.date(s.startsAt)}<br><span class="small muted">${fmt.time(s.startsAt)}</span></td><td><a href="#/show/${s.id}">${s.title}</a><br><span class="small muted">${s.venue}</span></td>
     ${co && up.includes(s) ? html`<td><a href="#/show/${s.id}#lineup">${lineups[s.id] ? `${lineups[s.id]} artist${lineups[s.id] === 1 ? '' : 's'}` : 'Book artists'}</a></td>` : co ? html`<td></td>` : ''}<td class="num">${s.price ? money(s.price) : 'Free'}</td><td class="num">${s.sold || 0}${s.capacity ? ` / ${s.capacity}` : ''}</td><td>${s.status === 'cancelled' ? statusChip('cancelled') : ''}</td>
@@ -146,7 +148,7 @@ async function shows(ctx, params) {
       ${openInv.length && !editing ? html`<section class="card invites"><h2 class="h2 flush">Invitations to perform (${openInv.length})</h2>
         <ul class="plain">${openInv.map(i => html`<li class="row between"><span><b>${i.hostName}</b> invited you to <a href="#/show/${i.showId}">${i.showTitle}</a><br><span class="small muted">${fmt.date(i.startsAt)}, ${fmt.time(i.startsAt)}</span></span>
           <span class="row"><button class="btn sm" data-acc="${i.id}">Accept</button><button class="btn ghost sm" data-dec="${i.id}">Decline</button></span></li>`)}</ul></section>` : ''}
-      ${editing ? showForm(editing, ctx) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">${w.addShow}</a><a class="btn ghost" href="#/dash?tab=shows&tour=new">Add a tour</a></div>`}
+      ${editing ? showForm(editing, ctx, editLook) : html`<div class="row"><a class="btn" href="#/dash?tab=shows&new=1">${w.addShow}</a><a class="btn ghost" href="#/dash?tab=shows&tour=new">Add a tour</a></div>`}
       <h2 class="h2">Upcoming${co ? ' events' : ''}</h2>
       ${co ? (up.length ? html`<ul class="evlist">${up.map(evCard)}</ul>` : empty('No upcoming events.', html`<a class="btn" href="#/dash?tab=shows&new=1">Add an event</a>`))
         : up.length ? html`<div class="tblwrap"><table class="tbl showtbl"><thead><tr><th>When</th><th>${w.Show}</th><th class="num">Price</th><th class="num">Sold</th><th></th><th></th></tr></thead><tbody>${up.map(row)}</tbody></table></div>` : empty('No upcoming shows.')}
@@ -196,7 +198,7 @@ function prefill(p) {
   return out;
 }
 
-function showForm(s, ctx) {
+function showForm(s, ctx, look = null) {
   const d = s.startsAt ? new Date(toMs(s.startsAt)) : null;
   return html`<form class="card form" id="showForm">
     <h2 class="h2">${s.id ? `Edit ${W(ctx).show}` : `New ${W(ctx).show}`}</h2>
@@ -252,6 +254,7 @@ function showForm(s, ctx) {
       ${feeHint('ticket', ctx.feeBreak)}
     </fieldset>
     <div class="card">${setTimesEditor(s)}</div>
+    ${lookEditor(look)}
     ${sponsorEditor(s)}
     <fieldset class="card doorset"><legend class="lbl">Promo codes</legend>
       <div id="promoRows"></div>
@@ -345,6 +348,7 @@ function wireShowForm(ctx, s, root) {
   f.scrollIntoView({ block: 'start' });
   wirePhotos(root, ctx);
   wireFeeHints(f);
+  wireLookEditor(f, () => { const t = f.date.value ? new Date(`${f.date.value}T${f.time?.value || '20:00'}`).getTime() : Date.now() + 7 * 86400e3; return { title: f.title.value.trim(), artist: ctx.artist.name, venue: f.venue.value.trim(), startsAt: Number.isFinite(t) ? t : Date.now() }; });
   const addRow = () => { if ($$('.tierrow', f).length >= MAX_TIERS) return toast(`Up to ${MAX_TIERS} ticket types.`); $('#tierRows', f).insertAdjacentHTML('beforeend', String(tierRow())); };
   $('#useTiers', f).onchange = e => { $('#tierBox', f).hidden = !e.target.checked; $('#oneTier', f).hidden = e.target.checked; if (e.target.checked && !$$('.tierrow', f).length) { addRow(); addRow(); } };
   $('#addTier', f).onclick = addRow;
@@ -403,6 +407,7 @@ function wireShowForm(ctx, s, root) {
       const earlyUntil = fromLocal(v.earlyUntil);
       if (earlyUntil && earlyUntil >= startsAt) throw new Error('Early-bird pricing has to end before the show starts.');
       const promos = readPromos(f), sponsors = readSponsors(f);
+      if (readLook(f)) cleanLook(readLook(f));
       const data = { id: s.id, hostKind: isCoordinator(ctx.artist) ? 'organizer' : '', title: v.title.trim(), venue: v.venue.trim(), address: v.address.trim(), price, capacity: parseInt(v.capacity) || 0, genre: v.genre.trim(), ages: ['18+', '21+'].includes(v.ages) ? v.ages : '', hostGroup: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? v.hostGroup : '', hostName: (ctx.artist.groups || []).includes(v.hostGroup) && ctx.groupMap[v.hostGroup] ? ctx.groupMap[v.hostGroup].name.slice(0, 80) : '', desc: v.desc.trim(), photoURL: v.photoURL || '', startsAt, artistName: ctx.artist.name, doorPrice, payAtDoor, tiers, maxPerPerson, publishAt, onSaleAt, presaleAt, presaleMode,
         earlyPrice, earlyQty: earlyPrice ? Math.max(0, parseInt(v.earlyQty) || 0) : 0, earlyUntil, priceSteps, groupDeal, private: isPrivate, locked: !!password, noTransfers: v.transfers !== 'on', pwyc: v.pwyc === 'on', waitlist: v.waitlist === 'on', setTimes: readSetTimes(f, startsAt), sponsors };
       if (data.address && data.address !== s.address) {
@@ -414,6 +419,8 @@ function wireShowForm(ctx, s, root) {
       if (presaleAt && presaleMode === 'code') await ctx.api.setPresaleCode(id, presaleCode);
       if (password || s.locked) await ctx.api.setShowPassword(id, password);
       if (promos.length || hadPromos) await ctx.api.setPromos(id, promos);
+      const look = readLook(f);
+      if (look || s.id) await ctx.api.saveTicketLook(id, look);
       toast(s.id ? 'Show updated.' : 'Show added. Fans who follow you will see it in My stuff.', 'good');
       if (price && !ctx.artist.payoutsReady) toast('Set up payouts before fans can buy tickets.');
       ctx.go(`#/show/${id}`);

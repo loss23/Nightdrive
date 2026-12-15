@@ -51,6 +51,7 @@ const ACTIONS = {
   tableList: (h, u, d) => h.tableList(u, d),
   daySheet: (h, u, d) => h.daySheet(u, d),
   saveDaySheet: (h, u, d) => h.saveDaySheet(u, d),
+  saveTicketLook: (h, u, d) => h.saveTicketLook(u, d),
   giftCardCheckout: (h, u, d) => h.giftCardCheckout(u, d),
   redeemGift: (h, u, d) => h.redeemGift(u, d),
   myCredit: (h, u) => h.myCredit(u),

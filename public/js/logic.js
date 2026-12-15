@@ -454,3 +454,26 @@ export function takeCredit(lots, amount) {
   }
   return need > 0 ? null : { lots: left, used };
 }
+
+// ---------- ticket designs (hosts style the tickets for their show) ----------
+// Stored in ticketLooks/{showId}: { style, c1, c2, photo, fade }. Fans see it on their tickets.
+export const TICKET_STYLES = [
+  { id: 'classic', name: 'Classic', c1: '#ff8a3d', c2: '#a875ff' },
+  { id: 'neon', name: 'Neon', c1: '#29f0ff', c2: '#ff4fa3' },
+  { id: 'holo', name: 'Holo foil', c1: '#8ef6ff', c2: '#ffb3f1' },
+  { id: 'paper', name: 'Paper stub', c1: '#c2382b', c2: '#1d1a17' },
+  { id: 'bold', name: 'Bold', c1: '#ffd447', c2: '#111111' },
+];
+export const LOOK_PHOTO_MAX = 150000;
+const HEX = /^#[0-9a-f]{6}$/i;
+const PHOTO = /^(data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+|https:\/\/[A-Za-z0-9._~:/?#[\]@!$&*+,;=%-]+)$/;
+// returns a clean design, or throws with a message a host can act on
+export function cleanLook(l = {}) {
+  const st = TICKET_STYLES.find(s => s.id === l.style);
+  if (!st) throw new Error('Pick a ticket style.');
+  const c1 = HEX.test(l.c1 || '') ? l.c1.toLowerCase() : st.c1, c2 = HEX.test(l.c2 || '') ? l.c2.toLowerCase() : st.c2;
+  const photo = String(l.photo || '');
+  if (photo && (photo.length > LOOK_PHOTO_MAX || !PHOTO.test(photo))) throw new Error('That photo is too big for a ticket. Try a smaller one.');
+  const fade = Math.max(0, Math.min(90, Math.round(Number(l.fade ?? 55)) || 0));
+  return { style: st.id, c1, c2, photo, fade };
+}

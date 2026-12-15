@@ -396,6 +396,8 @@ export const api = {
   savePass: data => call('savePass')(data),
   passCheckout: (passId, qty) => call('passCheckout')({ passId, qty }),
   myPasses: () => current ? call('myPasses')({}) : [],
+  saveTicketLook: (showId, look) => call('saveTicketLook')({ showId, look }),
+  ticketLook: id => one(`ticketLooks/${id}`).catch(() => null),
   giftCardCheckout: data => call('giftCardCheckout')(data),
   redeemGift: code => call('redeemGift')({ code }),
   myCredit: async () => current ? call('myCredit')({}) : { balance: 0, log: [], bought: [], on: !!(await one('settings/giftCards').catch(() => null))?.on },

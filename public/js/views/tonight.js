@@ -1,4 +1,5 @@
 // Show-day tickets: one tap from anywhere, full screen, works with bad signal at the venue.
+import { loadLooks, lookAttrs } from '../ticketlook.js';
 import { html, $, $$, fmt, raw, mapsLink, money } from '../ui.js';
 import { qrSvg, ticketPayload } from '../qr.js';
 import { toMs } from '../logic.js';
@@ -69,13 +70,18 @@ export async function page(ctx, params) {
     <div class="row center"><a class="btn ghost" href="${mapsLink({ venue: t0.venue })}" target="_blank" rel="noopener">Directions</a><a class="btn ghost" href="#/show/${t0.showId}">Show details</a></div>
     ${otherShows.length ? html`<p class="center small muted">Also coming up: ${otherShows.map((t, k) => html`${k ? ', ' : ''}<a href="#/tonight?show=${t.showId}">${t.showTitle}</a>`)}</p>` : ''}
   </section>`);
+  // the host's ticket design (saved on the phone, so it shows with no signal)
+  let lk = lookAttrs(null);
+  const band = () => lk.cls ? html`<div class="tkband ${lk.cls}" style="${lk.style}"><span class="sartist">${t0.artistName}</span><b>${t0.showTitle}</b><span>${fmt.date(t0.startsAt)}, ${fmt.time(t0.startsAt)}</span></div>` : '';
   const draw = () => {
     const t = mine[i];
-    $('#tnCard').innerHTML = String(html`<div class="tn-qr ${t.status === 'used' ? 'used' : ''}">${raw(qrSvg(ticketPayload(t.code)))}</div>
+    $('#tnCard').classList.toggle('has-band', !!lk.cls);
+    $('#tnCard').innerHTML = String(html`${band()}<div class="tn-qr ${t.status === 'used' ? 'used' : ''}">${raw(qrSvg(ticketPayload(t.code)))}</div>
       <p class="tn-code"><code>${t.code}</code>${t.type === 'vip' ? html` <span class="chip vip">Guest list</span>` : ''}${t.tierName ? html` <span class="chip">${t.tierName}</span>` : ''}${t.status === 'used' ? html` <span class="chip used">Checked in</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html` <span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}</p>`);
     if ($('#tnCount')) $('#tnCount').textContent = `Ticket ${i + 1} of ${mine.length}`;
   };
   draw();
+  loadLooks(ctx, [showId]).then(m => { if (m[showId] && $('#tnCard')) { lk = lookAttrs(m[showId]); draw(); } }).catch(() => {});
   // set times, saved on the phone too so they show with bad signal
   const SK = `nd_sets_${showId}`, paintSets = setTimes => { const b = $('#tnSets'); if (b && setTimes?.length) b.innerHTML = String(setTimesBlock({ setTimes }, { compact: true })); };
   try { paintSets(JSON.parse(localStorage.getItem(SK) || 'null')); } catch {}
