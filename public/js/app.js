@@ -140,6 +140,7 @@ const routes = [
   [/^\/tax-report$/, taxRep.page],
   [/^\/pass\/([A-Za-z0-9_-]+)$/, passes.page],
   [/^\/gift-cards$/, giftcards.page],
+  [/^\/gift-cards\/print$/, giftcards.printPage],
   [/^\/tables\/([A-Za-z0-9_-]+)$/, tablesV.editor],
   [/^\/daysheet\/([A-Za-z0-9_-]+)$/, daySheetV.page],
   [/^\/kiosk\/([A-Za-z0-9_-]+)$/, kioskV.page],

@@ -2557,3 +2557,50 @@ html.kiosk-on body { padding: 0 !important; }
 .lk-bold .codes li { background: color-mix(in srgb, var(--tk2) 12%, transparent); border: 2px solid var(--tk2); }
 .lk-photo .codes li { background: rgba(6, 3, 14, .5); border-color: rgba(255, 255, 255, .5); }
 .lk-photo .codes code { color: #fff; }
+
+/* ---------- printable gift card ---------- */
+.giftprint { display: grid; gap: 20px; max-width: 760px; }
+.gp-tools { display: grid; gap: 10px; }
+#gpOut { container-type: inline-size; }
+/* drawn in em so the same sheet works as a phone preview and at full size on paper (7.5in wide = 52em) */
+.gp-sheet { font-size: calc(100cqw / 52); aspect-ratio: 7.5 / 10; display: grid; grid-template-rows: 27em auto 1fr; gap: 2.4em; background: #fff; color: #1b1030; padding: 0; border-radius: 6px;
+  font-family: var(--body); line-height: 1.35; -webkit-print-color-adjust: exact; print-color-adjust: exact; box-shadow: 0 0 0 1px var(--line); }
+.gp-sheet * { text-shadow: none; }
+.gp-front { position: relative; overflow: hidden; border-radius: 1.6em; padding: 2.6em 3.2em; color: #fff; display: grid; align-content: start; gap: .3em;
+  background: radial-gradient(130% 110% at 85% 120%, #ff9a3d 0%, #ff4fa3 34%, #5b1a8c 66%, #160726 100%); }
+.gp-front::after { content: ''; position: absolute; inset: auto -10% -40% -10%; height: 62%; pointer-events: none;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.18) 0 1px, transparent 1px 3.4em), repeating-linear-gradient(0deg, rgba(255,255,255,.18) 0 1px, transparent 1px 1.6em);
+  transform: perspective(16em) rotateX(55deg); transform-origin: top; }
+.gp-sheet .gc-brand { font-family: var(--display); font-size: 1.6em; color: #ffd447; }
+.gp-amt { font-family: var(--display); font-size: 8.4em; line-height: .95; margin-top: .12em; }
+.gp-sub { font-size: 1.3em; font-weight: 600; opacity: .9; }
+.gp-for { font-size: 1.9em; font-weight: 800; margin-top: .5em; }
+.gp-note { font-size: 1.3em; margin: .2em 0 0; max-width: 30em; }
+.gp-how { display: grid; grid-template-columns: 13em 1fr; gap: 2.4em; align-items: center; padding: 2em 2.4em; border: .15em solid #e6dff2; border-radius: 1.2em; }
+.gp-qr svg { display: block; width: 100%; height: auto; }
+.gp-how h2 { font: 800 1.7em/1.1 var(--head); margin: 0 0 .5em; color: #1b1030; }
+.gp-how ol { margin: 0 0 1em; padding-left: 1.3em; display: grid; gap: .5em; font-size: 1.15em; }
+.gp-code, .gp-wallet code { display: inline-block; font: 700 1.15em/1.2 var(--body); letter-spacing: .1em; color: #1b1030; background: #f3eefb; border-radius: .4em; padding: .15em .5em; text-shadow: none; }
+.gp-fine { font-size: .95em; color: #5e5275; margin: 0; }
+.gp-cutrow { display: flex; align-items: center; gap: 1.6em; align-self: start; }
+.gp-scissors { font-size: 1.6em; color: #8a7fa3; }
+.gp-wallet { width: 23.4em; height: 14.75em; flex: none; border-radius: 1em; padding: 1.4em 1.6em; display: grid; align-content: space-between; color: #fff; outline: .12em dashed #8a7fa3; outline-offset: .5em;
+  background: radial-gradient(130% 110% at 85% 120%, #ff9a3d 0%, #ff4fa3 34%, #5b1a8c 66%, #160726 100%); }
+.gp-wallet .gc-brand { font-size: 1.2em; }
+.gp-wamt { font-family: var(--display); font-size: 3.4em; line-height: 1; }
+.gp-wallet code { font-size: 1em; background: rgba(10, 3, 22, .45); color: #fff; justify-self: start; }
+.gp-wurl { font-size: .9em; opacity: .9; }
+/* save ink: white with colored lines */
+.gp-sheet.ink .gp-front, .gp-sheet.ink .gp-wallet { background: #fff; color: #1b1030; border: .3em solid #ff4fa3; }
+.gp-sheet.ink .gp-front::after { display: none; }
+.gp-sheet.ink .gc-brand { color: #ff4fa3; }
+.gp-sheet.ink .gp-amt, .gp-sheet.ink .gp-wamt { color: #5b1a8c; }
+.gp-sheet.ink .gp-wallet code { background: #f3eefb; color: #1b1030; }
+@media print {
+  html.printing-gift .noprint { display: none !important; }
+  html.printing-gift .giftprint { max-width: none; padding: 0; }
+  html.printing-gift #gpOut { width: 7.5in; }
+  html.printing-gift .gp-sheet { box-shadow: none; border-radius: 0; height: 9.8in; aspect-ratio: auto; break-inside: avoid; }
+  html.printing-gift body, html.printing-gift main { min-height: 0 !important; height: auto !important; padding: 0 !important; margin: 0 !important; }
+  html.printing-gift .giftprint { margin: 0 !important; padding: 0 !important; }
+}
