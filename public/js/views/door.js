@@ -21,6 +21,7 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
       <div class="scanbox">
         <button class="btn" type="button" id="scanBtn">Scan tickets with camera</button>
         <button class="btn ghost" type="button" id="idBtn">Check ID</button>
+        <button class="btn ghost" type="button" id="kioskBtn">Kiosk mode</button>
         <div id="scanner" hidden><div class="camwrap"><video id="cam" playsinline muted></video><span class="aim" aria-hidden="true"></span></div>
           <p class="hint">Hold a ticket’s QR code in the box.</p>
           <button class="btn ghost sm" type="button" id="stopScan">Stop camera</button></div>
@@ -227,6 +228,7 @@ export function scanPanel(ctx, { shows, cur, base, tickets = null }) {
         e.preventDefault();
         busy(e.submitter, async () => { await check(normalizeCode(f.code.value)); f.code.value = ''; f.code.focus(); });
       };
+      $('#kioskBtn').onclick = async () => (await import('./kiosk.js')).startKiosk(ctx, cur.id, modal);
       // ID check: read the license barcode on this phone; nothing is sent or kept
       $('#idBtn').onclick = async () => {
         const { parseLicense, verdictFor, scanLicense } = await import('../idcheck.js');

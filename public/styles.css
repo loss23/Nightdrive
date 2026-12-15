@@ -2398,3 +2398,26 @@ details.steps summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
 #idManual { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px; }
 #idManual .field { margin: 0; }
 #idManual input { width: 100%; }
+/* self check-in kiosk */
+html.kiosk-on header.top, html.kiosk-on .tabbar, html.kiosk-on .foot, html.kiosk-on .demobar, html.kiosk-on .promo-banner { display: none !important; }
+html.kiosk-on body { padding: 0 !important; }
+.kiosk { position: fixed; inset: 0; z-index: 200; background: radial-gradient(120% 70% at 50% 0%, rgba(255, 79, 163, .18), transparent 60%), var(--bg); display: grid; grid-template-rows: auto 1fr; }
+.k-top { display: flex; align-items: center; gap: 16px; padding: 14px 20px; }
+.k-brand { font: 400 26px/1 var(--display); background: linear-gradient(100deg, #ff8a3d, var(--magenta), var(--cyan)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.k-show { flex: 1; color: var(--muted); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k-exit { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 6px 14px; font: inherit; opacity: .6; }
+.k-stage { display: grid; place-content: center; justify-items: center; gap: 18px; padding: 20px; text-align: center; }
+.k-cam { position: relative; width: min(70vw, 52vh); aspect-ratio: 1; border-radius: 28px; overflow: hidden; background: #000; box-shadow: 0 0 0 4px var(--cyan), 0 0 60px rgba(168, 117, 255, .4); }
+.k-cam video { width: 100%; height: 100%; object-fit: cover; }
+.k-cam.mirror video { transform: scaleX(-1); }
+.k-aim { position: absolute; inset: 18%; border: 4px solid rgba(255, 255, 255, .85); border-radius: 18px; }
+.k-ask { font: 400 clamp(30px, 5vw, 56px)/1.05 var(--display); margin: 0; max-width: 18ch; }
+.k-sub { color: var(--muted); font-size: clamp(16px, 2vw, 22px); margin: 0; }
+.k-result { position: fixed; inset: 0; z-index: 210; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 30px; animation: kpop .25s ease-out; }
+.k-result.ok { background: radial-gradient(circle at 50% 40%, #16a865, #0a4f30); }
+.k-result.no { background: radial-gradient(circle at 50% 40%, #d8434f, #5a1520); }
+.k-result h1 { font: 400 clamp(44px, 8vw, 96px)/1 var(--display); margin: 0; color: #fff; }
+.k-result p { font-size: clamp(18px, 2.6vw, 28px); color: rgba(255, 255, 255, .9); margin: 0; }
+.k-mark { width: clamp(110px, 18vw, 180px); aspect-ratio: 1; border-radius: 50%; background: rgba(255, 255, 255, .18); display: grid; place-items: center; font: 800 clamp(60px, 10vw, 110px)/1 var(--body); color: #fff; }
+@keyframes kpop { from { opacity: 0; transform: scale(1.04); } }
+@media (prefers-reduced-motion: reduce) { .k-result { animation: none; } }

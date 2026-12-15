@@ -22,6 +22,7 @@ import * as taxRep from './views/taxreport.js';
 import * as passes from './views/passes.js';
 import * as tablesV from './views/tables.js';
 import * as daySheetV from './views/daysheet.js';
+import * as kioskV from './views/kiosk.js';
 import * as recap from './views/recap.js';
 import * as legal from './views/legal.js';
 import { registerApp, installButton, canInstall, install } from './install.js';
@@ -125,6 +126,7 @@ const routes = [
   [/^\/pass\/([A-Za-z0-9_-]+)$/, passes.page],
   [/^\/tables\/([A-Za-z0-9_-]+)$/, tablesV.editor],
   [/^\/daysheet\/([A-Za-z0-9_-]+)$/, daySheetV.page],
+  [/^\/kiosk\/([A-Za-z0-9_-]+)$/, kioskV.page],
   [/^\/recap\/([A-Za-z0-9_-]+)$/, recap.page],
   [/^\/spotlight$/, spotlight.page],
   [/^\/cities$/, places.cities],
@@ -279,6 +281,9 @@ async function route() {
   const my = ++seq;
   const [path, qs] = (location.hash.slice(1) || '/').split('?');
   const params = Object.fromEntries(new URLSearchParams(qs || ''));
+  // kiosk mode: this tab stays on the kiosk until staff leave it with the PIN
+  const kiosk = Object.keys(sessionStorage).find(k => k.startsWith('nd_kiosk_'));
+  if (kiosk && path !== `/kiosk/${kiosk.slice(9)}`) { location.replace(`#/kiosk/${kiosk.slice(9)}`); return; }
   if (params.ref) remember(path, params.ref);
   rememberSource(path, params);
   const main = $('#main');

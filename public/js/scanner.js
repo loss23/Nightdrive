@@ -42,11 +42,11 @@ async function makeDetector(video) {
 // Starts the camera in `video` and calls onScan(text) for each code it sees.
 // The same code is ignored for `repeatMs` so one ticket held up to the camera counts once.
 // Returns stop().
-export async function startScanner(video, onScan, { repeatMs = 4000 } = {}) {
+export async function startScanner(video, onScan, { repeatMs = 4000, facing = 'environment' } = {}) {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser can’t use the camera. Type codes instead.');
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing } }, audio: false });
   } catch (e) {
     throw new Error(e.name === 'NotAllowedError' ? 'Camera access is blocked. Allow the camera for this site in your browser settings, or type codes instead.'
       : e.name === 'NotFoundError' ? 'No camera found. Type codes instead.' : 'Couldn’t start the camera. Type codes instead.');
