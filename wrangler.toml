@@ -4,6 +4,8 @@
 name = "nightdrive"
 main = "server/worker.js"
 compatibility_date = "2025-01-01"
+# Lets coordinators' webhooks reach other Workers on this Cloudflare account (like HQ). Without it those calls get a 404.
+compatibility_flags = ["global_fetch_strictly_public"]
 # Keep variables set in the Cloudflare dashboard (like SPLIT_OWNERS, who can open the Earnings page) when deploying
 keep_vars = true
 
