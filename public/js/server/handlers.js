@@ -1197,7 +1197,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const key = show.hostGroup && await groupAccount(show.hostGroup) ? `group_${show.hostGroup}` : show.artistId;
     return L.feePct('ticket', key ? await get(`fees/${key}`).catch(() => null) : null, now());
   }
-  async function printTickets(user, { showId, qty = 10, tier: tierId = '', kind = 'sell', face = null, label = '' } = {}) {
+  async function printTickets(user, { showId, qty = 10, tier: tierId = '', kind = 'sell', face = null, label = '', promoter = null } = {}) {
     const { show, who } = await paperShow(user, showId);
     if (show.status === 'cancelled') fail('failed-precondition', 'This show was cancelled.');
     if (L.toMs(show.startsAt) < now() - 6 * 3600e3) fail('failed-precondition', 'This show already happened.');
@@ -1213,6 +1213,16 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (!(price >= 0 && price <= 100000)) fail('invalid-argument', 'The printed price has to be between $0 and $1,000.');
     }
     label = String(label || '').trim().slice(0, 60);
+    // a bundle for a promoter: same tickets, delivered by a private link instead of paper
+    let promo = null;
+    if (promoter) {
+      const name = String(promoter.name || '').trim().slice(0, 60);
+      if (!name) fail('invalid-argument', 'Say who the promoter is.');
+      let cut;
+      try { cut = L.cleanCut(promoter.cut); } catch (e) { fail('invalid-argument', e.message); }
+      promo = { name, cut };
+      if (!label) label = name;
+    }
     // check for room now, so nobody pays for tickets that can't be made (it's checked again once they've paid)
     const left = show.capacity ? show.capacity - (show.sold || 0) - L.heldFor(show, now()) : Infinity;
     if (qty > left) fail('failed-precondition', `Only ${Math.max(0, left)} spots are left, so that many can’t be printed.`);
@@ -1220,7 +1230,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const pct = await printPct(show, user.uid), unit = L.feeFor(price, pct), fee = L.printFee(qty, price, pct);
     const ref = db.collection('paperOrders').doc();
     const order = { showId, artistId: show.artistId, by: user.uid, byName: who.name || user.name || '', byRole: who.role, venueId: who.venueId || '',
-      qty, kind, price, tier: t?.id || '', tierName: t?.name || '', label, pct, fee, status: 'pending', createdAt: now() };
+      qty, kind, price, tier: t?.id || '', tierName: t?.name || '', label, pct, fee, status: 'pending', createdAt: now(), ...(promo ? { promoter: promo } : {}) };
     await ref.set(order);
     if (!fee) {
       // nothing to pay (comps, free tickets): make them now
@@ -1238,7 +1248,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       ...(user.email ? { customer_email: user.email } : {}),
       payment_intent_data: { description: `Nightdrive: ${qty} printed ticket${qty === 1 ? '' : 's'}, ${show.title}`, metadata: { kind: 'print', orderId: ref.id } },
       metadata: { kind: 'print', orderId: ref.id, uid: user.uid, m_no: '1' },
-      success_url: `${appUrl}/#/print/${showId}?paid=${ref.id}`,
+      success_url: `${appUrl}/#/print/${showId}?paid=${ref.id}${promo ? '&bundle=1' : ''}`,
       cancel_url: `${appUrl}/#/print/${showId}`,
       expires_at: Math.floor(now() / 1000) + 30 * 60,
     });
@@ -1263,9 +1273,9 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         const code = L.ticketCode(rand), no = start + i + 1;
         items.push({ code, no });
         tx.create(db.doc(`tickets/${code}`), {
-          code, showId: o.showId, artistId: show.artistId, fanId: '', fanName: o.label ? `Printed: ${o.label}` : 'Printed ticket',
+          code, showId: o.showId, artistId: show.artistId, fanId: '', fanName: o.promoter ? `Promoter: ${o.promoter.name}` : o.label ? `Printed: ${o.label}` : 'Printed ticket',
           showTitle: show.title, artistName: show.hostName || show.artistName, venue: show.venue, startsAt: show.startsAt, ages: show.ages || '',
-          price: o.price, status: 'valid', type: 'paper', paper: true, paperBatch: orderId, paperNo: no, paidMethod: o.kind === 'comp' ? 'comp' : 'cash',
+          price: o.price, status: 'valid', type: 'paper', paper: true, paperBatch: orderId, paperNo: no, paidMethod: o.kind === 'comp' ? 'comp' : 'cash', ...(o.promoter ? { bundle: true } : {}),
           paymentIntent: null, sessionId: null, stripeAccount: null, createdAt: ts(), printedBy: o.by,
           ...(t ? { tier: t.id, tierName: t.name } : {}),
         });
@@ -1273,7 +1283,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       tx.update(showRef, { sold: inc(qty), paper: inc(qty), ...(o.kind === 'comp' ? { comps: inc(qty) } : {}),
         ...(t ? { tierSold: { ...(cur.tierSold || {}), [t.id]: ((cur.tierSold || {})[t.id] || 0) + qty } } : {}) });
       tx.set(batchRef, { showId: o.showId, artistId: show.artistId, by: o.by, byName: o.byName, byRole: o.byRole, venueId: o.venueId,
-        qty, kind: o.kind, price: o.price, tier: t?.id || '', tierName: t?.name || '', label: o.label, items, voided: 0, fee: o.fee, createdAt: now() });
+        qty, kind: o.kind, price: o.price, tier: t?.id || '', tierName: t?.name || '', label: o.label, items, voided: 0, fee: o.fee, createdAt: now(),
+        ...(o.promoter ? { promoter: o.promoter, bundleToken: token(), promoterUid: '' } : {}) });
     });
     return { show, items };
   }
@@ -1332,6 +1343,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
         hostName: show.hostName || show.artistName || '', price: show.price || 0, tiers: (show.tiers || []).map(x => ({ id: x.id, name: x.name, price: x.price })), capacity: show.capacity || 0,
         left: show.capacity ? Math.max(0, show.capacity - (show.sold || 0) - L.heldFor(show, now())) : null, status: show.status || '', printPct: await printPct(show, user.uid) },
       batches: batches.sort((a, b) => b.createdAt - a.createdAt).map(b => ({ ...b, items: b.items.map(i => ({ ...i, status: st[i.code] || 'void' })),
+        ...(b.promoter ? { tally: L.bundleTally(b.items.map(i => ({ ...i, status: st[i.code] || 'void' })), b.price, b.promoter.cut), bundleLink: `${appUrl}/#/bundle/${b.bundleToken}` } : {}),
         scanned: b.items.filter(i => st[i.code] === 'used').length, voided: b.items.filter(i => st[i.code] === 'void').length })) };
   }
   // Void a batch's unscanned tickets (lost, unsold, or returned by a shop): they stop working at the door and free their spots.
@@ -1341,6 +1353,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (!b) fail('not-found', 'That batch doesn’t exist.');
     const { who } = await paperShow(user, b.showId);
     if (who.role === 'venue' && b.by !== user.uid) fail('permission-denied', 'You can only void tickets you printed.');
+    // bundle tickets the promoter already sold stay good
+    if (b.promoter && !codes) codes = b.items.filter(i => !i.sold).map(i => i.code);
+    return voidPaperCodes(user, batchId, b, codes);
+  }
+  async function voidPaperCodes(user, batchId, b, codes) {
     const pick = Array.isArray(codes) ? new Set(codes.map(L.normalizeCode)) : null;
     const want = b.items.filter(i => !pick || pick.has(i.code)).map(i => i.code);
     const showRef = db.doc(`shows/${b.showId}`);
@@ -1359,6 +1376,89 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       return k;
     });
     return { voided: n };
+  }
+
+  // ---------- promoter bundles ----------
+  // The promoter opens #/bundle/<token>. The first person signed in who opens it becomes the promoter; the host can
+  // make a new link to hand it to someone else. "Send" makes a claim link for one ticket (the buyer gets it in My stuff
+  // with a new code) and marks it sold. The promoter can also mark tickets sold by hand (sold for cash, shown on the
+  // promoter's phone) and hand back the rest, which voids them and frees their spots.
+  async function bundleFor(user, tok) {
+    if (!/^[A-Za-z0-9]{10,40}$/.test(String(tok || ''))) fail('invalid-argument', 'That promoter link isn’t valid.');
+    const q = await db.collection('paperBatches').where('bundleToken', '==', tok).get();
+    const d = q.docs[0];
+    if (!d) fail('not-found', 'That promoter link isn’t valid anymore. Ask the host for a new one.');
+    const b = { id: d.id, ...d.data() };
+    if (b.promoterUid && b.promoterUid !== user.uid) fail('permission-denied', `This bundle belongs to ${b.promoter?.name || 'another promoter'}. Ask the host for your own link.`);
+    if (!b.promoterUid) { await d.ref.update({ promoterUid: user.uid, promoterAccount: (user.name || '').slice(0, 80) }); b.promoterUid = user.uid; }
+    return b;
+  }
+  async function bundleState(b) {
+    const show = await get(`shows/${b.showId}`) || {};
+    const st = {};
+    for (const i of b.items) st[i.code] = (await get(`tickets/${i.code}`))?.status || 'void';
+    const items = b.items.map(i => ({ code: i.code, no: i.no, status: st[i.code], sold: !!i.sold, buyer: i.buyer || '', sentId: i.sentId || '', claimed: !!i.claimed, soldAt: i.soldAt || null }));
+    return { id: b.id, promoter: b.promoter, price: b.price, kind: b.kind, tierName: b.tierName || '', settled: b.settled || null, returnedAt: b.returnedAt || null,
+      show: { id: b.showId, title: show.title || '', venue: show.venue || '', city: show.city || '', startsAt: L.toMs(show.startsAt), hostName: show.hostName || show.artistName || '', status: show.status || '' },
+      items, tally: L.bundleTally(items, b.price, b.promoter?.cut) };
+  }
+  async function bundleView(user, { token: tok } = {}) { return bundleState(await bundleFor(user, tok)); }
+  async function bundleMark(user, { token: tok, code, sold = true, buyer = '' } = {}) {
+    const b = await bundleFor(user, tok);
+    code = L.normalizeCode(code);
+    const items = b.items.map(i => i.code === code ? { ...i, sold: !!sold, buyer: sold ? String(buyer || '').trim().slice(0, 60) : '', soldAt: sold ? now() : null } : i);
+    if (!b.items.some(i => i.code === code)) fail('not-found', 'That ticket isn’t in this bundle.');
+    const tk = await get(`tickets/${code}`);
+    if (!sold && (tk?.status === 'used' || b.items.find(i => i.code === code)?.sentId)) fail('failed-precondition', 'This ticket was sent or scanned, so it counts as sold.');
+    await db.doc(`paperBatches/${b.id}`).update({ items });
+    return bundleState({ ...b, items });
+  }
+  async function bundleSend(user, { token: tok, code, buyer = '' } = {}) {
+    const b = await bundleFor(user, tok);
+    code = L.normalizeCode(code);
+    const it = b.items.find(i => i.code === code);
+    if (!it) fail('not-found', 'That ticket isn’t in this bundle.');
+    if (it.sentId) return { link: `${appUrl}/#/claim/${it.sentId}`, ...(await bundleState(b)) };
+    const tk = await get(`tickets/${code}`);
+    if (!tk || tk.status !== 'valid') fail('failed-precondition', 'This ticket was already used or voided.');
+    const id = token();
+    await db.doc(`transfers/${id}`).set({ code, showId: tk.showId, fromUid: user.uid, fromName: (b.promoter?.name || user.name || '').slice(0, 80), toEmail: '', bundle: b.id, showTitle: tk.showTitle || '', artistName: tk.artistName || '', venue: tk.venue || '', startsAt: tk.startsAt || null, tierName: tk.tierName || '', due: 0, status: 'pending', createdAt: ts() });
+    await db.doc(`tickets/${code}`).update({ transferId: id });
+    const items = b.items.map(i => i.code === code ? { ...i, sold: true, sentId: id, buyer: String(buyer || i.buyer || '').trim().slice(0, 60), soldAt: i.soldAt || now() } : i);
+    await db.doc(`paperBatches/${b.id}`).update({ items });
+    return { link: `${appUrl}/#/claim/${id}`, ...(await bundleState({ ...b, items })) };
+  }
+  // the promoter hands back what they didn't sell: those tickets are voided and their spots open up
+  async function bundleReturn(user, { token: tok } = {}) {
+    const b = await bundleFor(user, tok);
+    const codes = b.items.filter(i => !i.sold && !i.sentId).map(i => i.code);
+    const r = codes.length ? await voidPaperCodes(user, b.id, b, codes) : { voided: 0 };
+    await db.doc(`paperBatches/${b.id}`).update({ returnedAt: now() });
+    const show = await get(`shows/${b.showId}`);
+    if (r.voided) await notify([b.artistId], { title: `${b.promoter?.name || 'Your promoter'} handed back ${r.voided} ticket${r.voided === 1 ? '' : 's'}`, body: `For ${show?.title || 'your show'}. The spots are open again.`, url: `/#/print/${b.showId}`, kind: 'sales' }).catch(() => {});
+    return { voided: r.voided, ...(await bundleState({ ...(await get(`paperBatches/${b.id}`)), id: b.id })) };
+  }
+  // the host records what the promoter paid them
+  async function bundleSettle(user, { batchId, amount, note = '' } = {}) {
+    const b = batchId && await get(`paperBatches/${batchId}`);
+    if (!b?.promoter) fail('not-found', 'That bundle doesn’t exist.');
+    const { who } = await paperShow(user, b.showId);
+    if (who.role === 'venue' && b.by !== user.uid) fail('permission-denied', 'Only whoever made the bundle can settle it.');
+    amount = Math.round(Number(amount));
+    if (!(amount >= 0 && amount <= 10000000)) fail('invalid-argument', 'Enter the amount you got, like 240.');
+    const settled = { amount, note: String(note || '').trim().slice(0, 140), at: now(), by: user.uid };
+    await db.doc(`paperBatches/${batchId}`).update({ settled });
+    return settled;
+  }
+  // a new link (the old one stops working, and whoever opens the new one first becomes the promoter)
+  async function bundleRelink(user, { batchId } = {}) {
+    const b = batchId && await get(`paperBatches/${batchId}`);
+    if (!b?.promoter) fail('not-found', 'That bundle doesn’t exist.');
+    const { who } = await paperShow(user, b.showId);
+    if (who.role === 'venue' && b.by !== user.uid) fail('permission-denied', 'Only whoever made the bundle can change its link.');
+    const t = token();
+    await db.doc(`paperBatches/${batchId}`).update({ bundleToken: t, promoterUid: '' });
+    return { link: `${appUrl}/#/bundle/${t}` };
   }
 
   async function cancelShow(user, { showId }) {
@@ -2481,6 +2581,11 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       return true;
     });
     if (!ok) fail('failed-precondition', 'This ticket can’t be claimed anymore. It may have been used or refunded.');
+    // a printed or bundle ticket: its batch now lists the new code
+    if (tr.bundle) {
+      const bref = db.doc(`paperBatches/${tr.bundle}`), b = await get(`paperBatches/${tr.bundle}`);
+      if (b) await bref.update({ items: b.items.map(i => i.code === tr.code ? { ...i, code: newCode, claimed: true, buyer: i.buyer || (user.name || '').slice(0, 60) } : i) });
+    }
     await deliver(show.artistId, 'ticket.transferred', async f => {
       const tk = await get(`tickets/${newCode}`);
       const d = await hookData({ ...show, id: tr.showId }, f, { buyer: { uid: user.uid, name: user.name || '', email: user.email || '' }, tickets: tk ? [tk] : null, extra: { ticket_code: newCode, previous_code: tr.code } });
@@ -3471,5 +3576,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, seriesTopUp, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, seriesTopUp, bundleView, bundleMark, bundleSend, bundleReturn, bundleSettle, bundleRelink, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

@@ -559,3 +559,21 @@ export function shiftShow(show, newStart) {
   out.startsAt = newStart;
   return out;
 }
+
+// ---------- promoter bundles ----------
+// A host hands a promoter a batch of tickets to sell (cash, Venmo, in person). The promoter keeps a cut:
+// a percent of what they sell, or a set amount per ticket. Scanned tickets count as sold even if the
+// promoter forgot to mark them.
+export function bundleTally(items, price, cut = {}) {
+  const sold = items.filter(i => i.status === 'used' || (i.sold && i.status !== 'void')).length;
+  const open = items.filter(i => i.status === 'valid' && !i.sold).length;
+  const gross = sold * (price || 0);
+  const keep = cut.type === 'each' ? Math.min(gross, sold * Math.max(0, cut.value || 0)) : Math.round(gross * Math.max(0, Math.min(100, cut.value || 0)) / 100);
+  return { sold, open, gross, cut: keep, owed: gross - keep };
+}
+export function cleanCut(c = {}) {
+  const type = c.type === 'each' ? 'each' : 'pct', value = Math.round(Number(c.value) || 0);
+  if (type === 'pct' && !(value >= 0 && value <= 100)) throw new Error('The promoter’s cut has to be 0% to 100%.');
+  if (type === 'each' && !(value >= 0 && value <= 100000)) throw new Error('The promoter’s cut per ticket has to be $0 to $1,000.');
+  return { type, value };
+}

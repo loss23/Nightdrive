@@ -343,6 +343,12 @@ export const api = {
   voidGift: s(async code => server.voidGift(user(), { code })),
   passesForShow: async showId => all('passes', p => (p.showIds || []).includes(showId)),
   voidPaper: s(async (batchId, codes = null) => server.voidPaper(user(), { batchId, codes })),
+  bundleView: async token => server.bundleView(user(), { token }),
+  bundleMark: s(async (token, code, sold, buyer = '') => server.bundleMark(user(), { token, code, sold, buyer })),
+  bundleSend: s(async (token, code, buyer = '') => server.bundleSend(user(), { token, code, buyer })),
+  bundleReturn: s(async token => server.bundleReturn(user(), { token })),
+  bundleSettle: s(async (batchId, amount, note = '') => server.bundleSettle(user(), { batchId, amount, note })),
+  bundleRelink: s(async batchId => server.bundleRelink(user(), { batchId })),
   updateShowDetails: s(async (showId, patch) => { const cur = db.read(`shows/${showId}`); db.put(`shows/${showId}`, { ...cur, ...patch }); }),
   myDoorTeams: async id => all('doorStaff', d => d.uid === id),
 

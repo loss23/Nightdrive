@@ -2164,3 +2164,43 @@ test('repeating shows: dates by rule, and open-ended series keep 8 upcoming date
   // run again: nothing new; stopped series: nothing new
   assert.equal(await h.seriesTopUp(), 0);
 });
+
+test('promoter bundles: hand a promoter tickets, they send and mark sales, hand back the rest, host settles', async () => {
+  const { db, h, stripe } = setup();
+  db.put('shows/b1', { artistId: 'art1', artistName: 'Nova', title: 'Bundle Night', venue: 'The Hideaway', city: 'Huntsville', startsAt: NOW + 86400e3, price: 2000, capacity: 50, sold: 0 });
+  const promoter = { uid: 'pro1', name: 'Marcus', email: 'm@test.dev' }, other = { uid: 'pro2', name: 'Sam' };
+  await assert.rejects(h.printTickets(artist, { showId: 'b1', qty: 5, promoter: { name: '' } }), /who the promoter/);
+  await assert.rejects(h.printTickets(artist, { showId: 'b1', qty: 5, promoter: { name: 'Marcus', cut: { type: 'pct', value: 150 } } }), /0% to 100%/);
+  const r = await h.printTickets(artist, { showId: 'b1', qty: 5, promoter: { name: 'Marcus', cut: { type: 'pct', value: 10 } } });
+  assert.equal(r.fee, 600); // 6% of $20 × 5, same as printing
+  await h.handleEvent(paid(stripe.calls.sessions.at(-1)));
+  const hostView = (await h.paperBatches(artist, { showId: 'b1' })).batches[0];
+  assert.equal(hostView.promoter.name, 'Marcus'); assert.match(hostView.bundleLink, /#\/bundle\//);
+  const tok = hostView.bundleLink.split('/bundle/')[1];
+  assert.equal(db.read('shows/b1').sold, 5);
+  // the first person to open the link is the promoter; nobody else can use it
+  const v = await h.bundleView(promoter, { token: tok });
+  assert.equal(v.items.length, 5); assert.equal(v.tally.open, 5);
+  await assert.rejects(h.bundleView(other, { token: tok }), /belongs to Marcus/);
+  // sent to a buyer: they claim it into their account with a new code; the bundle follows the new code
+  const s = await h.bundleSend(promoter, { token: tok, code: v.items[0].code, buyer: 'Jay' });
+  const claim = await h.claimTransfer(fan, { id: s.link.split('/claim/')[1] });
+  assert.equal(db.read(`tickets/${claim.code}`).fanId, 'fan1');
+  let after = await h.bundleView(promoter, { token: tok });
+  assert.equal(after.items[0].code, claim.code); assert.equal(after.items[0].claimed, true);
+  // sold for cash, shown on the promoter's phone; one scanned at the door counts as sold too
+  await h.bundleMark(promoter, { token: tok, code: v.items[1].code, buyer: 'Cash at the shop' });
+  await assert.rejects(h.bundleMark(promoter, { token: tok, code: claim.code, sold: false }), /counts as sold/);
+  db.put(`tickets/${v.items[2].code}`, { ...db.read(`tickets/${v.items[2].code}`), status: 'used' });
+  after = await h.bundleView(promoter, { token: tok });
+  assert.deepEqual(after.tally, { sold: 3, open: 2, gross: 6000, cut: 600, owed: 5400 });
+  // the rest go back: voided, spots free again
+  const back = await h.bundleReturn(promoter, { token: tok });
+  assert.equal(back.voided, 2); assert.equal(db.read('shows/b1').sold, 3);
+  // the host records the money and can hand a new link to someone else
+  const st = await h.bundleSettle(artist, { batchId: hostView.id, amount: 5400, note: 'Venmo' });
+  assert.equal(st.amount, 5400);
+  const re = await h.bundleRelink(artist, { batchId: hostView.id });
+  await assert.rejects(h.bundleView(promoter, { token: tok }), /isn’t valid anymore/);
+  assert.equal((await h.bundleView(other, { token: re.link.split('/bundle/')[1] })).promoter.name, 'Marcus');
+});

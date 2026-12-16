@@ -419,6 +419,12 @@ export const api = {
   saveDaySheet: data => call('saveDaySheet')(data),
   passesForShow: showId => many(query(collection(db, 'passes'), where('showIds', 'array-contains', showId))),
   voidPaper: (batchId, codes = null) => call('voidPaper')({ batchId, codes }),
+  bundleView: token => call('bundleView')({ token }),
+  bundleMark: (token, code, sold, buyer = '') => call('bundleMark')({ token, code, sold, buyer }),
+  bundleSend: (token, code, buyer = '') => call('bundleSend')({ token, code, buyer }),
+  bundleReturn: token => call('bundleReturn')({ token }),
+  bundleSettle: (batchId, amount, note = '') => call('bundleSettle')({ batchId, amount, note }),
+  bundleRelink: batchId => call('bundleRelink')({ batchId }),
   updateShowDetails: guard((showId, patch) => updateDoc(doc(db, 'shows', showId), patch)),
   myDoorTeams: async uid => { try { return await many(query(collection(db, 'doorStaff'), where('uid', '==', uid))); } catch { return []; } },
 
