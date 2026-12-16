@@ -814,6 +814,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       if (kind === 'table') return tablePaid(o, event.account);
       if (kind === 'print') return printPaid(o);
       if (kind === 'giftcard') return giftCardPaid(o);
+      if (kind === 'vendor') return vendorPaid(o);
     }
   }
 
@@ -1376,6 +1377,127 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       return k;
     });
     return { voided: n };
+  }
+
+  // ---------- vendors ----------
+  // vendorCalls/{showId}: the host's call for vendors (open, booths, deadline, note, payOnline, listed: the
+  // accepted vendors shown on the show page). vendorApps/{id}: one vendor's application. Booth fees paid online go
+  // to the host's payout account like tickets, with the usual ticket fee; or the host collects them in person.
+  async function hostShow(user, showId) {
+    const show = showId && await get(`shows/${showId}`);
+    if (!show) fail('not-found', 'Show not found.');
+    if (show.artistId !== user.uid) fail('permission-denied', 'Only the show’s host can do that.');
+    return { ...show, id: showId };
+  }
+  async function saveVendorCall(user, { showId, open = true, booths = [], deadline = null, note = '', payOnline = true } = {}) {
+    const show = await hostShow(user, showId);
+    let clean;
+    try { clean = L.cleanBooths(booths); } catch (e) { fail('invalid-argument', e.message); }
+    deadline = deadline ? Number(deadline) : null;
+    if (deadline && deadline > L.toMs(show.startsAt)) fail('invalid-argument', 'Close applications before the show starts.');
+    const ref = db.doc(`vendorCalls/${showId}`), cur = await get(`vendorCalls/${showId}`);
+    const apps = (await db.collection('vendorApps').where('showId', '==', showId).get()).docs.map(d => d.data());
+    for (const b of cur?.booths || []) if (!clean.some(x => x.id === b.id) && L.boothTaken(apps, b.id)) fail('failed-precondition', `${b.name} has vendors in it, so it can’t be removed.`);
+    await ref.set({ showId, artistId: user.uid, open: !!open, booths: clean, deadline, note: String(note || '').trim().slice(0, 600), payOnline: !!payOnline,
+      showTitle: show.title, startsAt: show.startsAt, listed: cur?.listed || [], updatedAt: now() });
+    return get(`vendorCalls/${showId}`);
+  }
+  const vendorOpen = (call, show) => call?.open && (!call.deadline || call.deadline > now()) && L.toMs(show.startsAt) > now() && show.status !== 'cancelled';
+  async function applyVendor(user, { showId, boothId, name, category, about = '', link = '', contact = '', needs = '' } = {}) {
+    const [show, call] = await Promise.all([get(`shows/${showId}`), get(`vendorCalls/${showId}`)]);
+    if (!show || !call) fail('not-found', 'This show isn’t taking vendors.');
+    if (!vendorOpen(call, show)) fail('failed-precondition', 'Vendor applications for this show are closed.');
+    if (show.artistId === user.uid) fail('failed-precondition', 'You’re the host of this show.');
+    const booth = call.booths.find(b => b.id === boothId);
+    if (!booth) fail('invalid-argument', 'Pick a booth.');
+    name = String(name || '').trim().slice(0, 60); contact = String(contact || '').trim().slice(0, 120);
+    if (!name) fail('invalid-argument', 'Say your business or stall name.');
+    if (!L.VENDOR_CATS.some(([k]) => k === category)) fail('invalid-argument', 'Pick what you sell.');
+    if (!contact) fail('invalid-argument', 'Say how the host can reach you.');
+    link = String(link || '').trim().slice(0, 300);
+    if (link && !/^https?:\/\/\S+$/.test(link)) fail('invalid-argument', 'The link has to start with https://.');
+    const mine = (await db.collection('vendorApps').where('showId', '==', showId).get()).docs.map(d => ({ id: d.id, ...d.data() })).find(a => a.uid === user.uid && a.status !== 'cancelled' && a.status !== 'declined');
+    if (mine) fail('failed-precondition', 'You already applied to this show.');
+    const ref = db.collection('vendorApps').doc();
+    const app = { id: ref.id, showId, artistId: show.artistId, uid: user.uid, userName: (user.name || '').slice(0, 80), name, category, about: String(about || '').trim().slice(0, 600), link, contact,
+      needs: String(needs || '').trim().slice(0, 200), boothId, boothName: booth.name, fee: booth.fee, status: 'pending', note: '', showTitle: show.title, startsAt: show.startsAt, createdAt: now() };
+    await ref.set(app);
+    await notify([show.artistId], { title: `${name} wants a booth`, body: `${booth.name} at ${show.title}. Review vendor applications.`, url: `/#/vendors/${showId}`, kind: 'sales' }).catch(() => {});
+    return app;
+  }
+  async function myVendorApp(user, { showId } = {}) {
+    const apps = (await db.collection('vendorApps').where('showId', '==', showId).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.uid === user.uid).sort((a, b) => b.createdAt - a.createdAt);
+    return apps[0] || null;
+  }
+  async function vendorApps(user, { showId } = {}) {
+    const show = await hostShow(user, showId);
+    const apps = (await db.collection('vendorApps').where('showId', '==', showId).get()).docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.createdAt - b.createdAt);
+    const call = await get(`vendorCalls/${showId}`);
+    return { show: { id: showId, title: show.title, startsAt: L.toMs(show.startsAt), venue: show.venue }, call, apps,
+      taken: Object.fromEntries((call?.booths || []).map(b => [b.id, L.boothTaken(apps, b.id)])) };
+  }
+  // the public list on the show page: accepted vendors (paid, or with nothing to pay)
+  async function relistVendors(showId) {
+    const apps = (await db.collection('vendorApps').where('showId', '==', showId).get()).docs.map(d => d.data());
+    const listed = apps.filter(a => a.status === 'paid' || (a.status === 'accepted' && (!a.fee || !(a.payOnline ?? true))))
+      .map(a => ({ name: a.name, category: a.category, link: a.link || '', booth: a.boothName }));
+    const call = await get(`vendorCalls/${showId}`);
+    const taken = Object.fromEntries((call?.booths || []).map(b => [b.id, L.boothTaken(apps, b.id)]));
+    await db.doc(`vendorCalls/${showId}`).update({ listed, taken });
+  }
+  async function decideVendor(user, { id, status, note = '' } = {}) {
+    const ref = db.doc(`vendorApps/${id}`), a = id && await get(`vendorApps/${id}`);
+    if (!a) fail('not-found', 'Application not found.');
+    await hostShow(user, a.showId);
+    if (!['accepted', 'declined', 'waitlist'].includes(status)) fail('invalid-argument', 'Accept, waitlist or decline.');
+    if (a.status === 'paid' && status !== 'accepted') fail('failed-precondition', 'This vendor already paid. Refund them from your Stripe dashboard first.');
+    const call = await get(`vendorCalls/${a.showId}`);
+    if (status === 'accepted' && a.status !== 'accepted') {
+      const apps = (await db.collection('vendorApps').where('showId', '==', a.showId).get()).docs.map(d => d.data());
+      const booth = call?.booths.find(b => b.id === a.boothId);
+      if (booth && L.boothTaken(apps, booth.id) >= booth.count) fail('failed-precondition', `${booth.name} is full. Add spots or decline someone first.`);
+    }
+    await ref.update({ status: a.status === 'paid' ? 'paid' : status, note: String(note || '').trim().slice(0, 400), decidedAt: now(), payOnline: call?.payOnline ?? true });
+    await relistVendors(a.showId);
+    const words = { accepted: a.fee && (call?.payOnline ?? true) ? `You’re in. Pay the ${L.money(a.fee)} booth fee to hold your spot.` : 'You’re in.', waitlist: 'You’re on the waitlist.', declined: 'The host passed this time.' };
+    await notify([a.uid], { title: `${a.showTitle}: vendor application`, body: `${words[status]}${note ? ` “${String(note).slice(0, 120)}”` : ''}`, url: `/#/vendor/${a.showId}`, kind: 'sales' }).catch(() => {});
+    return get(`vendorApps/${id}`);
+  }
+  async function withdrawVendor(user, { id } = {}) {
+    const a = id && await get(`vendorApps/${id}`);
+    if (!a || a.uid !== user.uid) fail('not-found', 'Application not found.');
+    if (a.status === 'paid') fail('failed-precondition', 'You already paid. Ask the host to cancel and refund you.');
+    await db.doc(`vendorApps/${id}`).update({ status: 'cancelled', cancelledAt: now() });
+    await relistVendors(a.showId);
+    return true;
+  }
+  async function vendorCheckout(user, { id } = {}) {
+    const a = id && await get(`vendorApps/${id}`);
+    if (!a || a.uid !== user.uid) fail('not-found', 'Application not found.');
+    if (a.status !== 'accepted') fail('failed-precondition', a.status === 'paid' ? 'You already paid.' : 'The host hasn’t accepted this application.');
+    if (!a.fee || !(a.payOnline ?? true)) fail('failed-precondition', 'There’s nothing to pay online.');
+    const show = await get(`shows/${a.showId}`);
+    const gAcct = show.hostGroup ? await groupAccount(show.hostGroup) : null;
+    const acct = gAcct || await sellerAccount(show.artistId);
+    const fee = await feeFor('ticket', gAcct ? `group_${show.hostGroup}` : show.artistId, a.fee);
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: a.fee, product_data: { name: `Vendor booth: ${a.boothName}`, description: `${show.title}, ${show.venue}, ${new Date(L.toMs(show.startsAt)).toDateString()}. ${a.name}.` } } }],
+      payment_intent_data: { application_fee_amount: fee, metadata: { kind: 'vendor', appId: id, showId: a.showId } },
+      ...(user.email ? { customer_email: user.email } : {}),
+      metadata: { kind: 'vendor', appId: id, showId: a.showId, uid: user.uid, m_no: '1' },
+      success_url: `${appUrl}/#/vendor/${a.showId}?paid=1`,
+      cancel_url: `${appUrl}/#/vendor/${a.showId}`,
+      expires_at: Math.floor(now() / 1000) + 30 * 60,
+    }, { stripeAccount: acct });
+    return { url: session.url };
+  }
+  async function vendorPaid(o) {
+    const id = o.metadata?.appId, a = id && await get(`vendorApps/${id}`);
+    if (!a || a.status === 'paid') return;
+    await db.doc(`vendorApps/${id}`).update({ status: 'paid', paidAt: now(), paymentIntent: o.payment_intent || '', paid: o.amount_total ?? a.fee });
+    await relistVendors(a.showId);
+    await notify([a.artistId], { title: `${a.name} paid their booth fee`, body: `${L.money(o.amount_total ?? a.fee)} for ${a.boothName} at ${a.showTitle}.`, url: `/#/vendors/${a.showId}`, kind: 'sales' }).catch(() => {});
   }
 
   // ---------- promoter bundles ----------
@@ -3576,5 +3698,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, seriesTopUp, bundleView, bundleMark, bundleSend, bundleReturn, bundleSettle, bundleRelink, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, seriesTopUp, saveVendorCall, applyVendor, myVendorApp, vendorApps, decideVendor, withdrawVendor, vendorCheckout, bundleView, bundleMark, bundleSend, bundleReturn, bundleSettle, bundleRelink, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

@@ -22,6 +22,7 @@ import * as taxRep from './views/taxreport.js';
 import * as passes from './views/passes.js';
 import * as giftcards from './views/giftcards.js';
 import * as bundleV from './views/bundle.js';
+import * as vendorsV from './views/vendors.js';
 import * as tablesV from './views/tables.js';
 import * as daySheetV from './views/daysheet.js';
 import * as kioskV from './views/kiosk.js';
@@ -142,6 +143,8 @@ const routes = [
   [/^\/pass\/([A-Za-z0-9_-]+)$/, passes.page],
   [/^\/gift-cards$/, giftcards.page],
   [/^\/bundle\/([A-Za-z0-9]+)$/, bundleV.page],
+  [/^\/vendors\/([A-Za-z0-9_-]+)$/, vendorsV.page],
+  [/^\/vendor\/([A-Za-z0-9_-]+)$/, vendorsV.apply],
   [/^\/gift-cards\/print$/, giftcards.printPage],
   [/^\/tables\/([A-Za-z0-9_-]+)$/, tablesV.editor],
   [/^\/daysheet\/([A-Za-z0-9_-]+)$/, daySheetV.page],

@@ -822,6 +822,14 @@ service cloud.firestore {
       allow read: if isMe(uid);
       allow write: if false;
     }
+    // vendors: anyone can see a show's call for vendors and who's in; applications go through the server
+    match /vendorCalls/{showId} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /vendorApps/{id} {
+      allow read, write: if false;
+    }
     match /giftBatches/{id} {
       allow read, write: if false;
     }

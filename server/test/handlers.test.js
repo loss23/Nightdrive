@@ -2204,3 +2204,35 @@ test('promoter bundles: hand a promoter tickets, they send and mark sales, hand 
   await assert.rejects(h.bundleView(promoter, { token: tok }), /isn’t valid anymore/);
   assert.equal((await h.bundleView(other, { token: re.link.split('/bundle/')[1] })).promoter.name, 'Marcus');
 });
+
+test('vendors: host opens booths, vendors apply, host accepts, booth fee paid to the host, listed on the show', async () => {
+  const { db, h, stripe } = setup();
+  const v1 = { uid: 'ven1', name: 'Tia', email: 't@test.dev' }, v2 = { uid: 'ven2', name: 'Bo' };
+  await assert.rejects(h.saveVendorCall(fan, { showId: 's1', booths: [{ name: 'Table', fee: 2500, count: 1 }] }), /host/);
+  await assert.rejects(h.saveVendorCall(artist, { showId: 's1', booths: [{ name: 'Table', fee: 50, count: 1 }] }), /\$1 to \$5,000/);
+  await h.saveVendorCall(artist, { showId: 's1', booths: [{ id: 'tbl', name: 'Table', fee: 2500, count: 1, details: '6 ft table' }, { id: 'trk', name: 'Food truck', fee: 0, count: 2 }] });
+  await assert.rejects(h.applyVendor(v1, { showId: 's1', boothId: 'tbl', name: 'Tia Prints', category: 'art' }), /reach you/);
+  const a1 = await h.applyVendor(v1, { showId: 's1', boothId: 'tbl', name: 'Tia Prints', category: 'art', contact: '@tiaprints', link: 'https://tia.test' });
+  await assert.rejects(h.applyVendor(v1, { showId: 's1', boothId: 'tbl', name: 'Again', category: 'art', contact: 'x' }), /already applied/);
+  const a2 = await h.applyVendor(v2, { showId: 's1', boothId: 'tbl', name: 'Bo Tees', category: 'clothing', contact: 'bo@test.dev' });
+  const a3 = await h.applyVendor(fan, { showId: 's1', boothId: 'trk', name: 'Taco Jay', category: 'food', contact: 'jay' });
+  // one table: the second can't be accepted
+  await h.decideVendor(artist, { id: a1.id, status: 'accepted', note: 'Corner by the bar' });
+  await assert.rejects(h.decideVendor(artist, { id: a2.id, status: 'accepted' }), /Table is full/);
+  await h.decideVendor(artist, { id: a2.id, status: 'waitlist' });
+  await h.decideVendor(artist, { id: a3.id, status: 'accepted' });
+  // the free food truck is listed right away; the table once it's paid
+  assert.deepEqual(db.read('vendorCalls/s1').listed.map(x => x.name), ['Taco Jay']);
+  await assert.rejects(h.vendorCheckout(v2, { id: a2.id }), /hasn’t accepted/);
+  await h.vendorCheckout(v1, { id: a1.id });
+  const ses = stripe.calls.sessions.at(-1);
+  assert.equal(ses._account, 'acct_art'); assert.equal(ses.payment_intent_data.application_fee_amount, 150);
+  await h.handleEvent(paid(ses));
+  assert.equal(db.read(`vendorApps/${a1.id}`).status, 'paid');
+  assert.deepEqual(db.read('vendorCalls/s1').listed.map(x => x.name).sort(), ['Taco Jay', 'Tia Prints']);
+  await assert.rejects(h.withdrawVendor(v1, { id: a1.id }), /already paid/);
+  // a booth with vendors in it can't be removed
+  await assert.rejects(h.saveVendorCall(artist, { showId: 's1', booths: [{ id: 'trk', name: 'Food truck', fee: 0, count: 2 }] }), /Table has vendors/);
+  const list = await h.vendorApps(artist, { showId: 's1' });
+  assert.equal(list.apps.length, 3); assert.deepEqual(list.taken, { tbl: 1, trk: 1 });
+});

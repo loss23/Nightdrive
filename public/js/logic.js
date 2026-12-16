@@ -577,3 +577,22 @@ export function cleanCut(c = {}) {
   if (type === 'each' && !(value >= 0 && value <= 100000)) throw new Error('The promoter’s cut per ticket has to be $0 to $1,000.');
   return { type, value };
 }
+
+// ---------- vendors ----------
+export const VENDOR_CATS = [['food', 'Food'], ['drinks', 'Drinks'], ['art', 'Art and prints'], ['clothing', 'Clothing'], ['records', 'Records and music'], ['crafts', 'Crafts'], ['services', 'Services'], ['other', 'Something else']];
+// a host's booth types: [{ id, name, fee (cents), count, details }], up to 6
+export function cleanBooths(list = []) {
+  if (!Array.isArray(list) || !list.length) throw new Error('Add at least one kind of booth.');
+  if (list.length > 6) throw new Error('Up to 6 kinds of booth.');
+  const out = list.map((b, i) => {
+    const name = String(b.name || '').trim().slice(0, 40), fee = Math.round(Number(b.fee) || 0), count = Math.round(Number(b.count) || 0);
+    if (!name) throw new Error('Give each kind of booth a name.');
+    if (!(fee === 0 || (fee >= 100 && fee <= 500000))) throw new Error('A booth fee has to be $0, or $1 to $5,000.');
+    if (!(count >= 1 && count <= 200)) throw new Error('Each kind of booth needs 1 to 200 spots.');
+    return { id: String(b.id || `b${i + 1}`).replace(/[^a-z0-9]/gi, '').slice(0, 12) || `b${i + 1}`, name, fee, count, details: String(b.details || '').trim().slice(0, 200) };
+  });
+  if (new Set(out.map(b => b.id)).size !== out.length) throw new Error('Two booths have the same id.');
+  return out;
+}
+// spots taken per booth: accepted or paid applications
+export const boothTaken = (apps, boothId) => apps.filter(a => a.boothId === boothId && (a.status === 'accepted' || a.status === 'paid')).length;
