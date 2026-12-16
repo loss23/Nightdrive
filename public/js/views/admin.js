@@ -51,11 +51,11 @@ export async function page(ctx, params) {
   const tab = params.tab || 'members';
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Admin</h1></div>
-    ${tabs([['members', 'Members'], ['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['fees', 'Fees'], ['gifts', 'Gift cards'], ['bans', 'Bans']], tab, '#/admin')}
+    ${tabs([['members', 'Members'], ['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['fees', 'Fees'], ['gifts', 'Gift cards'], ['news', 'Announcements'], ['bans', 'Bans']], tab, '#/admin')}
     <div id="pane"><p class="muted">Loading…</p></div>
   </section>`);
   const pane = $('#pane');
-  await ({ members: membersTab, groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, fees: feesTab, gifts: giftsTab, bans: bansTab }[tab] || membersTab)(ctx, pane, params);
+  await ({ members: membersTab, groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, fees: feesTab, gifts: giftsTab, news: newsTab, bans: bansTab }[tab] || membersTab)(ctx, pane, params);
 }
 
 function claim(ctx) {
@@ -463,4 +463,49 @@ async function giftsTab(ctx, pane) {
     }));
   };
   draw(await ctx.api.giftAdmin(), await ctx.api.giftBatches());
+}
+
+// Announcements: a banner across the site, an item in Updates and (if asked) a push notification, for everyone,
+// fans, hosts or one city.
+async function newsTab(ctx, pane) {
+  const AUD = { all: 'Everyone', fans: 'Fans', hosts: 'Hosts (artists, coordinators, venues, studios, media)', city: 'One city' };
+  const draw = list => {
+    pane.innerHTML = String(html`<form class="card form stack" id="annF">
+      <h2 class="h2 flush">Send an announcement</h2>
+      <p class="muted">It shows as a banner at the top of the site and in My stuff, under Updates. People can close the banner.</p>
+      <label class="field"><span class="lbl">Title</span><input name="title" maxlength="80" required placeholder="Gift cards are here"></label>
+      <label class="field"><span class="lbl">Message <span class="muted">(optional)</span></span><textarea name="body" maxlength="300" rows="3" placeholder="Good for any show on Nightdrive."></textarea></label>
+      <label class="field"><span class="lbl">Link <span class="muted">(optional)</span></span><input name="link" maxlength="300" placeholder="#/gift-cards or https://…"><span class="hint">A Nightdrive page (starts with #/) or a full web address.</span></label>
+      <fieldset class="gamts"><legend class="lbl">Who it’s for</legend>${Object.entries(AUD).map(([k, n], i) => html`<label class="gamt"><input type="radio" name="aud" value="${k}" ${i ? '' : 'checked'}><span>${n.split(' (')[0]}</span></label>`)}</fieldset>
+      <label class="field" id="cityF" hidden><span class="lbl">City</span><input name="city" maxlength="60" placeholder="Huntsville"><span class="hint">People who’ve been to shows there in the last year, hosts based there, and anyone who picked it on the Shows page.</span></label>
+      <div class="grid2"><label class="check"><input type="checkbox" name="banner" checked> Show a banner</label>
+        <label class="field"><span class="lbl">Banner stays up for (days)</span><input name="days" type="number" min="1" max="60" value="7"></label></div>
+      <label class="check"><input type="checkbox" name="push"> Also send a notification to their phones</label>
+      <p class="hint">Only to people who turned notifications on and didn’t turn off news from Nightdrive. Use it for big things.</p>
+      <p class="lbl">Preview</p><div id="annPrev" class="annprev"></div>
+      <button class="btn">Send announcement</button>
+    </form>
+    <section class="card"><h2 class="h2 flush">Sent</h2>${list.length ? html`<ul class="plain gbatches">${list.map(a => html`<li><div><b>${a.title}</b> <span class="chip">${AUD[a.aud]?.split(' (')[0]}${a.city ? `: ${a.city}` : ''}</span> ${a.off ? html`<span class="chip void">Ended</span>` : a.banner && a.until > Date.now() ? html`<span class="chip valid">Banner up until ${fmt.date(a.until)}</span>` : ''}
+        <br><span class="small muted">${fmt.date(a.at)}${a.byName ? `, by ${a.byName}` : ''}${a.push ? `. Notification to ${a.sentTo} ${a.sentTo === 1 ? 'person' : 'people'}` : ''}.</span></div>
+        ${!a.off ? html`<div class="row"><button class="btn ghost sm" data-end="${a.id}">End it</button></div>` : ''}</li>`)}</ul>` : html`<p class="muted">Nothing sent yet.</p>`}</section>`);
+    const f = $('#annF');
+    const prev = () => {
+      $('#cityF').hidden = f.aud.value !== 'city';
+      $('#annPrev').innerHTML = String(html`<div class="annbar"><span class="ann-txt"><b>${f.title.value || 'Your title'}</b>${f.body.value ? html` <span class="ann-body">${f.body.value}</span>` : ''}</span>${f.link.value ? html`<span class="btn sm">See more</span>` : ''}<span class="ann-x" aria-hidden="true">×</span></div>`);
+    };
+    f.addEventListener('input', prev); f.addEventListener('change', prev); prev();
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(f));
+      const who = v.aud === 'city' ? `people in ${v.city || 'that city'}` : AUD[v.aud].split(' (')[0].toLowerCase();
+      if (!await confirmBox(`Send “${v.title}” to ${who}?${v.push ? ' Their phones get a notification.' : ''}`, 'Send')) return;
+      busy(e.submitter, async () => {
+        const a = await ctx.api.sendAnnouncement({ title: v.title, body: v.body, link: v.link, aud: v.aud, city: v.city, banner: f.banner.checked, days: Number(v.days), push: f.push.checked });
+        toast(a.push ? `Sent. Notification to ${a.sentTo} ${a.sentTo === 1 ? 'person' : 'people'}.` : 'Sent.', 'good');
+        draw(await ctx.api.announcements());
+      });
+    };
+    $$('[data-end]').forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.endAnnouncement(b.dataset.end); toast('Ended. The banner is down.', 'good'); draw(await ctx.api.announcements()); }));
+  };
+  draw(await ctx.api.announcements());
 }

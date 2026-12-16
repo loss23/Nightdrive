@@ -2236,3 +2236,22 @@ test('vendors: host opens booths, vendors apply, host accepts, booth fee paid to
   const list = await h.vendorApps(artist, { showId: 's1' });
   assert.equal(list.apps.length, 3); assert.deepEqual(list.taken, { tbl: 1, trk: 1 });
 });
+
+test('announcements: admins only, aimed at everyone, fans, hosts or a city', async () => {
+  const { db, h } = setup();
+  db.put('admins/stu1', { name: 'Owner' });
+  await assert.rejects(h.sendAnnouncement(fan, { title: 'Hi' }), /admins/);
+  await assert.rejects(h.sendAnnouncement(owner, { title: '' }), /title/);
+  await assert.rejects(h.sendAnnouncement(owner, { title: 'Hi', aud: 'city' }), /city/);
+  await assert.rejects(h.sendAnnouncement(owner, { title: 'Hi', link: 'javascript:alert(1)' }), /link/);
+  const a = await h.sendAnnouncement(owner, { title: 'Gift cards are here', body: 'Any show.', link: '#/gift-cards', aud: 'fans', days: 3 });
+  assert.equal(db.read(`announcements/${a.id}`).until, NOW + 3 * 86400e3);
+  await h.endAnnouncement(owner, { id: a.id });
+  assert.equal(db.read(`announcements/${a.id}`).off, true);
+  // a city: people with tickets to shows there, and hosts based there
+  db.put('shows/hv1', { artistId: 'art1', title: 'HSV', city: 'Huntsville', startsAt: NOW - 30 * 86400e3 });
+  db.put('tickets/HV01', { code: 'HV01', showId: 'hv1', fanId: 'fan9', status: 'used' });
+  db.put('artists/art7', { name: 'Local', city: 'Huntsville' });
+  const c = await h.sendAnnouncement(owner, { title: 'Huntsville!', aud: 'city', city: 'Huntsville', push: true });
+  assert.equal(c.sentTo, 2);
+});

@@ -23,6 +23,7 @@ import * as passes from './views/passes.js';
 import * as giftcards from './views/giftcards.js';
 import * as bundleV from './views/bundle.js';
 import * as vendorsV from './views/vendors.js';
+import * as announce from './announce.js';
 import * as tablesV from './views/tables.js';
 import * as daySheetV from './views/daysheet.js';
 import * as kioskV from './views/kiosk.js';
@@ -221,6 +222,7 @@ function renderNav() {
     ${ctx.user ? html`<a class="btn sm ghost" href="#/me" ${cur === '#/me' ? html`aria-current="page"` : ''}>My stuff</a>` : html`<a class="btn sm" href="#/signin">Sign in</a>`}`;
   renderTabbar(cur);
   tonight.renderStrip(ctx);
+  announce.renderBar(ctx).catch(() => {});
   if (api.demo) {
     const bar = $('#demo-bar');
     bar.hidden = false;

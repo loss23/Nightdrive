@@ -1,4 +1,5 @@
 // "My stuff": your tickets, who you follow, merch orders, and links to your desks. Plus the after-payment page.
+import { asUpdates } from '../announce.js';
 import { loadLooks, lookAttrs } from '../ticketlook.js';
 import { LANGS, currentLang, setLang } from '../i18n.js';
 import * as split from './split.js';
@@ -17,7 +18,7 @@ import { installButton } from '../install.js';
 export async function me(ctx, params) {
   if (!ctx.requireUser()) return;
   const tab = ['tickets', 'passport', 'updates', 'friends', 'following', 'merch', 'account'].includes(params.tab) ? params.tab : 'tickets';
-  const [follows, tickets, orders, upcoming, messages, waits, friendList, invs, myGoing] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), ctx.api.myMessages().catch(() => []), ctx.api.myWaitlist().catch(() => []), ctx.api.friendships().catch(() => []), ctx.api.myInvites().catch(() => []), ctx.api.myGoing().catch(() => [])]);
+  const [follows, tickets, orders, upcoming, messages, waits, friendList, invs, myGoing] = await Promise.all([ctx.api.myFollows(), ctx.api.myTickets(), ctx.api.myOrders(), ctx.api.listUpcomingShows(), Promise.all([ctx.api.myMessages().catch(() => []), asUpdates(ctx).catch(() => [])]).then(([m, n]) => [...m, ...n].sort((x, y) => y.at - x.at)), ctx.api.myWaitlist().catch(() => []), ctx.api.friendships().catch(() => []), ctx.api.myInvites().catch(() => []), ctx.api.myGoing().catch(() => [])]);
   const seenKey = `nd_msgs_seen_${ctx.user.uid}`, seen = Number(localStorage.getItem(seenKey)) || 0;
   const unread = messages.filter(m => m.at > seen).length;
   if (ctx.stale()) return;
@@ -58,8 +59,8 @@ export async function me(ctx, params) {
   if (tab === 'updates') {
     body = messages.length ? html`<ul class="plain msglist">${messages.map(m => html`<li class="card msg ${m.at > seen ? 'new' : ''}">
         <div class="row between"><b>${m.title}</b><span class="small muted">${fmt.date(m.at)}, ${fmt.time(m.at)}</span></div>
-        <p class="small muted">From <a href="${m.groupId ? `#/group/${m.groupId}` : `#/artist/${m.fromId}`}">${m.fromName}</a>${m.showId ? html`, about <a href="#/show/${m.showId}">${m.showTitle}</a>` : ''}</p>
-        <p class="prose">${m.body}</p></li>`)}</ul>`
+        <p class="small muted">${m.fromNightdrive ? html`From <b>Nightdrive</b>` : html`From <a href="${m.groupId ? `#/group/${m.groupId}` : `#/artist/${m.fromId}`}">${m.fromName}</a>${m.showId ? html`, about <a href="#/show/${m.showId}">${m.showTitle}</a>` : ''}`}</p>
+        <p class="prose">${m.body}</p>${m.link ? html`<p><a class="btn ghost sm" href="${m.link.startsWith('/#/') ? m.link.slice(1) : m.link}">See more</a></p>` : ''}</li>`)}</ul>`
       : empty('No updates yet. Artists and hosts can send news here, like set times or venue changes, to people with tickets and followers.');
     if (messages.length) localStorage.setItem(seenKey, String(messages[0].at));
   }
@@ -315,6 +316,7 @@ async function pushCard(ctx, box) {
     <label class="check"><input type="checkbox" id="pushOn" ${state === 'on' ? 'checked' : ''}> Notifications on this device</label>
     ${state === 'on' ? html`<label class="check"><input type="checkbox" id="pushRemind" ${prefs.reminders === false ? '' : 'checked'}> Remind me the day before a show</label>
       <label class="check"><input type="checkbox" id="pushWeekend" ${prefs.weekend === false ? '' : 'checked'}> This weekend near you: shows near me, every Thursday</label>
+      <label class="check"><input type="checkbox" id="pushNews" ${prefs.news === false ? '' : 'checked'}> News from Nightdrive: new features and big local announcements, now and then</label>
       ${prefs.weekend !== false && ctx.profile?.lat == null ? html`<p class="hint">Set your city on the <a href="#/">Shows page</a> so we know what’s near you.</p>` : ''}
       <button class="btn ghost sm" id="pushTest">Send a test</button>` : ''}`);
   $('#pushOn', box)?.addEventListener('change', async e => {
@@ -324,6 +326,7 @@ async function pushCard(ctx, box) {
     pushCard(ctx, box);
   });
   $('#pushRemind', box)?.addEventListener('change', e => ctx.api.setPushReminders(e.target.checked).then(() => toast(e.target.checked ? 'Reminders are on.' : 'Reminders are off.', 'good')).catch(err => toast(err.message, 'bad')));
+  $('#pushNews', box)?.addEventListener('change', e => ctx.api.setPushNews(e.target.checked).then(() => toast(e.target.checked ? 'You’ll get news from Nightdrive.' : 'News from Nightdrive is off.', 'good')).catch(err => toast(err.message, 'bad')));
   $('#pushWeekend', box)?.addEventListener('change', e => ctx.api.setPushWeekend(e.target.checked).then(() => toast(e.target.checked ? 'You’ll get the weekend picks on Thursdays.' : 'Weekend picks are off.', 'good')).catch(err => toast(err.message, 'bad')));
   $('#pushTest', box)?.addEventListener('click', e => busy(e.target, async () => { const r = await ctx.api.testPush(); toast(r.demo ? 'In the live app, a notification would pop up now.' : 'Sent. It should pop up in a moment.', 'good'); }));
 }

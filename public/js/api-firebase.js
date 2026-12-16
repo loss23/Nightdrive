@@ -220,6 +220,10 @@ export const api = {
     const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data();
     if (had) await setDoc(ref, { subs: (had.subs || []).filter(s => s.endpoint !== endpoint), updatedAt: serverTimestamp() }, { merge: true });
   }),
+  setPushNews: guard(async on => { const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data() || {}; await setDoc(ref, { subs: had.subs || [], news: !!on, updatedAt: serverTimestamp() }, { merge: true }); }),
+  announcements: async () => { try { return (await many(query(collection(db, 'announcements'), orderBy('at', 'desc'), limit(20)))); } catch { return []; } },
+  sendAnnouncement: data => call('sendAnnouncement')(data),
+  endAnnouncement: id => call('endAnnouncement')({ id }),
   setPushWeekend: guard(async on => { const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data() || {}; await setDoc(ref, { subs: had.subs || [], weekend: !!on, updatedAt: serverTimestamp() }, { merge: true }); }),
   pushPrefs: async () => { try { return (await one(`pushSubs/${need()}`)) || {}; } catch { return {}; } },
   setPushReminders: guard(async on => { const ref = doc(db, 'pushSubs', need()), had = (await getDoc(ref)).data() || {}; await setDoc(ref, { subs: had.subs || [], reminders: !!on, updatedAt: serverTimestamp() }, { merge: true }); }),

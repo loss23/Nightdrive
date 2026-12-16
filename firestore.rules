@@ -679,7 +679,7 @@ service cloud.firestore {
     match /pushSubs/{uid} {
       allow read, delete: if isMe(uid);
       allow create, update: if isMe(uid) && incoming().subs is list && incoming().subs.size() <= 10
-        && request.resource.data.keys().hasOnly(['subs', 'reminders', 'weekend', 'updatedAt']);
+        && request.resource.data.keys().hasOnly(['subs', 'reminders', 'weekend', 'news', 'updatedAt']);
     }
     // Ticket transfers (made by the payment server). The link's id is the secret; senders list their own.
     match /transfers/{id} {
@@ -820,6 +820,11 @@ service cloud.firestore {
     }
     match /credit/{uid} {
       allow read: if isMe(uid);
+      allow write: if false;
+    }
+    // announcements from admins: anyone can read them (the app picks who sees which); the server writes them
+    match /announcements/{id} {
+      allow read: if true;
       allow write: if false;
     }
     // vendors: anyone can see a show's call for vendors and who's in; applications go through the server

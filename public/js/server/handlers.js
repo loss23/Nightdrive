@@ -1500,6 +1500,53 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     await notify([a.artistId], { title: `${a.name} paid their booth fee`, body: `${L.money(o.amount_total ?? a.fee)} for ${a.boothName} at ${a.showTitle}.`, url: `/#/vendors/${a.showId}`, kind: 'sales' }).catch(() => {});
   }
 
+  // ---------- announcements from admins ----------
+  // announcements/{id} (anyone can read): a banner across the site until a date, an item in everyone's Updates, and
+  // optionally a push notification. Who sees it: everyone, fans, hosts (artists, coordinators, studios, venues,
+  // media) or one city (people who've been to shows there in the last year, and hosts based there).
+  const AUD = ['all', 'fans', 'hosts', 'city'];
+  async function hostUids() {
+    const [a, st, v, m] = await Promise.all(['artists', 'studios', 'venues', 'creators'].map(c => db.collection(c).get().catch(() => ({ docs: [] }))));
+    return new Set([...a.docs.map(d => d.id), ...st.docs.map(d => d.data().ownerId || d.id), ...v.docs.map(d => d.data().ownerId), ...m.docs.map(d => d.id)].filter(Boolean));
+  }
+  async function announceTargets(aud, city) {
+    if (aud === 'city') {
+      const c = String(city || '').trim().toLowerCase(), since = now() - 365 * 86400e3, out = new Set();
+      const shows = (await db.collection('shows').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(x => String(x.city || '').toLowerCase() === c && L.toMs(x.startsAt) > since).slice(0, 300);
+      for (const sh of shows) for (const t of (await db.collection('tickets').where('showId', '==', sh.id).get()).docs) if (t.data().fanId) out.add(t.data().fanId);
+      for (const d of (await db.collection('artists').get()).docs) if (String(d.data().city || '').toLowerCase() === c) out.add(d.id);
+      return [...out];
+    }
+    const subs = (await db.collection('pushSubs').get()).docs.map(d => d.id);
+    if (aud === 'all') return subs;
+    const hosts = await hostUids();
+    return subs.filter(u => aud === 'hosts' ? hosts.has(u) : !hosts.has(u));
+  }
+  async function sendAnnouncement(user, { title, body = '', link = '', aud = 'all', city = '', banner = true, days = 7, push: doPush = false } = {}) {
+    if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only site admins can send announcements.');
+    title = String(title || '').trim().slice(0, 80); body = String(body || '').trim().slice(0, 300); link = String(link || '').trim().slice(0, 300); city = String(city || '').trim().slice(0, 60);
+    if (!title) fail('invalid-argument', 'Give it a title.');
+    if (!AUD.includes(aud)) fail('invalid-argument', 'Pick who it’s for.');
+    if (aud === 'city' && !city) fail('invalid-argument', 'Name the city.');
+    if (link && !/^(#\/|\/#\/|https:\/\/)\S*$/.test(link)) fail('invalid-argument', 'The link has to be a Nightdrive page (#/…) or start with https://.');
+    days = Math.max(1, Math.min(60, Math.round(Number(days) || 7)));
+    const ref = db.collection('announcements').doc();
+    const a = { id: ref.id, title, body, link, aud, city: aud === 'city' ? city : '', banner: !!banner, until: now() + days * 86400e3, push: !!doPush, off: false, at: now(), by: user.uid, byName: (user.name || '').slice(0, 80), sentTo: 0 };
+    await ref.set(a);
+    if (doPush) {
+      const uids = await announceTargets(aud, city);
+      a.sentTo = uids.length;
+      await notify(uids, { title, body: body || 'From Nightdrive', url: link ? (link.startsWith('#') ? `/${link}` : link) : '/#/me?tab=updates', kind: 'news', tag: `ann_${ref.id}` });
+      await ref.update({ sentTo: uids.length });
+    }
+    return a;
+  }
+  async function endAnnouncement(user, { id } = {}) {
+    if (!(await get(`admins/${user.uid}`))) fail('permission-denied', 'Only site admins can do that.');
+    await db.doc(`announcements/${id}`).update({ off: true, offAt: now() });
+    return true;
+  }
+
   // ---------- promoter bundles ----------
   // The promoter opens #/bundle/<token>. The first person signed in who opens it becomes the promoter; the host can
   // make a new link to hand it to someone else. "Send" makes a claim link for one ticket (the buyer gets it in My stuff
@@ -3097,6 +3144,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const d = s.data(), subs = d.subs || [];
       if (msg.kind === 'reminder' && d.reminders === false) continue;
       if (msg.kind === 'weekend' && d.weekend === false) continue;
+      if (msg.kind === 'news' && d.news === false) continue;
       if (msg.kind === 'nudge' && d.reminders === false) continue;
       const keep = [];
       for (const sub of subs) {
@@ -3698,5 +3746,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, seriesTopUp, saveVendorCall, applyVendor, myVendorApp, vendorApps, decideVendor, withdrawVendor, vendorCheckout, bundleView, bundleMark, bundleSend, bundleReturn, bundleSettle, bundleRelink, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, seriesTopUp, sendAnnouncement, endAnnouncement, saveVendorCall, applyVendor, myVendorApp, vendorApps, decideVendor, withdrawVendor, vendorCheckout, bundleView, bundleMark, bundleSend, bundleReturn, bundleSettle, bundleRelink, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

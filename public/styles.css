@@ -2665,3 +2665,11 @@ html.kiosk-on body { padding: 0 !important; }
 .bcell { display: grid; gap: 2px; }
 .bcell .bl { display: none; font-size: 12px; color: var(--muted); }
 @media (max-width: 640px) { .bcell .bl { display: block; } }
+
+/* ---------- announcements ---------- */
+.annbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: linear-gradient(90deg, color-mix(in srgb, var(--cyan, #29f0ff) 22%, var(--surface)), color-mix(in srgb, var(--pink, #ff4fa3) 22%, var(--surface))); border-bottom: 1px solid var(--line); font-size: 15px; }
+.annbar .ann-txt { flex: 1; min-width: 0; }
+.annbar .ann-body { color: var(--muted); }
+.ann-x { background: none; border: 0; color: var(--text); font-size: 24px; line-height: 1; padding: 4px 8px; cursor: pointer; border-radius: 8px; }
+.ann-x:focus-visible { outline: 2px solid var(--cyan); }
+@media (max-width: 560px) { .annbar { font-size: 14px; align-items: flex-start; } .annbar .ann-body { display: block; } }
