@@ -51,11 +51,11 @@ export async function page(ctx, params) {
   const tab = params.tab || 'members';
   ctx.main.innerHTML = String(html`<section class="page">
     <div class="deskhead"><h1 class="poster tight">Admin</h1></div>
-    ${tabs([['members', 'Members'], ['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['fees', 'Fees'], ['gifts', 'Gift cards'], ['news', 'Announcements'], ['bans', 'Bans']], tab, '#/admin')}
+    ${tabs([['members', 'Members'], ['groups', 'Groups'], ['artists', 'Artists'], ['admins', 'Admins'], ['forum', 'Forum'], ['fees', 'Fees'], ['gifts', 'Gift cards'], ['news', 'Announcements'], ['perks', 'Perks'], ['bans', 'Bans']], tab, '#/admin')}
     <div id="pane"><p class="muted">Loading…</p></div>
   </section>`);
   const pane = $('#pane');
-  await ({ members: membersTab, groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, fees: feesTab, gifts: giftsTab, news: newsTab, bans: bansTab }[tab] || membersTab)(ctx, pane, params);
+  await ({ members: membersTab, groups: groupsTab, artists: artistsTab, admins: adminsTab, forum: forumTab, fees: feesTab, gifts: giftsTab, news: newsTab, perks: perksTab, bans: bansTab }[tab] || membersTab)(ctx, pane, params);
 }
 
 function claim(ctx) {
@@ -508,4 +508,22 @@ async function newsTab(ctx, pane) {
     $$('[data-end]').forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.endAnnouncement(b.dataset.end); toast('Ended. The banner is down.', 'good'); draw(await ctx.api.announcements()); }));
   };
   draw(await ctx.api.announcements());
+}
+
+// Local perks: approve what businesses send in, see how often each was used, turn any off.
+async function perksTab(ctx, pane) {
+  const draw = list => {
+    const pending = list.filter(p => p.status === 'pending'), live = list.filter(p => p.status === 'live'), off = list.filter(p => p.status === 'off');
+    const row = p => html`<li><div><b>${p.business}</b>: ${p.deal}${p.showId ? html` <span class="chip">One show</span>` : ''}
+      <br><span class="small muted">${p.address || p.city || ''}${p.radius && !p.showId ? `, within ${p.radius} mi` : ''} · ${p.when === 'before' ? 'any day up to the show' : 'show day'} · used ${p.uses || 0}× · from ${p.byName || 'someone'}${p.contact ? `, ${p.contact}` : ''}</span>
+      ${p.details ? html`<br><span class="small">${p.details}</span>` : ''}</div>
+      <div class="row">${p.status !== 'live' ? html`<button class="btn sm" data-pk="${p.id}" data-st="live">${p.status === 'pending' ? 'Approve' : 'Turn back on'}</button>` : ''}${p.status !== 'off' ? html`<button class="btn ghost sm" data-pk="${p.id}" data-st="off">${p.status === 'pending' ? 'Turn down' : 'Turn off'}</button>` : ''}</div></li>`;
+    pane.innerHTML = String(html`<section class="card"><div class="row between"><h2 class="h2 flush">Local perks</h2><a class="btn sm" href="#/perks/new">Add a perk</a></div>
+      <p class="muted">Deals from places near venues for people with tickets. Perks from businesses wait here for approval; yours go live right away.</p></section>
+      <section class="card"><h2 class="h2 flush">Waiting for review (${pending.length})</h2>${pending.length ? html`<ul class="plain gbatches">${pending.map(row)}</ul>` : html`<p class="muted">Nothing to review.</p>`}</section>
+      <section class="card"><h2 class="h2 flush">Live (${live.length})</h2>${live.length ? html`<ul class="plain gbatches">${live.map(row)}</ul>` : html`<p class="muted">No perks are live.</p>`}</section>
+      ${off.length ? html`<section class="card"><h2 class="h2 flush">Off (${off.length})</h2><ul class="plain gbatches">${off.map(row)}</ul></section>` : ''}`);
+    $$('[data-pk]').forEach(b => b.onclick = () => busy(b, async () => { await ctx.api.reviewPerk(b.dataset.pk, b.dataset.st); toast(b.dataset.st === 'live' ? 'It’s live.' : 'Turned off.', 'good'); draw(await ctx.api.perksAdmin()); }));
+  };
+  draw(await ctx.api.perksAdmin());
 }

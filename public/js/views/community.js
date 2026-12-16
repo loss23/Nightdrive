@@ -14,6 +14,7 @@ export async function page(ctx) {
     ...(co ? [] : [['#/forum', 'Forum', 'Ask questions, find people to work with, talk shop.']]),
     ...(ctx.artist ? [['#/openers', 'Gigs', 'Opening slots that need filling, and artists looking for one.']] : []),
     ['#/cities', 'Cities and venues', 'Shows, venues and local scenes by city.'],
+    ['#/perks', 'Local perks', 'Deals from places near the venues, for people with tickets.'],
   ];
   ctx.main.innerHTML = String(html`<section class="page">
     <h1 class="poster tight">Community</h1>

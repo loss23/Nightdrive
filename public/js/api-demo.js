@@ -56,6 +56,15 @@ const s = fn => async (...a) => { try { return await fn(...a); } finally { save(
 
 if (!load()) { seed(); save(); }
 // gift cards are on in the demo (on the live site an admin turns them on)
+// sample local perks near the demo's main show
+if (!all('perks').length) {
+  const sh = db.read('shows/sh1');
+  if (sh?.lat != null) {
+    db.put('perks/pk_tacos', { id: 'pk_tacos', business: 'Corner Taqueria', deal: '10% off food before the show', details: 'Show your Nightdrive ticket at the counter.', address: 'Around the corner from the venue', city: sh.city || '', lat: sh.lat + 0.002, lng: sh.lng + 0.002, radius: 1, when: 'showday', link: '', until: null, showId: '', status: 'live', by: 'demo-venue', byName: 'Demo', uses: 12, at: Date.now() - 86400e3 });
+    db.put('perks/pk_records', { id: 'pk_records', business: 'Wax Trax Records', deal: '15% off one record', details: 'Any day up to the show.', address: 'Two blocks from the venue', city: sh.city || '', lat: sh.lat - 0.004, lng: sh.lng + 0.001, radius: 1, when: 'before', link: '', until: null, showId: '', status: 'live', by: 'demo-venue', byName: 'Demo', uses: 4, at: Date.now() - 2 * 86400e3 });
+    save();
+  }
+}
 if (!db.read('settings/giftCards')) { db.put('settings/giftCards', { on: true, by: 'demo', at: Date.now() }); save(); }
 // what the server's scheduled job does (expired waitlist holds etc.), once per page load
 server.scheduled().then(save).catch(() => {});
@@ -161,6 +170,14 @@ export const api = {
   flyerSrc: id => db.read(`shows/${id}`)?.photoURL || '',
   savePushSub: async () => {}, removePushSub: async () => {},
   setPushNews: s(async on => { db.put(`pushSubs/${need()}`, { subs: [], ...(db.read(`pushSubs/${need()}`) || {}), news: !!on }); }),
+  livePerks: async () => all('perks', p => p.status === 'live'),
+  submitPerk: s(async data => server.submitPerk(user(), data)),
+  reviewPerk: s(async (id, status) => server.reviewPerk(user(), { id, status })),
+  perksAdmin: async () => server.perksAdmin(user()),
+  myPerks: async () => uid ? server.myPerks(user()) : [],
+  endPerk: s(async id => server.endPerk(user(), { id })),
+  usePerk: s(async (perkId, code) => server.usePerk(user(), { perkId, code, tz: new Date().getTimezoneOffset() })),
+  myPerkUses: async () => uid ? server.myPerkUses(user()) : [],
   announcements: async () => all('announcements', () => true).sort((a, b) => b.at - a.at).slice(0, 20),
   sendAnnouncement: s(async data => server.sendAnnouncement(user(), data)),
   endAnnouncement: s(async id => server.endAnnouncement(user(), { id })),

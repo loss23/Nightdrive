@@ -2255,3 +2255,41 @@ test('announcements: admins only, aimed at everyone, fans, hosts or a city', asy
   const c = await h.sendAnnouncement(owner, { title: 'Huntsville!', aud: 'city', city: 'Huntsville', push: true });
   assert.equal(c.sentTo, 2);
 });
+
+test('local perks: businesses submit, admins approve, fans use one once per ticket on show day', async () => {
+  const { db, h } = setup();
+  db.put('admins/stu1', { name: 'Owner' });
+  db.put('shows/pk1', { artistId: 'art1', title: 'Perk Night', venue: 'Bar', city: 'Huntsville', lat: 34.7304, lng: -86.5861, startsAt: NOW + 3 * 3600e3, price: 1000 });
+  db.put('tickets/PK01', { code: 'PK01', showId: 'pk1', fanId: 'fan1', status: 'valid' });
+  db.put('tickets/PK02', { code: 'PK02', showId: 'pk1', fanId: 'fan2', status: 'valid' });
+  const biz = { uid: 'biz1', name: 'Taco Spot' };
+  await assert.rejects(h.submitPerk(biz, { business: 'Taco Spot', deal: '10% off', lat: 34.7310, lng: -86.5850 }), /reach you/);
+  await assert.rejects(h.submitPerk(biz, { business: 'Taco Spot', deal: '10% off', contact: 'x' }), /address/);
+  const p = await h.submitPerk(biz, { business: 'Taco Spot', deal: '10% off food', lat: 34.7310, lng: -86.5850, radius: 1, contact: '256-555-0100' });
+  assert.equal(p.status, 'pending');
+  await assert.rejects(h.usePerk(fan, { perkId: p.id, code: 'PK01' }), /isn’t running/);
+  await assert.rejects(h.reviewPerk(fan, { id: p.id, status: 'live' }), /admins/);
+  await h.reviewPerk(owner, { id: p.id, status: 'live' });
+  assert.equal((await h.perksAdmin(owner))[0].contact, '256-555-0100');
+  // too far away: a perk five miles off doesn't cover the show
+  const far = await h.submitPerk(owner, { business: 'Far Cafe', deal: 'Free coffee', lat: 34.80, lng: -86.50, radius: 1 });
+  assert.equal(far.status, 'live');
+  await assert.rejects(h.usePerk(fan, { perkId: far.id, code: 'PK01' }), /isn’t for this show/);
+  // someone else's ticket doesn't work; mine works once
+  await assert.rejects(h.usePerk(fan, { perkId: p.id, code: 'PK02' }), /own account/);
+  const u1 = await h.usePerk(fan, { perkId: p.id, code: 'PK01' });
+  const u2 = await h.usePerk(fan, { perkId: p.id, code: 'PK01' });
+  assert.equal(u2.again, true); assert.equal(u2.usedAt, u1.usedAt);
+  assert.equal(db.read(`perks/${p.id}`).uses, 1);
+  // a 'showday' perk isn't good the day before
+  db.put('shows/pk2', { artistId: 'art1', title: 'Later', city: 'Huntsville', lat: 34.7304, lng: -86.5861, startsAt: NOW + 3 * 86400e3 });
+  db.put('tickets/PK03', { code: 'PK03', showId: 'pk2', fanId: 'fan1', status: 'valid' });
+  await assert.rejects(h.usePerk(fan, { perkId: p.id, code: 'PK03' }), /day of the show/);
+  // a host's perk for their own show is live right away
+  const hp = await h.submitPerk(artist, { business: 'Merch table', deal: '$5 off a tee', showId: 'pk2', when: 'before' });
+  assert.equal(hp.status, 'live');
+  assert.ok((await h.usePerk(fan, { perkId: hp.id, code: 'PK03' })).usedAt);
+  await assert.rejects(h.endPerk(fan, { id: p.id }), /isn’t your perk/);
+  await h.endPerk(biz, { id: p.id });
+  assert.equal((await h.myPerks(biz))[0].status, 'off');
+});

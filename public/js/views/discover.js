@@ -294,6 +294,7 @@ export async function show(ctx, params, id) {
         <section class="gallery" id="gallery" aria-label="Pictures from this event"></section>
         <div id="tablesBox"></div>
         <div id="vendorsBox"></div>
+        <div id="perksBox"></div>
         <section class="reviewsbox" id="reviews" aria-label="Reviews"></section>
         <div class="row actrow">
           <button class="btn ghost" id="shareShow">Share</button>
@@ -375,6 +376,7 @@ export async function show(ctx, params, id) {
   interestedButton(ctx, $('#keen'), { ...s, id });
   $('#inviteBtn')?.addEventListener('click', e => busy(e.currentTarget, () => inviteFriendsFlow(ctx, { ...s, id })));
   $('#calBtn')?.addEventListener('click', () => cal.addShow({ ...s, id }));
+  if (!past && s.status !== 'cancelled') import('./perks.js').then(m => m.showSection(ctx, $('#perksBox'), { ...s, id })).catch(() => {});
   if (!past) Promise.all([import('./vendors.js'), ctx.api.vendorCall(id)]).then(([m, call]) => { const box = $('#vendorsBox'); if (box && call) box.innerHTML = String(m.showSection({ ...s, id }, call)); }).catch(() => {});
   if (!past && s.status !== 'cancelled' && (s.tables || []).length) import('./tables.js').then(m => m.showSection(ctx, $('#tablesBox'), s, id)).catch(() => {});
   if (!past && s.status !== 'cancelled') import('./passes.js').then(m => m.showBanner(ctx, $('#passBanner'), id)).catch(() => {});

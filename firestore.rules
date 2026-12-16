@@ -822,6 +822,18 @@ service cloud.firestore {
       allow read: if isMe(uid);
       allow write: if false;
     }
+    // local perks: live ones are public; the business sees its own; all changes go through the server
+    match /perks/{id} {
+      allow read: if resource.data.status == 'live' || (signedIn() && resource.data.by == request.auth.uid);
+      allow write: if false;
+    }
+    match /perkContacts/{id} {
+      allow read, write: if false;
+    }
+    match /perkUses/{id} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
     // announcements from admins: anyone can read them (the app picks who sees which); the server writes them
     match /announcements/{id} {
       allow read: if true;

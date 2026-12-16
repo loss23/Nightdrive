@@ -26,20 +26,26 @@ export async function me(ctx, params) {
   const fromFollowed = upcoming.filter(s => fset.has(s.artistId));
   const liveT = tickets.filter(t => toMs(t.startsAt) > Date.now() - 6 * 3600e3 && t.status !== 'refunded');
 
-  let body, looks = {};
+  let body, looks = {}, perkCount = () => 0, openPerks = null, ticketGroups = [];
   if (tab === 'tickets') {
     const byShow = {};
     for (const t of tickets.sort((a, b) => toMs(a.startsAt) - toMs(b.startsAt))) (byShow[t.showId] ||= []).push(t);
     const groups = Object.values(byShow);
+    ticketGroups = groups;
     const up = groups.filter(g => toMs(g[0].startsAt) > Date.now() - 6 * 3600e3), past = groups.filter(g => !up.includes(g));
     // the host's ticket design, if they made one
     looks = await loadLooks(ctx, [...up, ...past.slice(0, 12)].map(g => g[0].showId));
+    // perks from places near the venue
+    const pk = await import('./perks.js'), perkList = await pk.livePerks(ctx).catch(() => []), showById = new Map(upcoming.map(x => [x.id, x]));
+    perkCount = g => { const sh = showById.get(g[0].showId); return sh ? pk.perksFor(perkList, sh).length : 0; };
+    openPerks = g => pk.openForTicket(ctx, g.filter(t => t.status === 'valid' || t.status === 'used'), showById.get(g[0].showId));
     const card = g => { const lk = lookAttrs(looks[g[0].showId]); return html`<article class="ticket ${lk.cls} ${g.every(t => t.status !== 'valid') ? 'dim' : ''} ${g.some(t => t.type === 'vip') && !lk.cls ? 'is-vip' : ''}" style="${lk.style}"><span class="sheen" aria-hidden="true"></span>
       <div class="tear" aria-hidden="true"><span class="tday">${fmt.day(g[0].startsAt)}</span><span class="tnum">${fmt.dnum(g[0].startsAt)}</span><span class="tmon">${fmt.mon(g[0].startsAt)}</span></div>
       <div class="sbody"><span class="sartist">${g[0].artistName}</span><a class="stitle" href="#/show/${g[0].showId}">${g[0].showTitle}</a>
         <span class="smeta">${fmt.time(g[0].startsAt)} at ${g[0].venue}</span>
         <ul class="codes">${g.map(t => html`<li><button class="qrbtn" data-code="${t.code}" data-st="${t.status}" aria-label="Show QR code for ticket ${t.code}">${raw(qrSvg(ticketPayload(t.code)))}</button><span><code>${t.code}</code> ${statusChip(t.status)}${t.transferId ? html`<span class="chip due">${t.gift ? 'Gift, waiting to be claimed' : 'Sent, waiting for your friend'}</span>` : ''}${t.transferredFrom ? html`<span class="chip">${t.gifted ? 'A gift from' : 'From'} ${t.transferredFrom}</span>` : ''}${t.type === 'vip' ? html`<span class="chip vip">Guest list</span>` : ''}${t.tierName ? html`<span class="chip">${t.tierName}</span>` : ''}${t.type === 'giveaway' ? html`<span class="chip">Won in a giveaway</span>` : ''}${t.due && !t.paidAt && t.status === 'valid' ? html`<span class="chip due">Pay ${money(t.due)} at the door</span>` : ''}
           ${t.status === 'valid' && !t.door && toMs(t.startsAt) > Date.now() - 3 * 3600e3 ? html`<span class="tkacts">${t.transferId ? html`<button class="linkish small" data-link="${t.transferId}">Copy link</button><button class="linkish small" data-untransfer="${t.transferId}">Cancel sending</button>` : html`<button class="linkish small" data-send="${t.code}">Send to a friend</button>`}</span>` : ''}</span></li>`)}</ul>
+        ${toMs(g[0].startsAt) > Date.now() - 6 * 3600e3 && perkCount(g) && g.some(t => t.status === 'valid') ? html`<button class="btn ghost sm perkbtn" data-perks="${g[0].showId}">Perks nearby (${perkCount(g)})</button>` : ''}
         ${toMs(g[0].startsAt) < Date.now() && toMs(g[0].startsAt) > Date.now() - 60 * 86400e3 && g.some(t => t.status !== 'refunded') ? html`<span class="row"><a class="btn ghost sm" href="#/recap/${g[0].showId}">The recap</a><a class="btn ghost sm" href="#/show/${g[0].showId}?review=1">Rate this show</a></span>` : html`<span class="hint">Tap a code at the door.</span>`}</div></article>`; };
     const offers = waits.filter(w => w.status === 'offered' && w.until > Date.now()), waiting = waits.filter(w => w.status === 'waiting');
     const waitBand = waits.length ? html`<section class="card waitband" aria-label="Waitlists">${offers.map(w => html`<p><b>A spot opened up:</b> <a href="#/show/${w.showId}">${w.showTitle}</a>. Held for you until ${fmt.time(w.until)}. <a class="btn sm" href="#/show/${w.showId}">Get ${w.qty > 1 ? 'tickets' : 'the ticket'}</a></p>`)}
@@ -141,6 +147,7 @@ export async function me(ctx, params) {
   });
   if (unread && tab === 'tickets') toast(`${unread} new update${unread === 1 ? '' : 's'} in Updates.`);
   if (tab === 'tickets') import('./passes.js').then(m => m.myPassesBand(ctx, $('#myPasses'))).catch(() => {});
+  $$('[data-perks]').forEach(b => b.onclick = () => { const g = ticketGroups.find(x => x[0].showId === b.dataset.perks); if (g && openPerks) openPerks(g); });
   $$('.qrbtn').forEach(b => b.onclick = () => {
     const t = tickets.find(x => x.code === b.dataset.code);
     const lk = lookAttrs(looks[t.showId]);

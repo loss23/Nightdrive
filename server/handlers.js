@@ -1500,6 +1500,89 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     await notify([a.artistId], { title: `${a.name} paid their booth fee`, body: `${L.money(o.amount_total ?? a.fee)} for ${a.boothName} at ${a.showTitle}.`, url: `/#/vendors/${a.showId}`, kind: 'sales' }).catch(() => {});
   }
 
+  // ---------- local perks ----------
+  // perks/{id}: { business, deal, details, address, city, lat, lng, radius, when, link, until, showId?, status
+  // 'pending'|'live'|'off', by, byName, contact (only admins and the owner see it, kept in perkContacts), uses }.
+  // perkUses/{perkId_ticketCode}: one use per ticket.
+  const isAdmin2 = async uid => !!(await get(`admins/${uid}`));
+  async function submitPerk(user, data = {}) {
+    let p;
+    try { p = L.cleanPerk(data); } catch (e) { fail('invalid-argument', e.message); }
+    const admin = await isAdmin2(user.uid);
+    let status = admin ? 'live' : 'pending', showId = '';
+    if (data.showId) {
+      const show = await get(`shows/${data.showId}`);
+      if (!show) fail('not-found', 'Show not found.');
+      if (show.artistId !== user.uid && !admin) fail('permission-denied', 'Only the show’s host can add a perk for it.');
+      showId = data.showId; status = 'live';
+      Object.assign(p, { city: p.city || show.city || '', ...(p.lat == null && show.lat != null ? { lat: show.lat, lng: show.lng } : {}) });
+    }
+    const contact = String(data.contact || '').trim().slice(0, 120);
+    if (status === 'pending' && !contact) fail('invalid-argument', 'Say how we can reach you about the perk.');
+    const ref = db.collection('perks').doc();
+    const perk = { id: ref.id, ...p, showId, status, by: user.uid, byName: (user.name || '').slice(0, 80), uses: 0, at: now() };
+    await ref.set(perk);
+    if (contact) await db.doc(`perkContacts/${ref.id}`).set({ contact, by: user.uid });
+    if (status === 'pending') {
+      const admins = (await db.collection('admins').get()).docs.map(d => d.id);
+      await notify(admins, { title: `New perk to review: ${p.business}`, body: p.deal, url: '/#/admin?tab=perks', kind: 'sales' }).catch(() => {});
+    }
+    return perk;
+  }
+  async function reviewPerk(user, { id, status } = {}) {
+    if (!(await isAdmin2(user.uid))) fail('permission-denied', 'Only site admins can review perks.');
+    if (!['live', 'off'].includes(status)) fail('invalid-argument', 'Approve it or turn it off.');
+    const p = id && await get(`perks/${id}`);
+    if (!p) fail('not-found', 'Perk not found.');
+    await db.doc(`perks/${id}`).update({ status, reviewedBy: user.uid, reviewedAt: now() });
+    await notify([p.by], { title: status === 'live' ? `Your perk is live: ${p.business}` : `Your perk is off: ${p.business}`, body: status === 'live' ? 'Ticket holders nearby can see it and use it.' : 'Fans won’t see it anymore.', url: '/#/perks/mine', kind: 'sales' }).catch(() => {});
+    return { ...p, status };
+  }
+  async function perksAdmin(user) {
+    if (!(await isAdmin2(user.uid))) fail('permission-denied', 'Only site admins can see this.');
+    const list = (await db.collection('perks').get()).docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.at - a.at).slice(0, 100);
+    const contacts = await Promise.all(list.map(p => get(`perkContacts/${p.id}`)));
+    return list.map((p, i) => ({ ...p, contact: contacts[i]?.contact || '' }));
+  }
+  async function myPerks(user) {
+    return (await db.collection('perks').where('by', '==', user.uid).get()).docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.at - a.at);
+  }
+  async function endPerk(user, { id } = {}) {
+    const p = id && await get(`perks/${id}`);
+    if (!p) fail('not-found', 'Perk not found.');
+    if (p.by !== user.uid && !(await isAdmin2(user.uid))) fail('permission-denied', 'That isn’t your perk.');
+    await db.doc(`perks/${id}`).update({ status: 'off', endedAt: now() });
+    return true;
+  }
+  // A fan uses a perk with one of their tickets, at the counter. Once per ticket.
+  async function usePerk(user, { perkId, code, tz = 0 } = {}) {
+    const p = perkId && await get(`perks/${perkId}`);
+    if (!p || p.status !== 'live' || (p.until && p.until < now())) fail('failed-precondition', 'This perk isn’t running anymore.');
+    code = L.normalizeCode(code);
+    const tk = code && await get(`tickets/${code}`);
+    if (!tk || tk.fanId !== user.uid) fail('not-found', 'Use a ticket in your own account.');
+    if (!['valid', 'used'].includes(tk.status)) fail('failed-precondition', 'This ticket was refunded or voided.');
+    const show = await get(`shows/${tk.showId}`);
+    if (!show || show.status === 'cancelled' || !L.perkFits(p, { ...show, id: tk.showId })) fail('failed-precondition', 'This perk isn’t for this show.');
+    const w = L.perkWindow(p, show.startsAt, Number(tz) || 0);
+    if (now() < w.from) fail('failed-precondition', 'This perk is good on the day of the show.');
+    if (now() > w.to) fail('failed-precondition', 'The show is over, so this perk has ended.');
+    const ref = db.doc(`perkUses/${perkId}_${code}`);
+    const r = await db.runTransaction(async tx => {
+      const u = await tx.get(ref);
+      if (u.exists) return { ...u.data(), again: true };
+      const use = { perkId, code, uid: user.uid, name: (user.name || '').slice(0, 80), showId: tk.showId, at: now() };
+      tx.set(ref, use);
+      tx.update(db.doc(`perks/${perkId}`), { uses: inc(1) });
+      return use;
+    });
+    return { usedAt: r.at, again: !!r.again };
+  }
+  // which of my tickets already used which perks
+  async function myPerkUses(user) {
+    return (await db.collection('perkUses').where('uid', '==', user.uid).get()).docs.map(d => ({ perkId: d.data().perkId, code: d.data().code, at: d.data().at }));
+  }
+
   // ---------- announcements from admins ----------
   // announcements/{id} (anyone can read): a banner across the site until a date, an item in everyone's Updates, and
   // optionally a push notification. Who sees it: everyone, fans, hosts (artists, coordinators, studios, venues,
@@ -3746,5 +3829,5 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     return { deleted: true };
   }
 
-  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, seriesTopUp, sendAnnouncement, endAnnouncement, saveVendorCall, applyVendor, myVendorApp, vendorApps, decideVendor, withdrawVendor, vendorCheckout, bundleView, bundleMark, bundleSend, bundleReturn, bundleSettle, bundleRelink, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
+  return { connectOnboard, payoutStatus, syncAccount, checkout, handleEvent, cancelBooking, checkIn, cancelShow, issueTickets, claimVip, claimAdmin, createDoorInvite, claimDoor, createGroup, createGroupInvite, joinGroup, assertNotBanned, banUser, unbanUser, listMembers, setFees, saveIntegrations, testIntegration, hookLog, resendHook, setPayoutManagers, deleteAccount, doorSale, doorSaleStatus, drawGiveaway, promoQuote, transferTicket, cancelTransfer, claimTransfer, postReview, messageFans, sendSheet, sponsorHit, sponsorStats, doorList, inviteFriends, applyOpener, answerOpener, spotlight, photoBytes, submitShowPhoto, reviewShowPhoto, postHype, reactHype, createPlan, updatePlan, answerPlan, planMsg, calendarLink, calendarFeed, getSplit, setSplit, sendSplitNow, splitAccess, syncSiteSplit, requestArtistBooking, answerArtistBooking, crewSignup, crewRemove, requestVenueDate, answerVenueRequest, joinRide, leaveRide, joinTeam, leaveTeam, teamRole, createTeamInvite, removeTeamMember, teamSales, printTickets, paperBatches, voidPaper, paperOrder, taxReport, rescheduleShow, refundMoved, doorMerch, doorMerchStatus, savePass, passCheckout, myPasses, tableCheckout, tableList, daySheet, saveDaySheet, saveTicketLook, seriesTopUp, submitPerk, reviewPerk, perksAdmin, myPerks, endPerk, usePerk, myPerkUses, sendAnnouncement, endAnnouncement, saveVendorCall, applyVendor, myVendorApp, vendorApps, decideVendor, withdrawVendor, vendorCheckout, bundleView, bundleMark, bundleSend, bundleReturn, bundleSettle, bundleRelink, giftCardCheckout, redeemGift, myCredit, giftAdmin, setGiftCards, retryCredit, makeGiftCards, giftBatch, giftBatches, voidGift, payCredit, pushConfig, testPush, scheduled, joinWaitlist, leaveWaitlist, offerWaitlist, notify };
 }

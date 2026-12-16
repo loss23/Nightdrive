@@ -66,6 +66,7 @@ export async function page(ctx, params) {
     <div class="tn-card" id="tnCard"></div>
     ${mine.length > 1 ? html`<div class="tn-nav"><button class="btn ghost" id="prev" aria-label="Previous ticket">Previous</button><span id="tnCount" aria-live="polite"></span><button class="btn ghost" id="next" aria-label="Next ticket">Next</button></div>` : ''}
     <p class="hint center">Turn your brightness up and show this at the door.${offline ? ' You’re offline; this is the copy saved on your phone.' : ''}</p>
+    <div id="tnPerks"></div>
     <div id="tnSets"></div>
     <div class="row center"><a class="btn ghost" href="${mapsLink({ venue: t0.venue })}" target="_blank" rel="noopener">Directions</a><a class="btn ghost" href="#/show/${t0.showId}">Show details</a></div>
     ${otherShows.length ? html`<p class="center small muted">Also coming up: ${otherShows.map((t, k) => html`${k ? ', ' : ''}<a href="#/tonight?show=${t.showId}">${t.showTitle}</a>`)}</p>` : ''}
@@ -81,6 +82,12 @@ export async function page(ctx, params) {
     if ($('#tnCount')) $('#tnCount').textContent = `Ticket ${i + 1} of ${mine.length}`;
   };
   draw();
+  // perks near the venue (needs signal)
+  if (!offline) Promise.all([import('./perks.js'), ctx.api.getShow(showId)]).then(async ([pk, sh]) => {
+    if (!sh || !$('#tnPerks')) return;
+    const n = pk.perksFor(await pk.livePerks(ctx), { ...sh, id: showId }).length;
+    if (n) { $('#tnPerks').innerHTML = String(html`<div class="row center"><button class="btn ghost" id="tnPerkBtn">Perks nearby (${n})</button></div>`); $('#tnPerkBtn').onclick = () => pk.openForTicket(ctx, mine.filter(t => t.status === 'valid' || t.status === 'used'), { ...sh, id: showId }); }
+  }).catch(() => {});
   loadLooks(ctx, [showId]).then(m => { if (m[showId] && $('#tnCard')) { lk = lookAttrs(m[showId]); draw(); } }).catch(() => {});
   // set times, saved on the phone too so they show with bad signal
   const SK = `nd_sets_${showId}`, paintSets = setTimes => { const b = $('#tnSets'); if (b && setTimes?.length) b.innerHTML = String(setTimesBlock({ setTimes }, { compact: true })); };

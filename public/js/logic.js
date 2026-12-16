@@ -596,3 +596,37 @@ export function cleanBooths(list = []) {
 }
 // spots taken per booth: accepted or paid applications
 export const boothTaken = (apps, boothId) => apps.filter(a => a.boothId === boothId && (a.status === 'accepted' || a.status === 'paid')).length;
+
+// ---------- local perks ----------
+// A business near a venue gives ticket holders a deal. It covers shows within its radius of the business, or one
+// show. 'showday': good on the day of the show (from the morning to a few hours after it starts); 'before': any day
+// up to the show.
+export const PERK_RADII = [0.5, 1, 2, 5];
+export function perkFits(p, show) {
+  if (!p || p.status !== 'live' || (p.until && p.until < Date.now())) return false;
+  if (p.showId) return p.showId === show.id;
+  if (p.lat == null || show.lat == null) return !!p.city && String(p.city).toLowerCase() === String(show.city || '').toLowerCase() && !p.lat;
+  const d = distanceMiles(p, show);
+  return d != null && d <= (p.radius || 1);
+}
+// when a ticket can use it (start of show day, local time of the person's phone, to 6 hours after doors)
+export function perkWindow(p, startsAt, tzOffsetMin = 0) {
+  const start = toMs(startsAt), end = start + 6 * 3600e3;
+  if (p.when === 'before') return { from: 0, to: end };
+  const local = new Date(start - tzOffsetMin * 60e3);
+  const dayStart = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) + tzOffsetMin * 60e3;
+  return { from: dayStart, to: end };
+}
+export function cleanPerk(d = {}) {
+  const business = String(d.business || '').trim().slice(0, 60), deal = String(d.deal || '').trim().slice(0, 80);
+  if (!business) throw new Error('Name the business.');
+  if (!deal) throw new Error('Say what the deal is, like 10% off food.');
+  const lat = Number(d.lat), lng = Number(d.lng);
+  const hasLoc = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  if (!hasLoc && !d.showId) throw new Error('Add the business’s address so we can find the shows nearby.');
+  const radius = PERK_RADII.includes(Number(d.radius)) ? Number(d.radius) : 1;
+  const link = String(d.link || '').trim().slice(0, 300);
+  if (link && !/^https:\/\/\S+$/.test(link)) throw new Error('The link has to start with https://.');
+  return { business, deal, details: String(d.details || '').trim().slice(0, 300), address: String(d.address || '').trim().slice(0, 160), city: String(d.city || '').trim().slice(0, 60),
+    ...(hasLoc ? { lat, lng } : {}), radius, when: d.when === 'before' ? 'before' : 'showday', link, until: d.until ? Number(d.until) || null : null };
+}

@@ -42,6 +42,7 @@ export async function page(ctx, params, showId) {
       <label class="field"><span class="lbl">Note for vendors <span class="muted">(optional)</span></span><textarea name="note" maxlength="600" rows="3" placeholder="Load-in time, what to bring, rules about sound or power">${call?.note || ''}</textarea></label>
       <button class="btn">${call ? 'Save' : 'Open vendor applications'}</button>
     </form>
+    <p class="small">Want to give ticket holders a deal, like money off merch? <a href="#/perks/new?show=${show.id}">Add a perk for this show</a>.</p>
     <h2 class="h2">Applications</h2>
     ${call ? html`<p class="small muted">${call.booths.map(b => `${b.name}: ${taken[b.id] || 0} of ${b.count} taken`).join(' · ')}</p>` : ''}
     ${groups.length ? groups.map(([st, l]) => html`<h3 class="h3">${STATUS[st][0]} (${l.length})</h3><ul class="plain vapps">${l.map(a => html`<li class="card">
