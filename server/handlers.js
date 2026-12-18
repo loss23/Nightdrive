@@ -301,7 +301,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
       const mine = (await db.collection('tickets').where('fanId', '==', user.uid).get()).docs.filter(d => d.data().showId === showId && d.data().status !== 'refunded').length;
       if (mine + qty > show.maxPerPerson) fail('failed-precondition', mine ? `This show has a limit of ${show.maxPerPerson} tickets per person, and you have ${mine}.` : `This show has a limit of ${show.maxPerPerson} tickets per person.`);
     }
-    const promo = await promoFor(showId, data.promoCode, qty);
+    const promo = await promoFor(showId, data.promoCode, qty, user);
     // street team link, and where the buyer came from (?src=, or the site that linked them)
     const src = L.cleanSource(data.src);
     const refd = { ...((await refFor(show, showId, data.ref)) || {}), ...(src ? { src } : {}) };
@@ -390,12 +390,16 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     if (show.locked && show.artistId !== user.uid) {
       const sec = await get(`showSecrets/${showId}`);
       const norm = c => String(c || '').trim().toLowerCase();
+      if (sec?.password && data.password) await guessCheck(user, 'pw');
+      if (sec?.password && data.password && norm(data.password) !== norm(sec.password)) await guessMiss(user, 'pw');
       if (sec?.password && norm(data.password) !== norm(sec.password)) fail('permission-denied', data.password ? 'That password isn’t right.' : 'This is a private show. Enter the password to get tickets.');
     }
     if (sale.state !== 'presale' || show.artistId === user.uid) return;
     if (sale.mode === 'code') {
       const sec = await get(`showSecrets/${showId}`);
       const norm = c => String(c || '').trim().toUpperCase();
+      if (data.presaleCode) await guessCheck(user, 'presale');
+      if (data.presaleCode && (!sec?.presaleCode || norm(data.presaleCode) !== norm(sec.presaleCode))) await guessMiss(user, 'presale');
       if (!sec?.presaleCode || norm(data.presaleCode) !== norm(sec.presaleCode)) fail('permission-denied', data.presaleCode ? 'That presale code isn’t right.' : `Enter the presale code. General sale starts ${when(sale.until)}.`);
     } else if (sale.mode === 'passport') {
       const used = await db.collection('tickets').where('fanId', '==', user.uid).where('status', '==', 'used').get();
@@ -415,9 +419,22 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const p = (sec?.promos || []).find(x => L.normPromo(x.code) === code && x.active !== false);
     return p ? { code, type: p.type === 'off' ? 'off' : 'pct', amount: Math.max(0, Number(p.amount) || 0), max: Math.max(0, Number(p.max) || 0), until: Number(p.until) || 0, used: (sec.promoUsed || {})[code] || 0 } : null;
   }
-  async function promoFor(showId, code, qty) {
+  // Wrong guesses at codes and passwords (promo, presale, private show, gift card): 10 misses in 15 minutes
+  // locks that person out of that kind of guess for the rest of the window, so codes can't be found by trying them all.
+  const GUESS_MAX = 10, GUESS_WINDOW = 15 * 60e3;
+  async function guessCheck(user, kind) {
+    const t = await get(`guesses/${user.uid}_${kind}`);
+    if (t && t.until > now() && t.n >= GUESS_MAX) fail('resource-exhausted', 'Too many wrong tries. Wait 15 minutes, then try again.');
+  }
+  async function guessMiss(user, kind) {
+    const ref = db.doc(`guesses/${user.uid}_${kind}`), t = await get(`guesses/${user.uid}_${kind}`);
+    await ref.set(!t || t.until <= now() ? { n: 1, until: now() + GUESS_WINDOW } : { n: inc(1), until: t.until }, { merge: true }).catch(() => {});
+  }
+  async function promoFor(showId, code, qty, user = null) {
     if (!String(code || '').trim()) return null;
+    if (user) await guessCheck(user, 'promo');
     const p = await findPromo(showId, code);
+    if (!p && user) await guessMiss(user, 'promo');
     const why = L.promoProblem(p, p?.used, qty, now());
     if (why) fail('failed-precondition', why);
     return p;
@@ -427,7 +444,7 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
     const show = showId && await get(`shows/${showId}`);
     if (!show || !L.isAnnounced(show, now())) fail('not-found', 'That show doesn’t exist.');
     qty = Number(qty);
-    const p = await promoFor(showId, promoCode, qty);
+    const p = await promoFor(showId, promoCode, qty, user);
     if (!p) fail('invalid-argument', 'Enter a promo code.');
     const q = L.ticketQuote(show, qty, now(), !!payAtDoor, tier, p, user.uid);
     if (q.error) fail('failed-precondition', q.error);
@@ -569,6 +586,8 @@ export function makeHandlers({ push = null, db, stripe, FieldValue, appUrl, now 
   async function redeemGift(user, { code } = {}) {
     const c = L.cleanGiftCode(code);
     if (!c) fail('invalid-argument', 'Gift card codes look like ND-ABCD-EFGH-JKLM.');
+    await guessCheck(user, 'gift');
+    if (!(await get(`giftCards/${c}`))) { await guessMiss(user, 'gift'); fail('not-found', 'That code doesn’t match a gift card.'); }
     const cardRef = db.doc(`giftCards/${c}`), credRef = db.doc(`credit/${user.uid}`);
     const added = await db.runTransaction(async tx => {
       const cs = await tx.get(cardRef), cr = await tx.get(credRef);

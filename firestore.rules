@@ -345,7 +345,7 @@ service cloud.firestore {
       allow create: if signedIn() && incoming().artistId == request.auth.uid
         && incoming().showId is string && incoming().showId.size() <= 64
         && (isAdmin() || (isArtist() && get(/databases/$(database)/documents/shows/$(incoming().showId)).data.artistId == request.auth.uid))
-        && incoming().photo is string && incoming().photo.size() <= 350000
+        && incoming().photo is string && incoming().photo.size() <= 350000 && incoming().photo.matches('data:image/(jpeg|png|webp);base64,.*')
         && optText('caption', 200) && incoming().keys().hasOnly(['showId', 'artistId', 'photo', 'caption', 'at']);
       allow delete: if signedIn() && (resource.data.artistId == request.auth.uid || isAdmin()
         || resource.data.get('fanId', '') == request.auth.uid

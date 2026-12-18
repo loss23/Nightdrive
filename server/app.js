@@ -291,7 +291,8 @@ export function isPreview(pathname) { return pathname === '/sitemap.xml' || SPON
 async function photoFile(id, handlers, origin) {
   const src = await handlers.photoBytes(id).catch(() => '');
   const dm = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(src);
-  if (!dm) return /^https:\/\//.test(src) ? Response.redirect(src, 302) : Response.redirect(`${origin}/images/og-default.png`, 302);
+  // anything else (an outside link someone saved) gets the default picture, so this address can't send people to other sites
+  if (!dm) return Response.redirect(`${origin}/images/og-default.png`, 302);
   const bin = atob(dm[2]), bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new Response(bytes, { headers: { 'Content-Type': dm[1], 'Cache-Control': 'public, max-age=86400', 'Access-Control-Allow-Origin': '*' } });

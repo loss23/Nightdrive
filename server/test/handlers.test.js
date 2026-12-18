@@ -2293,3 +2293,31 @@ test('local perks: businesses submit, admins approve, fans use one once per tick
   await h.endPerk(biz, { id: p.id });
   assert.equal((await h.myPerks(biz))[0].status, 'off');
 });
+
+test('wrong guesses at gift card codes lock out after 10 tries for 15 minutes', async () => {
+  const { h, db, clock } = setup();
+  for (let i = 0; i < 10; i++) await assert.rejects(h.redeemGift(fan, { code: `ND-AAAA-BBBB-CC${'ABCDEFGHJK'[i]}${'ABCDEFGHJK'[i]}` }), /doesn’t match/);
+  db.put('giftCards/ND-ZZZZ-YYYY-XXXX', { amount: 2500, status: 'paid' });
+  await assert.rejects(h.redeemGift(fan, { code: 'ND-ZZZZ-YYYY-XXXX' }), /Too many wrong tries/);
+  // other people aren't affected
+  await assert.rejects(h.redeemGift(artist, { code: 'ND-AAAA-BBBB-CCCC' }), /doesn’t match/);
+  clock.t += 16 * 60e3;
+  const r = await h.redeemGift(fan, { code: 'ND-ZZZZ-YYYY-XXXX' });
+  assert.ok(r);
+});
+
+test('wrong promo code guesses lock out that person only', async () => {
+  const { h, db } = setup();
+  db.put('showSecrets/s1', { promos: [{ code: 'CREW', type: 'pct', amount: 10 }] });
+  for (let i = 0; i < 10; i++) await assert.rejects(h.promoQuote(fan, { showId: 's1', promoCode: `NOPE${i}`, qty: 1 }), /isn’t valid/);
+  await assert.rejects(h.promoQuote(fan, { showId: 's1', promoCode: 'CREW', qty: 1 }), /Too many wrong tries/);
+  const ok = await h.promoQuote(artist, { showId: 's1', promoCode: 'crew', qty: 1 });
+  assert.equal(ok.code, 'CREW');
+});
+
+test('the picture address never redirects to other sites', async () => {
+  const { handlePreview } = await import('../app.js');
+  const src = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  assert.ok(!/Response\.redirect\(src/.test(src));
+  assert.ok(typeof handlePreview === 'function');
+});
